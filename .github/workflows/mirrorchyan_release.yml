@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   mirrorchyan:
-    if: ${{ github.repository_owner == 'LBEILC' }}
+    if: ${{ github.repository_owner == 'LBEILC' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')) }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
