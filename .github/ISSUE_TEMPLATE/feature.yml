@@ -1,0 +1,55 @@
+name: 功能建议
+description: 新功能，或对现有功能的改进
+title: "[功能建议] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢建议。请先搜索已有 issue，避免重复；一个 issue 只写一个建议，多个建议请分开提，方便逐个跟进。
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及功能
+      options:
+        - 启动器
+        - 超级面板
+        - 剪贴板
+        - 截图、贴图、长截图、录屏
+        - 鼠标手势
+        - 备忘录
+        - 应用库
+        - 文件搜索、文件对话框跳转
+        - AI、翻译、OCR
+        - 账号、云同步
+        - 设置
+        - 新功能
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: scene
+    attributes:
+      label: 使用场景
+      description: 你在做什么的时候遇到了不方便，现在是怎么解决的
+    validations:
+      required: true
+  - type: textarea
+    id: want
+    attributes:
+      label: 希望怎么做
+      description: 希望 Pane 怎样帮你解决
+    validations:
+      required: true
+  - type: textarea
+    id: reference
+    attributes:
+      label: 参考
+      description: 其他软件里类似的做法，可以附截图或链接
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 确认
+      options:
+        - label: 我已搜索过已有 issue，没有找到相同的建议
+          required: true
