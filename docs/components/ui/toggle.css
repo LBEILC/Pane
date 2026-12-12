@@ -1,0 +1,25 @@
+/* 选中式小标签。三种都是「选中 = 选中底 + 主题色描边 + text-1」，不加粗（2026-11-10 统一：WinUI 设置页的多选标签、AI 服务商、
+ * 定时的快捷时长原来就加主题色描边，只有批量重命名的标签开关没加、还加粗，两边一起改成一样）。
+ *   <pane-toggle>        窗口里的标签开关（批量重命名的正则、区分大小写；定时的 15 分钟…）：24 高、左右 9（定时 8）、xs；关着透明底 + 细描边、text-2。
+ *                        WinUI：RenameView.Toggle、TimerView.BuildPicks
+ *   .chipc               设置页可多选的标签（剪贴板记录的格式、手势触发按键）：28 高、圆角 14、左右 12、图标 14、sm；
+ *                        关着控件底 + 细描边、text-2、整体 0.7。WinUI：SettingsView.Clipboard.cs 的 ToggleChip
+ *   .chipc.vendor        AI 服务商（单选）：28 高、圆角 14、左右 8、xs text-2，底一直是选中底。WinUI：SettingsView.Ai.cs 的 VendorChip */
+
+.tog { height: var(--control-xs); padding: 0 9px; border: 0; border-radius: calc(var(--control-xs) / 2); background: transparent; box-shadow: inset 0 0 0 1px var(--stroke);
+  font-size: var(--text-xs); color: var(--text-2);
+  transition: background var(--dur-fast) var(--ease-smooth), color var(--dur-fast) var(--ease-smooth), box-shadow var(--dur-fast) var(--ease-smooth), transform var(--dur-fast) var(--ease-smooth); }
+.tog:hover { background: var(--fill-hover); color: var(--text-1); }
+.tog:active { transform: scale(0.95); }
+.tog[aria-pressed="true"] { background: var(--fill-selected); color: var(--text-1); box-shadow: inset 0 0 0 1px var(--accent); }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chipc { display: inline-flex; align-items: center; gap: 6px; height: var(--control-sm); padding: 0 12px; border: 0; border-radius: calc(var(--control-sm) / 2);
+  background: var(--fill-control); box-shadow: inset 0 0 0 1px var(--stroke); font-size: var(--text-sm); color: var(--text-2); opacity: 0.7;
+  transition: background var(--dur-fast) var(--ease-smooth), box-shadow var(--dur-fast) var(--ease-smooth), opacity var(--dur-fast) var(--ease-smooth), transform var(--dur-fast) var(--ease-smooth); }
+.chipc svg { width: 14px; height: 14px; }
+.chipc:active { transform: scale(0.97); }
+.chipc[aria-pressed="true"] { background: var(--fill-selected); box-shadow: inset 0 0 0 1px var(--accent); color: var(--text-1); opacity: 1; }
+.chipc.vendor { padding: 0 8px; background: var(--fill-selected); font-size: var(--text-xs); color: var(--text-2); opacity: 1; }
+.chipc.vendor[aria-pressed="true"] { color: var(--text-2); }
+pane-toggle { display: inline-flex; align-items: center; user-select: none; }

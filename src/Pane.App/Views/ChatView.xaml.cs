@@ -29,6 +29,7 @@ public sealed partial class ChatView : UserControl, ISecondaryView, IDisposable
         public string Text { get; set; } = text;
         public bool Live, Stopped;
         public string? Error;
+        public (string Button, string Section)? Guide;   // Pane 云 AI 的引导按钮（PANE-35）：点数不足、停用了 Pane 云、没登录
         public string? Prompt;   // 识别图片的动作：发给模型的提示词（气泡里显示的是动作名 Text）
         public FrameworkElement? Element;
     }
@@ -224,6 +225,7 @@ public sealed partial class ChatView : UserControl, ISecondaryView, IDisposable
         try
         {
             if (ai.Status == AiStatus.NotConfigured) throw new AiCredentialException(Strings.Ai_ConfigureInSettings);
+            if (ai.Status == AiStatus.CloudUnavailable) throw new AiCloudException(ai.CloudProblem ?? AiCloudProblem.CloudOff);
             await foreach (var piece in ai.ChatAsync(history, modelId, cts.Token))
             {
                 if (cts.IsCancellationRequested) break;
@@ -233,6 +235,7 @@ public sealed partial class ChatView : UserControl, ISecondaryView, IDisposable
             }
         }
         catch (OperationCanceledException) { }
+        catch (AiCloudException e) { var g = AiCloudGuide.For(e); answer.Error = g.Text; answer.Guide = (g.Button, g.Section); }
         catch (Exception e) { answer.Error = App.FailureReason(e) ?? Strings.Common_TryAgain; }
         finally
         {
@@ -353,6 +356,12 @@ public sealed partial class ChatView : UserControl, ISecondaryView, IDisposable
         if (m.Text.Length > 0 || m.Live) foreach (var block in MarkdownRender.Build(m.Text, Md, m.Live ? Caret() : null, out _)) panel.Children.Add(block);
         if (m.Stopped) panel.Children.Add(Note(Strings.Ai_Chat_Stopped, Text3Proto.Foreground));
         if (m.Error is { } error) panel.Children.Add(Note(error, ErrorProto.Foreground));
+        if (m.Guide is { } guide)
+        {
+            var go = new Button { Style = (Style)Application.Current.Resources["PaneTextButton"], Height = PaneTokens.ControlSm, CornerRadius = new CornerRadius(14), Content = guide.Button, Margin = new Thickness(-4, -2, 0, 0) };
+            go.Click += (_, _) => AiCloudGuide.Open(guide.Section);
+            panel.Children.Add(go);
+        }
         if (!m.Live)
         {
             var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(-4, -4, 0, 0) };

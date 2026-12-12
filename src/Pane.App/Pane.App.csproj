@@ -19,7 +19,10 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Services/Ocr/catalog.json" LogicalName="Pane.Ocr.catalog.json" />
+    <InternalsVisibleTo Include="Pane.Ocr.Tests" />
     <ProjectReference Include="../Pane.Gestures/Pane.Gestures.csproj" />
+    <PackageReference Include="NSec.Cryptography" Version="25.4.0" />
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.3.9" />
     <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" Version="2.1.9" />
   </ItemGroup>
@@ -35,8 +38,12 @@
     <Copy SourceFiles="$(TargetDir)$(AssemblyName).pri" DestinationFiles="$(PublishDir)resources.pri" />
   </Target>
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/ScreenshotProbe.cs" Link="Diagnostics/ScreenshotProbe.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../tests/Pane.App.Probes/GlassRecordingProbe.cs" Link="Diagnostics/GlassRecordingProbe.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/PanelKeysProbe.cs" Link="Diagnostics/PanelKeysProbe.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/RecentDrag178Probe.cs" Link="Diagnostics/RecentDrag178Probe.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../tests/Pane.App.Probes/AppLibraryBlurProbe.cs" Link="Diagnostics/AppLibraryBlurProbe.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../tests/Pane.App.Probes/AppLibraryDropProbe.cs" Link="Diagnostics/AppLibraryDropProbe.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../tests/Pane.App.Probes/TaskbarPeekProbe.cs" Link="Diagnostics/TaskbarPeekProbe.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/WordsHotkeyProbe.cs" Link="Diagnostics/WordsHotkeyProbe.cs" /></ItemGroup>
   <Target Name="GenerateReleaseNotes" BeforeTargets="PrepareForBuild">
     <Exec Command="powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File &quot;$(MSBuildProjectDirectory)/../../scripts/release-notes.ps1&quot; -Source &quot;$(MSBuildProjectDirectory)/ReleaseNotes&quot; -Output &quot;$(MSBuildProjectDirectory)/$(IntermediateOutputPath)release-notes&quot; -Version &quot;$(Version)&quot;" />

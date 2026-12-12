@@ -7,9 +7,8 @@ internal sealed partial class SyncService
 {
     readonly SemaphoreSlim thumbnails=new(3);
     readonly Dictionary<(string Id,bool Thumbnail),Task<CloudResult>> fetching=[];
-    string Token=>activeToken??throw new OperationCanceledException();
     async Task<byte[]> Download(string id,string kind,byte[] key,CancellationToken ct)=>
-        SyncCrypto.DecryptBlob(key,id,await account.Blob(id,kind,null,Token,ct));
+        SyncCrypto.DecryptBlob(key,id,await Backend.ReadBlobAsync(id,kind,ct));
     public long? OriginalSize(string clipId)=>clipboard.History?.Lookup(clipId)?.Replica?.Size;
     public void EnsureThumbnail(string clipId)=>_ = Fetch(clipId,true);
     public Task<CloudResult> FetchOriginalAsync(string clipId,CancellationToken ct)=>Fetch(clipId,false).WaitAsync(ct);
@@ -17,12 +16,13 @@ internal sealed partial class SyncService
     {
         lock(gate)
         {
+            if (Options.Backend != SyncBackendKind.Cloud) return Task.FromResult(new CloudResult("not_supported"));
             var history=clipboard.History;
             var clip=history?.Lookup(id);
             if(clip==null)return Task.FromResult(new CloudResult("blob_expired"));
-            if(clip.Entry.Kind!=ClipKind.Image || (thumbnail?clip.Entry.Thumbnail?.Path:clip.Entry.ContentPath)!=null)
+            if(clip.Entry.Kind!=ClipKind.Image || (thumbnail ? clip.Entry.Thumbnail?.Path!=null : File.Exists(clip.Entry.ContentPath)))
                 return Task.FromResult(new CloudResult());
-            if(run==null || !Options.Clipboard || clip.Replica==null || clip.Replica.Owner!=account.SyncIdentity().Owner)
+            if(IsFree || run==null || !Options.Clipboard || clip.Replica==null || clip.Replica.Owner!=account.SyncIdentity().Owner)
                 return Task.FromResult(new CloudResult("network"));
             string? blob=thumbnail?clip.Replica.Thumb:clip.Replica.Orig;
             if(blob==null || !thumbnail && clip.Entry.Original==ClipOriginal.Expired)return Task.FromResult(new CloudResult("blob_expired"));

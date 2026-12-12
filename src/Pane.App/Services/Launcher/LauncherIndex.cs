@@ -20,7 +20,7 @@ internal interface ILauncherIndex
 }
 internal static class IndexStorage
 {
-    internal const int Version=2;
+    internal const int Version=3;
     public static PersistedIndex Read(string path){
         using var stream=File.OpenRead(path);
         var value=JsonSerializer.Deserialize(stream,IndexJson.Default.PersistedIndex);

@@ -16,8 +16,15 @@ public sealed record TrayMenuState(string? UpdateVersion, IReadOnlyList<string> 
     bool TimerAvailable = false, string? TimerStatus = null,
     IReadOnlyList<string>? ScreenshotKeys = null,
     IReadOnlyList<string>? DelayKeys = null, TrayPins? Pins = null,
-    IReadOnlyList<string>? RecordKeys = null, string? RecordingTime = null);   // 2026-12-02（PANE-29）：RecordKeys 非 null 就列「录屏」（热键没设时是空列表）；RecordingTime 非 null = 正在录制，这一项变成「停止录制」+ 已录时长
+    IReadOnlyList<string>? RecordKeys = null, string? RecordingTime = null,
+    IReadOnlyList<TrayItem>? Items = null);   // 2026-12-09（任务 196）：托盘菜单自定义。非 null 时按它的顺序列用户选的项（已去掉停用的能力），上面那些单项开关只管进行中的状态；null = 旧的固定菜单   // 2026-12-02（PANE-29）：RecordKeys 非 null 就列「录屏」（热键没设时是空列表）；RecordingTime 非 null = 正在录制，这一项变成「停止录制」+ 已录时长
       // 2026-12-02（PANE-26 / 28）：DelayKeys 非 null 就列「延时截图」（热键没设时是空列表）；Pins 非 null 就列「贴图」段   // 截图（2026-11-27）：截图能力运行时给热键（如 Ctrl + F1）就列「截图」，null = 不列   // 058：定时关机能力在运行时列出；有定时时 TimerStatus =「23:00 关机 · 还剩 42 分钟」   // 055：停用的能力不列；RenameAvailable = 批量重命名启用、但启动器和超级面板都停用了
+
+/// <summary>
+/// 托盘菜单里用户选的一项（任务 196）：Id 是 <c>PaneFeatureIds</c> 里的值（launcher / app-library / clipboard / memo / screenshot /
+/// delay-screenshot / record / timer / rename / pause，和 App.Tray.cs 里原来的分派 Id 一致），Keys 是它现在的热键（没有就空列表），点了照 Id 触发 <c>TrayInvoked</c>。
+/// </summary>
+public sealed record TrayItem(string Id, IReadOnlyList<string> Keys);
 
 /// <summary>
 /// 托盘「贴图」段（PANE-28）：Count = 现有贴图张数；Hidden = 全部隐藏着；Groups = 用到的分组色（1～6）和这一组是否显示着；
@@ -38,12 +45,14 @@ public sealed partial class TrayMenuView : UserControl, IPanelView
     public event EventHandler? CloseRequested;
     public UIElement? DragRegion => null;
     readonly List<Grid> items;
+    readonly List<UIElement> fixedOrder;   // XAML 里的顺序 = 固定菜单
     int selected = -1;
 
     public TrayMenuView()
     {
         InitializeComponent();
         items = Root.Children.OfType<Grid>().ToList();
+        fixedOrder = [.. Root.Children];
         foreach (var item in items)
         {
             item.PointerEntered += (_, _) => Select(items.IndexOf(item));
@@ -86,12 +95,61 @@ public sealed partial class TrayMenuView : UserControl, IPanelView
         PauseIcon.Glyph = state.GesturesPaused ? "check" : "gesture";
         PauseIcon.Foreground = state.GesturesPaused ? AccentProto.Background : IconProto.Background;
         Keys(PauseKeys, state.PauseKeys);
+        SettingsSeparator.Visibility = Visibility.Collapsed;
+        if (state.Items is { } custom) ApplyItems(custom, state, recording);
+        else { AppLibraryItem.Visibility = MemoItem.Visibility = Visibility.Collapsed; Reorder(fixedOrder); }
         // 宽度默认 264；热键很长（如 Ctrl + Alt + Shift + W）时按内容放宽，免得名字被挤成「暂…」（issue 11），最宽 400
         Root.Width = double.NaN;
         Root.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         width = Math.Clamp(Math.Ceiling(Root.DesiredSize.Width), 264, 400);
         Root.Width = width;
         SizeRequested?.Invoke(this, PreferredSize);
+    }
+
+    /// <summary>
+    /// 托盘菜单自定义（任务 196）：用户选的项按顺序排，各行的显隐只看 Items（宿主已去掉停用、不可用的）；
+    /// 进行中的状态（录制中、有定时）不管选没选都接在后面；贴图段照旧；然后分隔、设置、退出。
+    /// </summary>
+    void ApplyItems(IReadOnlyList<TrayItem> custom, TrayMenuState state, bool recording)
+    {
+        var rows = new Dictionary<string, (Grid Row, StackPanel? Keys)>
+        {
+            ["launcher"] = (LauncherItem, LauncherKeys), ["app-library"] = (AppLibraryItem, AppLibraryKeys), ["clipboard"] = (ClipboardItem, ClipboardKeys),
+            ["memo"] = (MemoItem, MemoKeys), ["screenshot"] = (ScreenshotItem, ScreenshotKeys), ["delay-screenshot"] = (DelayItem, DelayKeys),
+            ["record"] = (RecordItem, RecordKeys), ["timer"] = (TimerItem, null), ["rename"] = (RenameItem, null), ["pause"] = (PauseItem, PauseKeys),
+        };
+        foreach (var (row, _) in rows.Values) row.Visibility = Visibility.Collapsed;
+        TimerCancelItem.Visibility = PauseSeparator.Visibility = Visibility.Collapsed;
+        var order = new List<UIElement> { UpdateHead, UpdateItem, UpdateSeparator };
+        void Add(Grid row)
+        {
+            if (order.Contains(row)) return;
+            row.Visibility = Visibility.Visible;
+            order.Add(row);
+            if (row == TimerItem && state.TimerStatus is not null) { TimerCancelItem.Visibility = Visibility.Visible; order.Add(TimerCancelItem); }
+        }
+        foreach (var item in custom)
+        {
+            if (!rows.TryGetValue(item.Id, out var entry)) continue;
+            if (entry.Keys is { } keys && !(entry.Row == RecordItem && recording)) Keys(keys, item.Keys);
+            Add(entry.Row);
+        }
+        if (recording) Add(RecordItem);   // 进行中的状态总会显示
+        if (state.TimerAvailable && state.TimerStatus is not null) Add(TimerItem);
+        bool anyRow = order.Count > 3;
+        order.AddRange([PinsSeparator, PinsToggleItem, PinGroups, PinsThroughItem, PinsRestoreItem, PinsCloseItem, PinsEndSeparator]);
+        // 贴图段末尾已有分隔线时不再加一条
+        SettingsSeparator.Visibility = PinsEndSeparator.Visibility == Visibility.Visible || !anyRow ? Visibility.Collapsed : Visibility.Visible;
+        order.AddRange([SettingsSeparator, SettingsItem, ExitSeparator, ExitItem]);
+        foreach (var child in fixedOrder) if (!order.Contains(child)) { child.Visibility = Visibility.Collapsed; order.Add(child); }
+        Reorder(order);
+    }
+
+    void Reorder(IReadOnlyList<UIElement> order)
+    {
+        if (Root.Children.SequenceEqual(order)) return;
+        Root.Children.Clear();
+        foreach (var child in order) Root.Children.Add(child);
     }
 
     // 高度按显示的行算：内边距 6 × 2，每项 34，分隔线 11，更新标题 26
@@ -163,7 +221,8 @@ public sealed partial class TrayMenuView : UserControl, IPanelView
         }
     }
 
-    List<Grid> Visible => items.Where(i => i.Visibility == Visibility.Visible).ToList();
+    // 按屏幕上的先后（自定义菜单会重排）
+    List<Grid> Visible => Root.Children.OfType<Grid>().Where(i => items.Contains(i) && i.Visibility == Visibility.Visible).ToList();
 
     void Select(int index)
     {

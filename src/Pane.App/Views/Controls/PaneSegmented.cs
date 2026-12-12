@@ -61,14 +61,26 @@ public sealed partial class PaneSegmented : UserControl
             if (e.Key == VirtualKey.Right && selected < items.Count - 1) { Select(selected + 1, true); e.Handled = true; }
         };
         IsEnabledChanged += (_, _) => Opacity = IsEnabled ? 1 : 0.4;
-        // 设置页每次重建分区都会丢弃旧的分段选择，附着的高亮视觉要跟着释放
-        Unloaded += (_, _) => highlight.Dispose();
+        // 设置页每次重建分区都会丢弃旧的分段选择，附着的高亮视觉要跟着释放。
+        // 内容切换（PANE-62）会把刚点过的分段整个搬进重建出来的页面（高亮接着滑），搬家时也会先 Unloaded：
+        // 等这一轮排完再看，又挂回页面上的不释放
+        Unloaded += (_, _) => DispatcherQueue?.TryEnqueue(() => { if (!IsLoaded) highlight.Dispose(); });
     }
 
     void First(object sender, SizeChangedEventArgs e) { ((Border)sender).SizeChanged -= First; highlight.MoveTo(items[selected], false); }
 
     public string Value => options[selected].Value;
     public event EventHandler<string>? Changed;
+
+    /// <summary>搬进重建出来的页面时，先摘掉旧页面挂上的回调（它们抓着旧页面的状态），再由新页面重新挂。</summary>
+    public void ClearChanged() => Changed = null;
+
+    /// <summary>演示预览用：等于点了这一项（滑动、通知都照常）。</summary>
+    public void Pick(string value)
+    {
+        int index = Array.FindIndex(options, o => o.Value == value);
+        if (index >= 0) Select(index, true);
+    }
 
     void Select(int index, bool notify)
     {

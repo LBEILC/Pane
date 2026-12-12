@@ -19,7 +19,8 @@ internal static class UninstallTests
             foreach (string value in new[] { "--uninstall-child-fixture", childResult, "空格 \" 引号", @"C:\trailing\" }) childInfo.ArgumentList.Add(value);
             using (var child = UninstallChain.Start(childInfo))
             {
-                Check(child.WaitForExit(10000) && child.ExitCode == 7, "挂起创建后授权再运行，保留退出码");
+                if (!child.WaitForExit(10000)) { child.Kill(true); child.WaitForExit(); throw new TimeoutException("卸载子进程超时"); }
+                Check(child.ExitCode == 7, "挂起创建后授权再运行，保留退出码");
                 Check(System.Text.Json.JsonSerializer.Deserialize<string[]>(File.ReadAllText(childResult))!.SequenceEqual(new[] { "空格 \" 引号", @"C:\trailing\" }), "原生参数数组保留引号与末尾反斜线");
             }
             UninstallChain.Launch(paths, paths.Uninstaller, root, Capture,
@@ -61,7 +62,7 @@ internal static class UninstallTests
             UninstallChain.Cleanup(root);
             Check(!File.Exists(helper) && !File.Exists(helper + ".lease"), "退出的助手下次清理");
         }
-        finally { SetupFiles.Delete(root); }
+        finally { TestTemp.Delete(root, "Pane-018-chain-"); }
         Console.WriteLine($"PASS uninstall assertions={checks}; realRegistry=0; dialogs=0");
         return checks;
     }

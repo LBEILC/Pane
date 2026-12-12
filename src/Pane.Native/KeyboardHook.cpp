@@ -20,7 +20,7 @@ std::atomic<DWORD> threadId=0;
 std::atomic<bool> active=false;
 DWORD startError=0;
 HWND target=nullptr;UINT message=0;WPARAM generation=0;
-unsigned launcher=0,clipboard=0,words=0,memo=0;
+unsigned launcher=0,clipboard=0,words=0,memo=0,library=0,memoOpen=0;
 bool pauseInFullscreen=true;
 pane::DoubleTap recognizer;
 // 代替开始菜单（2026-11-28）：1 = 单按 Win，2 = 点任务栏开始按钮，都按启动器热键处理（开着时收起）。
@@ -55,14 +55,14 @@ LRESULT CALLBACK keyboard(int code,WPARAM kind,LPARAM data){
    bool own=pane::ownInput(event.dwExtraInfo)||pane::simulatingInput.load()!=0;
    uint64_t serial=pane::mouseDownSerial.load()+pane::panelKeySerial.load();
    auto key=recognizer.feed(event.vkCode,down,event.time,own,serial,keyPressed);
-   unsigned id=key&&key==launcher?1:key&&key==clipboard?2:key&&key==words?4:key&&key==memo?0xbfff:0;
-   if(id&&(id>=4||!pauseInFullscreen||!foregroundFull()))PostMessageW(target,message,generation,static_cast<LPARAM>(id));
+   unsigned id=key&&key==launcher?1:key&&key==clipboard?2:key&&key==words?4:key&&key==memo?0xbfff:key&&key==library?0xbffe:key&&key==memoOpen?0xbffd:0;
+   if(id&&((id>=4&&id!=0xbffe)||!pauseInFullscreen||!foregroundFull()))PostMessageW(target,message,generation,static_cast<LPARAM>(id));
    if(startFlags&1){
     bool modified=down&&pane::WinTap::isWin(event.vkCode)&&
         (keyPressed(VK_CONTROL)||keyPressed(VK_MENU)||keyPressed(VK_SHIFT)||
          keyPressed(event.vkCode==VK_LWIN?VK_RWIN:VK_LWIN));
     if(winTap.feed(event.vkCode,down,own,serial,modified)&&releaseQuietly(event.vkCode)){
-     PostMessageW(target,message,generation,1);
+     PostMessageW(target,message,generation,(startFlags&4)?0xbffe:1);
      return 1;
     }
    }
@@ -77,7 +77,7 @@ LRESULT CALLBACK mouse(int code,WPARAM kind,LPARAM data){
    // 包括随后会吞掉的开始按钮按下，避免再在 Win 松开时触发一次。
    if(kind==WM_LBUTTONDOWN||kind==WM_RBUTTONDOWN||kind==WM_MBUTTONDOWN||kind==WM_XBUTTONDOWN)pane::mouseDownSerial.fetch_add(1);
    if(kind==WM_LBUTTONDOWN){
-    swallowUp=pane::StartButtonHit(event.pt)&&PostMessageW(target,message,generation,1);
+    swallowUp=pane::StartButtonHit(event.pt)&&PostMessageW(target,message,generation,(startFlags&4)?0xbffe:1);
     if(swallowUp)return 1;
    }
    if(kind==WM_LBUTTONUP&&swallowUp){swallowUp=false;return 1;}
@@ -92,12 +92,12 @@ API void PaneKeyboardStop(){
  threadId=0;
  pane::StartButtonsWatch(false);
 }
-API int PaneKeyboardStart(HWND window,UINT msg,WPARAM epoch,unsigned first,unsigned second,unsigned third=0,unsigned fourth=0,int pauseWhenFull=1,int start=0){
+API int PaneKeyboardStartWithMemoOpen(HWND window,UINT msg,WPARAM epoch,unsigned first,unsigned second,unsigned third,unsigned fourth,int pauseWhenFull,int start,unsigned fifth,unsigned open){
  PaneKeyboardStop();
- if(!first&&!second&&!third&&!fourth&&!start)return 0;
+ if(!first&&!second&&!third&&!fourth&&!fifth&&!open&&!start)return 0;
  HANDLE ready=CreateEventW(nullptr,TRUE,FALSE,nullptr);
  if(!ready)return static_cast<int>(GetLastError());
- target=window;message=msg;generation=epoch;launcher=first;clipboard=second;words=third;memo=fourth;recognizer={};startError=0;
+ target=window;message=msg;generation=epoch;launcher=first;clipboard=second;words=third;memo=fourth;library=fifth;memoOpen=open;recognizer={};startError=0;
  pauseInFullscreen=pauseWhenFull!=0;startFlags=start;winTap={};swallowUp=false;
  bool watchButtons=false;
  try {worker=std::thread([ready,&watchButtons]{
@@ -119,5 +119,11 @@ API int PaneKeyboardStart(HWND window,UINT msg,WPARAM epoch,unsigned first,unsig
  if(startError)PaneKeyboardStop();
  else if(watchButtons)pane::StartButtonsWatch(true);
  return static_cast<int>(startError);
+}
+API int PaneKeyboardStartWithLibrary(HWND window,UINT msg,WPARAM epoch,unsigned first,unsigned second,unsigned third,unsigned fourth,int pauseWhenFull,int start,unsigned fifth){
+ return PaneKeyboardStartWithMemoOpen(window,msg,epoch,first,second,third,fourth,pauseWhenFull,start,fifth,0);
+}
+API int PaneKeyboardStart(HWND window,UINT msg,WPARAM epoch,unsigned first,unsigned second,unsigned third=0,unsigned fourth=0,int pauseWhenFull=1,int start=0){
+ return PaneKeyboardStartWithLibrary(window,msg,epoch,first,second,third,fourth,pauseWhenFull,start,0);
 }
 API int PaneKeyboardActive(){return active?1:0;}

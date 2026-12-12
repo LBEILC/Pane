@@ -1,0 +1,22 @@
+/* 词块（<pane-wordchip>）：分词窗口里拆开的一块文字。WinUI：Views/Controls/WordChip。 */
+
+/* ---------- 词块：分词窗口里一段文字拆成的块（2026-11-09，分词能力） ----------
+ * <div class="words"><span class="wordchip" data-kind="word" aria-pressed="false">张江路</span>…<i class="br"></i>…</div>
+ * data-kind：word 普通词；punct 标点（只显示字、不带底，拖选时默认跳过）；link / mail / phone / num 整块保留，前面带 13 的小图标
+ * 选中是选择状态，用主题色淡底 + 描边（同 .tog）；.focus 是键盘光标（方向键移动）；原文的换行用 .br 占满一行
+ * WinUI：Views/Controls/WordChip（待建） */
+.words { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.words .br { flex-basis: 100%; height: 2px; }
+.wordchip { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; border-radius: max(4px, calc(var(--radius-control) - 2px));
+  background: var(--fill-control); box-shadow: inset 0 0 0 1px var(--stroke); font-size: var(--text-md); color: var(--text-1); white-space: nowrap;
+  user-select: none; cursor: default;
+  transition: background var(--dur-fast) var(--ease-smooth), box-shadow var(--dur-fast) var(--ease-smooth), color var(--dur-fast) var(--ease-smooth); }
+.wordchip:hover { background: color-mix(in srgb, var(--accent) 9%, var(--fill-control)); }
+.wordchip svg { width: 13px; height: 13px; flex: none; color: var(--text-3); }
+.wordchip[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 28%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }
+.wordchip[aria-pressed="true"] svg { color: var(--text-2); }
+.wordchip[data-kind="punct"] { min-width: 20px; justify-content: center; padding: 0 3px; background: transparent; box-shadow: none; color: var(--text-3); }
+.wordchip[data-kind="punct"]:hover { background: var(--fill-hover); }
+.wordchip[data-kind="punct"][aria-pressed="true"] { color: var(--text-1); background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: none; }
+.wordchip.focus { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 1px; }
+pane-wordchip { cursor: default; }

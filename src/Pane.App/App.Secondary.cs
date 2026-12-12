@@ -4,6 +4,7 @@ using Pane.Localization;
 // 这次运行里再打开放回原处）。每种只开一个，再展开时复用并带上新的输入。Esc 不关窗口（视图自己处理），Ctrl+W / 关闭按钮 / Alt+F4 关。
 using Pane.Contracts;
 using Pane.Hosting;
+using Pane.Settings;
 using Pane.Views;
 namespace Pane;
 public sealed partial class App
@@ -17,7 +18,7 @@ public sealed partial class App
     public IWebSuggestions? WebSuggestions {get;set;}
     /// <summary>终端命令历史（037）：设置页「清空」用。工程赋真实实现。</summary>
     public ITerminalHistory? TerminalHistory {get;set;}
-    enum SecondaryId { Files, Translate, Chat, Rename, Timer, Reminder, Words, Memo, Image }   // Image：识别图片（162），AI 对话窗口的图片模式，和 AI 对话分开   // Reminder：定时关机的到点前提醒（058），不是二级窗口，借这张表逐帧推进和释放
+    enum SecondaryId { Files, Translate, Chat, Rename, Timer, Reminder, Words, Memo, Image, Ocr }   // Image：识别图片（162），AI 对话窗口的图片模式，和 AI 对话分开   // Reminder：定时关机的到点前提醒（058），不是二级窗口，借这张表逐帧推进和释放
     readonly Dictionary<SecondaryId,GlassPanel> secondaries=[];
     readonly Dictionary<SecondaryId,(int X,int Y,double W,double H)> secondaryBounds=[];
     // 销毁窗口前要做的退订（关窗口、能力停用两条路径都调用）
@@ -44,6 +45,8 @@ public sealed partial class App
     /// <summary>启动器 Ctrl+K「设置快捷键」（122）：没加过就先配一个没被占用的 Ctrl+Alt+字母，再打开 设置 → 快捷键，它的热键框直接进入录入。</summary>
     void SetAppHotkey(LauncherItem item)
     {
+        // 任务 196：自带全局热键的 Pane 能力直接去 设置 → 快捷键 改它自己的那一行，不另加应用快捷键
+        if(item.Id is "command:clipboard" or "command:memo" or "command:memo-new" or "command:app-library" or "screenshot" or "delay-screenshot" or "record-screen"){OpenSettings("hotkeys");return;}
         var s=Store.Current;
         if(!s.Launcher.AppHotkeys.Any(a=>a.AppId==item.Id))
             Store.Save(s with{Launcher=s.Launcher with{AppHotkeys=[..s.Launcher.AppHotkeys,new Pane.Settings.AppHotkey(item.Id,item.Title,SettingsView.SuggestAppHotkey(item.Title,s))]}});
@@ -62,7 +65,10 @@ public sealed partial class App
     },v=>((FilesView)v).Open(query,focus,dialog,Store.Current.FolderJump.OpenOnEnter));
     /// <summary>打开设置并跳到某个分区（各处「去设置」，issue 11）。</summary>
     public void OpenSettings(string? section){Command("show-settings");if(section!=null&&settings?.View is SettingsView v)v.ShowSection(section);}
-    public void ShowTranslate(string? text)=>Present(SecondaryId.Translate, Strings.Common_Translate,()=>{var v=new TranslateView(Ai,secondaryActions!);v.OpenSettings+=(_,_)=>OpenSettings("ai");return v;},v=>((TranslateView)v).Open(text));
+    public void ShowTranslate(string? text)=>Present(SecondaryId.Translate, Strings.Common_Translate,NewTranslateView,v=>((TranslateView)v).Open(text));
+    /// <summary>对照阅读（PANE-47）：原文和已有的译文一起放进翻译窗口，不重新请求；<paramref name="provider"/> 是那次实际的服务名（署名）。</summary>
+    internal void ShowTranslate(string text,string translated,string? provider)=>Present(SecondaryId.Translate, Strings.Common_Translate,NewTranslateView,v=>((TranslateView)v).Open(text,translated,provider));
+    TranslateView NewTranslateView(){var v=new TranslateView(Ai,secondaryActions!);v.OpenSettings+=section=>OpenSettings(section);return v;}
     public void ShowChat(string? question,IReadOnlyList<AiChatMessage>? history)=>Present(SecondaryId.Chat, Strings.Common_AiChat,()=>new ChatView(Ai,secondaryActions!),v=>((ChatView)v).Open(question,history));
     /// <summary>识别图片（162，issue 37）：剪贴板图片条目 / 复制的图片文件、启动器图片附件。拿不到图片文件就不开。</summary>
     public void ShowImage(ClipEntry entry,string? question,bool fromLauncher)
@@ -90,14 +96,19 @@ public sealed partial class App
 
     // 超级面板：自动翻译 / 翻译结果按 Tab 到翻译窗口；「问 AI」打开对话窗口并带上选中文字；选中文件时「批量重命名」
     void WireSuper(SuperView super){super.OpenTranslate+=text=>ShowTranslate(text);super.OpenChat+=text=>ShowChatDraft(text);super.OpenRename+=files=>ShowRename(files,0);
+        super.OpenToolWithText += (id, text) =>
+        {
+            if (id == SuperActionIds.Words) ShowWords(text, null, false);
+            else if (id == SuperActionIds.Memo) SaveToMemo(text);
+        };
         // 常用面板的小工具和「添加」（148）
-        super.OpenTool+=id=>{switch(id){case "clipboard":Command("show-clipboard");break;case "launcher":Command("show-launcher");break;case "memo":ShowMemo(null,true);break;case "files":ShowFiles("",null);break;case "settings":OpenSettings("superpanel");break;case "screenshot":Screenshot?.Request(ScreenshotSource.SuperPanel);break;}};}
+        super.OpenTool+=id=>{switch(id){case "clipboard":Command("show-clipboard");break;case "launcher":Command("show-launcher");break;case "memo":ShowMemo(null,true);break;case "memo_open":ShowMemo(null,false);break;case "files":ShowFiles("",null);break;case "settings":OpenSettings("superpanel");break;case "screenshot":Screenshot?.Request(ScreenshotSource.SuperPanel);break;}};}
 
     /// <param name="at">新建窗口时放到这里（物理像素，玻璃左上角），代替上次记下的位置（分词：剪贴板原来的位置、鼠标附近）。</param>
     void Present(SecondaryId id,string name,Func<Microsoft.UI.Xaml.Controls.UserControl> make,Action<IPanelView> open,(int X,int Y)? at=null)
     {
         if(closing)return;
-        var owner=id switch { SecondaryId.Files=>ModuleIds.Launcher, SecondaryId.Rename=>ModuleIds.Rename, SecondaryId.Timer=>ModuleIds.PowerTimer, SecondaryId.Words=>ModuleIds.Words, SecondaryId.Memo=>ModuleIds.Memo, _=>ModuleIds.Ai };
+        var owner=id switch { SecondaryId.Files=>ModuleIds.Launcher, SecondaryId.Rename=>ModuleIds.Rename, SecondaryId.Timer=>ModuleIds.PowerTimer, SecondaryId.Words=>ModuleIds.Words, SecondaryId.Memo=>ModuleIds.Memo, SecondaryId.Ocr=>ModuleIds.Screenshot, SecondaryId.Translate=>ModuleIds.Translation, _=>ModuleIds.Ai };
         if(!AllowModule(owner))return;
         if(!secondaries.TryGetValue(id,out var panel)){
             var view=make();var sv=(ISecondaryView)view;
@@ -140,9 +151,11 @@ public sealed partial class App
             case "dialog":ShowDialogBarDemo();break;
             case "dialog-files":ShowDialogFilesDemo();break;   /* 125：文件窗口「为对话框选」 */   /* 对话框搜索框（2026-11-23），PANE_DESIGN_DIALOG=save 看另存为 */
             case "launcher":Command("show-launcher");break;   /* 带上 PANE_DESIGN_QUERY 看启动器结果 */
-            case "memo":DesignMemo(q=="new");break;   /* 备忘录（123）：隔离数据目录里先放几条样例；QUERY=new 看新建一条 */
+            case "memo":DesignMemo(q);break;   /* 备忘录（123）：隔离数据目录里先放几条样例；QUERY=new 看新建一条，=seed 只放样例不开窗口（198：截设置页的标签） */
             case "translate":ShowTranslate(q??"Glassmorphism relies on background blur, translucency and a subtle highlight border.");break;
-            case "screenshot":DesignScreenshot();break;   /* 截图（165）：PANE_DESIGN_SCREENSHOT 选状态，见 App.ScreenshotDesign.cs */
+            case "screenshot":DesignScreenshot();break;
+            case "ocr":DesignOcrResult();break;
+            case "pin-translate":DesignPinTranslate();break;   /* 原位译文（PANE-47）：PANE_DESIGN_TRANSLATE 选状态，见 App.Translation.cs */   /* 提取文字窗口（PANE-46）：PANE_DESIGN_OCR_RESULT 选结果，见 App.ScreenshotText.cs */   /* 截图（165）：PANE_DESIGN_SCREENSHOT 选状态，见 App.ScreenshotDesign.cs */
             case "tray":{var m=GlassPanel.MonitorFromPoint(new GlassPanel.Point(),1);var info=new GlassPanel.MonitorInfo{Size=System.Runtime.InteropServices.Marshal.SizeOf<GlassPanel.MonitorInfo>()};GlassPanel.GetMonitorInfoW(m,ref info);ShowTrayMenu($"{info.Monitor.Right-140},{info.Monitor.Bottom-24}");break;}/* 演示：模拟任务栏右下角的托盘图标 */
             case "folder-jump":/* 演示：屏幕中间偏左上，像对话框文件名框的左下角 */
             {

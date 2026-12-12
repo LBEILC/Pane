@@ -1,0 +1,129 @@
+/* 启动器（<pane-launcher>）。尺寸全部照 WinUI 的 Views/LauncherView.xaml：
+ *   宽 592（size="compact" 510 / "wide" 756）；搜索行 60、左右 20、列间 12；附件胶囊 30 高、最宽 220；「Pane」胶囊按钮 22 高（点了打开设置）
+ *   结果区上沿一条分隔线，最高 452、内边距 4 8 8；分组标题 PaneGroupLabel（12 8 12 4、xs、字距 0.02em、text-3）
+ *   格子 82 × 92（上 10、左右 4；图标 40 圆角 10、图形 22；名字 sm、行高 15.6、最多两行）；按住 Alt 图标左上角出序号（18 高墨色圆胶囊、10 号字，issue 100）
+ *   列表行 48（左右 12、列间 12；图标 32 圆角 8、图形 17；标题 md、副标题 xs text-3，文件路径用等宽）；「查看全部」行 38
+ *   算式：= 结果用 hero 字号 + 「Enter 复制结果」；底部提示栏 34（左右 20、列间 14；说明 xs text-2，按键提示同 <pane-hints>）
+ *   操作列表（Ctrl+K）、终端、关键字搜网页都是普通的列表行，只是内容不同；历史行的 ×、引擎徽章见下 */
+
+pane-launcher { display: block; width: 592px; max-width: calc(100vw - 32px); overflow: hidden; font-family: var(--font-ui); }
+/* 拖出文件：WinUI 是鼠标离开启动器后淡出、让鼠标穿透，下面的窗口照常接收放下；网页拖起来稍后淡出，演示「让位」 */
+pane-launcher.dragging-out { opacity: 0; pointer-events: none; transition: opacity var(--dur-normal) var(--ease-smooth) 250ms; }
+
+/* ---------- 搜索行 ---------- */
+/* 输入框和按钮以外的地方（放大镜、两侧留白、输入框上下）能拖动启动器，双击恢复默认位置：显示移动光标 */
+.lx-search { display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 20px; cursor: move; }
+.lx-search button { cursor: default; }
+.lx-glyph { position: relative; width: 22px; height: 22px; flex: none; color: var(--text-2); }
+.lx-mag { display: grid; place-items: center; width: 22px; height: 22px;
+  transition: opacity var(--dur-normal) var(--ease-smooth), transform var(--dur-slow) var(--ease-spring); }
+.lx-mag svg { width: 22px; height: 22px; }
+/* 引擎徽章（issue 43）：关键字搜网页时放大镜换成站点徽章。28 见方、圆角 8，用负边距伸出 22 的位置，输入框不跟着挪；
+ * 站点图标 15，没有图标时写站点名首字（display 字体 13 半粗）。旁边一条细分隔线：伸到图标格右边 13 */
+.lx-engine { position: absolute; inset: -3px; display: grid; place-items: center; border-radius: 8px; overflow: hidden;
+  background: var(--fill-control); box-shadow: inset 0 0 0 1px var(--stroke);
+  font-family: var(--font-display); font-size: 13px; font-weight: 600; color: var(--text-1);
+  opacity: 0; transform: scale(0.6); transition: opacity var(--dur-fast) var(--ease-smooth), transform var(--dur-fast) var(--ease-smooth); }
+.lx-engine img { width: 15px; height: 15px; object-fit: contain; }
+.lx-divider { position: absolute; top: 0; right: -13px; width: 1px; height: 22px; background: var(--stroke); opacity: 0; transition: opacity var(--dur-fast) var(--ease-smooth); }
+pane-launcher.web .lx-mag { opacity: 0; transform: scale(0.6); transition: opacity var(--dur-fast) var(--ease-smooth), transform var(--dur-normal) var(--ease-smooth); }
+pane-launcher.web .lx-engine { opacity: 1; transform: none; transition: opacity var(--dur-normal) var(--ease-smooth), transform var(--dur-slow) var(--ease-spring); }
+pane-launcher.web .lx-divider { opacity: 1; transition-duration: var(--dur-normal); }
+.lx-engine.pulse { animation: lx-pulse var(--dur-slow) var(--ease-spring); }
+@keyframes lx-pulse { from { transform: scale(0.85); } }
+.lx-input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; cursor: text; font-family: var(--font-display); font-size: var(--text-search); color: var(--text-1); }
+.lx-input::placeholder { color: var(--text-3); }
+/* 「Pane」胶囊：打开设置的按钮（.chipbtn 的小号：22 高、xs 字），悬停 fill-hover（字色不变，同 WinUI PaneTextButton），按下缩小 */
+.lx-badge { flex: none; height: 22px; padding: 0 9px; border: 0; border-radius: 11px; background: var(--fill-control); box-shadow: inset 0 0 0 1px var(--stroke);
+  font: inherit; font-size: var(--text-xs); line-height: 22px; letter-spacing: 0.04em; color: var(--text-2);
+  transition: background var(--dur-fast) var(--ease-smooth), color var(--dur-fast) var(--ease-smooth), transform var(--dur-fast) var(--ease-smooth); }
+.lx-badge:hover { background: var(--fill-hover); }
+.lx-badge:active { transform: scale(0.96); }
+
+/* 附件：刚复制的内容，或从剪贴板交过来的条目 */
+.lx-attach { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 220px; height: 30px; padding: 0 4px 0 9px; border-radius: 15px;
+  background: var(--fill-selected); box-shadow: inset 0 0 0 1px var(--stroke); font-size: var(--text-sm); color: var(--text-1);
+  animation: lx-attach-in var(--dur-slow) var(--ease-spring) both; }
+.lx-attach[hidden] { display: none; }
+/* WinUI 的搜索行是四列 Grid（图标 | 附件 | 输入框 | Pane），附件收起时那一列宽 0，但两侧的列间距 12 还在：输入框离图标 24 */
+.lx-attach[hidden] + .lx-input { margin-left: 12px; }
+.lx-attach > svg { width: 15px; height: 15px; flex: none; color: var(--text-2); }
+.lx-attach > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lx-attach button { flex: none; width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 11px; background: transparent; color: var(--text-2); }
+.lx-attach button:hover { background: var(--fill-hover); color: var(--text-1); }
+.lx-attach button svg { width: 13px; height: 13px; }
+@keyframes lx-attach-in { from { opacity: 0; transform: scale(0.85); } to { opacity: 1; transform: none; } }
+
+/* ---------- 结果区：外层做高度过渡，里面滚动（滚动条隐藏） ---------- */
+.lx-wrap { position: relative; height: 0; overflow: hidden; border-top: 1px solid transparent;
+  transition: height var(--dur-normal) var(--ease-glide), border-color var(--dur-fast) var(--ease-smooth); }
+.lx-wrap.has-items { border-top-color: var(--stroke); }
+.lx-results { max-height: 452px; overflow-y: auto; scrollbar-width: none; }
+.lx-results::-webkit-scrollbar { display: none; }
+.lx-content { position: relative; padding: 4px 8px 8px; }
+/* AI 结果卡片代替结果列表：WinUI 里卡片外边距 20 16 20 12（卡片本身的样式见 style.css .ai-card，之后做成组件） */
+pane-launcher.has-card .lx-content { padding: 16px 20px 12px; }
+pane-launcher.has-card .ai-card { padding: 0; }
+
+.lx-label { padding: 8px 12px 4px; font-size: var(--text-xs); letter-spacing: 0.02em; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 可折叠的组名（WinUI ListSectionTemplate / TileSectionTemplate 的组名）：右边 12 的小箭头，折叠的常显，展开的悬停组名才出 */
+.lx-label.fold { display: flex; align-items: center; gap: 2px; width: fit-content; max-width: 100%; cursor: default; }
+.lx-label.fold > svg { flex: none; width: 12px; height: 12px; opacity: 0; transition: opacity var(--dur-fast) ease; }
+.lx-label.fold:hover > svg, .lx-label.fold.folded > svg { opacity: 1; }
+pane-launcher mark { background: none; color: inherit; font-weight: 700; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-decoration-color: var(--text-3); }
+
+/* 格子 */
+.lx-tiles { display: grid; grid-template-columns: repeat(auto-fill, 82px); }
+.lx-tile { position: relative; z-index: 1; display: grid; justify-items: center; align-content: start; gap: 6px; height: 92px; padding: 10px 4px 0; border-radius: var(--radius-item); cursor: default; }
+.lx-tic { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--fill-control); box-shadow: inset 0 0 0 1px var(--stroke); color: var(--text-1); }
+.lx-tic.colored { color: #fff; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18); }
+.lx-tic svg { width: 22px; height: 22px; }
+.lx-tic.colored svg { stroke-width: 1.9; }
+.lx-name { width: 100%; font-size: var(--text-sm); line-height: 15.6px; color: var(--text-1); text-align: center; white-space: normal; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* 按住 Alt：动作格子的序号。issue 100（2026-12-01 用户定）：原来是 fill-control 半透明方块，贴在图标旁边，深色下像一块不融合的灰块；
+   改成磨砂圆角方块（17、圆角 5、10 号字 600、text-1）：模糊底下压着的图标（blur 4px）+ 薄白（--badge-frost），半透明，颜色跟着下面的壁纸走，描边上亮下淡当高光边（--badge-edge-top / -bottom），
+   压在图标左上角（格子里图标从 21,10 起，徽章从 18,7 起），盖住的那块透出图标的颜色。WinUI LauncherView.xaml + Controls.xaml PaneBadgeFrostBrush / PaneBadgeEdgeBrush 同 */
+.lx-num, .lx-rnum { position: absolute; top: 7px; left: 18px; display: none; box-sizing: border-box; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 5px;
+  background: var(--badge-frost); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+  border: 1px solid transparent; border-color: var(--badge-edge-top) var(--badge-edge-bottom) var(--badge-edge-bottom);
+  font-size: 10px; font-weight: 600; line-height: 15px; text-align: center; color: var(--text-1); }
+:root { --badge-frost: rgb(255 255 255 / 0.40); --badge-edge-top: rgb(255 255 255 / 0.95); --badge-edge-bottom: rgb(0 0 0 / 0.08); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --badge-frost: rgb(255 255 255 / 0.15); --badge-edge-top: rgb(255 255 255 / 0.4); --badge-edge-bottom: rgb(255 255 255 / 0.08); } }
+:root[data-theme="dark"] { --badge-frost: rgb(255 255 255 / 0.15); --badge-edge-top: rgb(255 255 255 / 0.4); --badge-edge-bottom: rgb(255 255 255 / 0.08); }
+pane-launcher.alt .lx-num { display: block; }
+/* 按住 Ctrl：前 9 个结果的序号（issue 75），样式同 .lx-num；列表行压在图标左上角（图标从 12,8 起） */
+.lx-row > .lx-rnum { top: 5px; left: 9px; }
+pane-launcher.ctrl .lx-rnum { display: block; }
+
+/* 列表行 */
+.lx-row { position: relative; z-index: 1; display: grid; grid-template-columns: 32px 1fr auto; align-items: center; gap: 12px; height: 48px; padding: 0 12px; border-radius: var(--radius-item); cursor: default; }
+.lx-ric { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: var(--fill-control); box-shadow: inset 0 0 0 1px var(--stroke); color: var(--text-2); }
+.lx-ric.colored { color: #fff; box-shadow: none; }
+.lx-ric svg { width: 17px; height: 17px; }
+.lx-ric.colored svg { stroke-width: 2; }
+.lx-text { display: grid; gap: 1px; min-width: 0; }
+.lx-t { font-size: var(--text-md); color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lx-s { font-size: var(--text-xs); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lx-s.mono { font-family: var(--font-mono); }
+/* 网页搜索历史行：选中（含悬停）时行尾出 ×（issue 39），24 见方、圆角 12、图形 13 */
+.lx-tail { display: flex; align-items: center; gap: 8px; }
+.lx-x { display: none; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 12px; background: transparent; color: var(--text-3); }
+.lx-x svg { width: 13px; height: 13px; }
+.lx-x:hover { background: var(--fill-hover); color: var(--text-1); }
+.lx-row.sel .lx-x { display: grid; }
+.lx-row.more { height: 38px; }
+.lx-row.more > svg { width: 16px; height: 16px; justify-self: center; color: var(--text-3); }
+.lx-row.more .lx-t { font-size: var(--text-sm); color: var(--text-2); }
+
+/* 算式 */
+.lx-calcs { margin-top: 4px; }
+.lx-calc { position: relative; z-index: 1; display: flex; align-items: flex-end; gap: 10px; padding: 10px 12px 12px; border-radius: var(--radius-item); }
+.lx-calc b { max-width: 440px; font-family: var(--font-display); font-size: var(--text-hero); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lx-calc span { margin-bottom: 4px; font-size: var(--text-sm); color: var(--text-3); white-space: nowrap; }
+
+/* ---------- 底部提示栏：选中的那一项按 Enter / Tab / Ctrl+Enter 会做什么 ---------- */
+.lx-foot { display: flex; align-items: center; gap: 14px; height: 34px; padding: 0 20px; border-top: 1px solid var(--stroke); font-size: var(--text-xs); }
+.lx-foot[hidden] { display: none; }
+.lx-what { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
+.lx-keys { flex: none; flex-wrap: nowrap; }

@@ -388,7 +388,7 @@ public sealed partial class ScreenshotOverlay
     void ScheduleQr()
     {
         var sel = Session.Selection;
-        bool want = IsOwner && drag == DragKind.None && !Session.Finishing && !Session.RecordMode && sel != null && Session.App.Screenshot != null && Session.App.Store.Current.Screenshot.DetectQr;
+        bool want = IsOwner && drag == DragKind.None && !Session.Finishing && !Session.LiveMode && sel != null && Session.App.Screenshot != null && Session.App.Store.Current.Screenshot.DetectQr;
         if (!want) { CancelQr(); return; }
         if (sel == qrPending || sel == Session.QrFor) return;
         CancelQr();

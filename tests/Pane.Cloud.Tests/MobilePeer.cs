@@ -22,7 +22,7 @@ internal static partial class Program
         var source = new ClipFixture();
         var writer = new MobileWriter();
         using var history = new ClipboardHistory(pc, source, writer, new WindowsClipboardImages());
-        var notes = new NoteStore(() => NoteDisk.FolderFor(root, null), pc.StorageSync, File.Delete);
+        var notes = new NoteStore(() => Pane.Services.Clipboard.StorageLocation.ResolveMemo(root,pc.Current.Storage).Path, pc.StorageSync, File.Delete);
         await Task.WhenAll(history.Ready, notes.Completion);
         var network = new Faults();
         await using var account = new AccountService(root, "1.0.0", network);
@@ -123,7 +123,7 @@ internal static partial class Program
                     Check(reply["accepted"]!.AsArray().Count == 1, "服务端接收手机过滤类别");
                     result["seq"] = reply["seq"]!.DeepClone();
                     await sync.SyncNowAsync(ct);
-                    var journal = JsonNode.Parse(File.ReadAllBytes(Path.Combine(root,"cloud","sync.json")))!;
+                    var journal = JsonNode.Parse(File.ReadAllBytes(new SyncJournalFiles(root).PathFor(SyncBackendKind.Cloud,account.SyncIdentity().Owner!)))!;
                     Check((long)journal["Cursor"]! >= (long)result["seq"]!, "Windows 游标越过该序号");
                     break;
                 case "clear":

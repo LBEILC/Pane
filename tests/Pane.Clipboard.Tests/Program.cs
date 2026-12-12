@@ -18,17 +18,23 @@ static partial class Program
         if(args is ["--mirror-export"]){await MirrorExport097Tests();return;}
         if(args is ["--123"]){await MemoTransfer123Tests();TestResults.Pass();return;}
         if(args is ["--144"]){await MemoTags144Tests();TestResults.Pass();return;}
+        if(args is ["--clipboard-tags"]){await ClipboardTagTests();TestResults.Pass();return;}
+        if(args is ["--198"]){await MemoLocation198Tests();TestResults.Pass();return;}
         if(args is ["--136"]){await MemoFolder136Tests();TestResults.Pass();return;}
         if(args is ["--083"]){await Transfer083Tests();TestResults.Pass();return;}
         if(args is ["--082"]){await Storage082Tests();TestResults.Pass();return;}
         if(args is ["--hidden-paste",var output]){HiddenPasteTests(output);return;}
-        string native=Path.GetFullPath(args[0]);
+        // 无参数时使用同一工作树的 JIT 构建所生成的原生库。
+        string native = args.Length == 0 || args is ["--copy-only"]
+            ? Path.GetFullPath("../../../../../src/Pane.App/bin/native/Pane.Native.dll", AppContext.BaseDirectory)
+            : Path.GetFullPath(args[0]);
         NativeLibrary.SetDllImportResolver(Assembly.GetExecutingAssembly(),(name,_,_)=>name=="Pane.Native.dll"?NativeLibrary.Load(native):0);
-        if(args is [_, "--106" or "--173" or "--174" or "--175" or "--177" or "--179"])
+        if(args is ["--copy-only"]) args = [native, "--copy-only"];
+        if(args is [_, "--copy-only" or "--106" or "--173" or "--174" or "--175" or "--177" or "--179"])
         {
             try
             {
-                IsolatedClipboard(args[1] switch { "--106" => Clipboard106Cases, "--174" => Screenshot174Cases, "--175" => Pin175Cases, "--177" => Record177Copy, "--179" => CopyFiles179Clipboard, _ => Pin173Cases });
+                IsolatedClipboard(args[1] switch { "--copy-only" => CopyOnlyCases, "--106" => Clipboard106Cases, "--174" => Screenshot174Cases, "--175" => Pin175Cases, "--177" => Record177Copy, "--179" => CopyFiles179Clipboard, _ => Pin173Cases });
                 Console.WriteLine($"PASS clipboard {args[1]} assertions={checks}; isolatedWindowStation=1");
                 TestResults.Pass();
             }
@@ -108,6 +114,7 @@ static partial class Program
         }
         settings.Load();Check(!settings.Current.Clipboard.RecordText&&!settings.Current.Clipboard.RecordFiles&&settings.Current.Clipboard.Limit==200&&settings.Current.Clipboard.ExcludedPrograms[0]=="BLOCKED.EXE","new settings roundtrip");
         using(var source=new WindowsClipboardSource(settings,true)){source.Captured+=_=>throw new Exception("observe read content");source.Start();await Task.Delay(150);Check(source.Registered,"native register");source.Dispose();Check(source.Removed,"native unregister and thread join");}
+        await Dedupe192Tests();
         await SwitchTests();
         await PersistenceTests();
         await FileThumbnailTests();
@@ -115,6 +122,7 @@ static partial class Program
         PasteTests();
         await Capture080Tests();
         await CopyFiles179Tests();
+        await FilePaste187();
         Console.WriteLine($"PASS clipboard assertions={checks};systemClipboardRead=0;systemClipboardWrite=0;listenerStopped=1");
         TestResults.Pass();
     }

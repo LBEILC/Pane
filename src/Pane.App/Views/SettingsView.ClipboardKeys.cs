@@ -15,6 +15,7 @@ public sealed partial class SettingsView
     static string ClipKeyName(string action) => action switch
     {
         ClipKeyActions.PlainPaste => Strings.Settings_ClipKey_PlainPaste,
+        ClipKeyActions.Copy => Strings.Settings_ClipKey_Copy,
         ClipKeyActions.More => Strings.Launcher_MoreActions,
         ClipKeyActions.Pin => Strings.Settings_ClipKey_Pin,
         ClipKeyActions.PinPanel => Strings.Clipboard_PinPanel,
@@ -50,7 +51,7 @@ public sealed partial class SettingsView
             }
             var box = new HotkeyBox(key ?? new Settings.Hotkey(KeyModifiers.None, 0), SmallProto, KbdProto, FillProto.Background, FillProto.BorderBrush, Accent())
             {
-                AllowBareKeys = true,
+                Use = HotkeyUse.LocalPanelKey,
                 Validate = h => ClipKeyProblem(app.Store.Current.Clipboard, action, h),
             };
             TrackRecording(box);   // 录入时暂停全局热键、推迟整页重建（issue 102）
@@ -92,8 +93,9 @@ public sealed partial class SettingsView
         // 固定的键：↑ ↓ Enter Esc（不带 Ctrl / Alt）、Alt+1～9
         if (!ctrl && !alt && vk is Up or Down or Esc || m == KeyModifiers.None && vk == Enter) return string.Format(Strings.Settings_ClipKey_Fixed, (object?)HotkeyBox.Text(h));
         if (alt && !ctrl && vk is >= 0x31 and <= 0x39) return Strings.Settings_ClipKey_QuickPaste;
-        // 搜索框的编辑键
-        if (m == KeyModifiers.Ctrl && vk is (ushort)'A' or (ushort)'C' or (ushort)'V' or (ushort)'X' or (ushort)'Z' or (ushort)'Y')
+        // 搜索框的编辑键。Ctrl+C 留给「复制」（PANE-55，默认就是它；搜索框里有选中文字时仍复制文字），别的操作不能用
+        if (m == KeyModifiers.Ctrl && vk is (ushort)'A' or (ushort)'C' or (ushort)'V' or (ushort)'X' or (ushort)'Z' or (ushort)'Y'
+            && !(vk == (ushort)'C' && action == ClipKeyActions.Copy))
             return string.Format(Strings.Settings_ClipKey_EditKey, (object?)HotkeyBox.Text(h));
         // 不带 Ctrl / Alt 的只能是 Tab、Delete、Insert、F 键（可带 Shift），或 Shift+Enter；其余会挡住打字搜索
         if (!ctrl && !alt && !(vk is Tab or Delete or Insert or >= F1 and <= F24 || vk == Enter && m == KeyModifiers.Shift))

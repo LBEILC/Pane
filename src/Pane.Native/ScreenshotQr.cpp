@@ -30,6 +30,12 @@ Reader locate(const BYTE* bgra, int stride, Area area, int w, int h, volatile LO
     return reader;
 }
 
+bool extractCandidate(const quirc* reader, int index, quirc_code& code)
+{
+    quirc_extract(reader,index,&code);
+    return code.size > 17 && quirc_bitmap_size_valid(code.size);
+}
+
 Area bounds(const quirc_code& code, Area area, int w, int h)
 {
     int left=w, top=h, right=0, bottom=0;
@@ -88,7 +94,7 @@ bool refine(const BYTE* bgra, int width, int height, Area target, volatile LONG*
     for (int i=0;i<quirc_count(reader.get());++i) {
         if (cancelled(flag)) return false;
         quirc_code candidate{};
-        quirc_extract(reader.get(),i,&candidate);
+        if (!extractCandidate(reader.get(),i,candidate)) continue;
         auto box=bounds(candidate,roi,roi.w,roi.h);
         double dx=box.x-target.x+(box.w-target.w)*0.5, dy=box.y-target.y+(box.h-target.h)*0.5;
         if (std::abs(dx)>target.w/3.0 || std::abs(dy)>target.h/3.0) continue;
@@ -115,7 +121,7 @@ extern "C" __declspec(dllexport) int PaneQrScan(const BYTE* pixels,int width,int
         for (int i=0;i<quirc_count(reader.get());++i) {
             if (cancelled(flag)) return 0;
             quirc_code code{};
-            quirc_extract(reader.get(),i,&code);
+            if (!extractCandidate(reader.get(),i,code)) continue;
             auto box=bounds(code,full,w,h);
             if (box.w && box.h) candidates.emplace_back(box,i);
         }
@@ -129,7 +135,7 @@ extern "C" __declspec(dllexport) int PaneQrScan(const BYTE* pixels,int width,int
             if (scale==1 || !refine(pixels,width,height,box,flag,result)) {
                 if (cancelled(flag)) return 0;
                 quirc_code code{};
-                quirc_extract(reader.get(),index,&code);
+                if (!extractCandidate(reader.get(),index,code)) continue;
                 if (!decode(code,result)) continue;
                 result.bounds=box;
             }

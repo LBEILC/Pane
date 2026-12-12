@@ -1,6 +1,6 @@
 // 截图第一期（2026-11-27，用户定范围）：界面（截图层上的选区、标注、工具条，贴图）和截图服务之间的接口。
 // 归设计负责人定义，工程照着实现（任务 165）；截图二期 A / B（PANE-26 / 27）见任务 174，贴图进阶（PANE-28）见任务 175，
-// 长截图与录屏（PANE-29）见任务 176 / 177，录屏声音见任务 181。交互见 docs/design.md「截图第一期」，原型 prototype/screenshot.html。
+// 长截图与录屏（PANE-29）见任务 176 / 177，录屏声音见任务 181，离线文字识别（PANE-46）见任务 190。交互见 docs/design.md「截图第一期」，原型 prototype/screenshot.html。
 namespace Pane.Contracts;
 
 /// <summary>虚拟桌面上的矩形，物理像素（多显示器时可以是负坐标）。</summary>
@@ -121,7 +121,7 @@ public interface IScreenshotService
     //   延时截图没有反应、翻译提示无法识别文字、二维码不出、美化原样输出、颜色只给 HEX。交互见 docs/design.md「截图二期」。
 
     /// <summary>
-    /// 延时截图（托盘「延时截图」、启动器命令「延时截图」、延时截图热键）。按 <see cref="Pane.Settings.ScreenshotSettings.DelaySeconds"/> 倒计时：
+    /// 整屏延时截图（任务 174；任务 194 起界面只在 <see cref="DelayAreaSupported"/> 为 false 时拿它代替选区版，延时热键在工程实现 194 前也走它）。按 <see cref="Pane.Settings.ScreenshotSettings.DelaySeconds"/> 倒计时：
     /// 立即发一次 <see cref="Countdown"/>(N)，之后每秒一次，到 0 时发 <see cref="Countdown"/>(0) 再发 <see cref="Requested"/>（来源照传）。
     /// 倒计时中：再调一次或再按延时热键 = 取消；按截图热键或调 <see cref="Request"/> = 立即截图；Esc（倒计时期间临时注册，结束即注销）、锁屏、能力停用 = 取消。
     /// 截图层已经开着时不做事。发起的面板（启动器、超级面板、托盘菜单）由宿主在开始倒计时时藏起来。
@@ -134,6 +134,29 @@ public interface IScreenshotService
     /// <summary>倒计时变化，界面线程触发。界面据此显示、更新、收起倒计时提示；Remaining = 0 时界面立即收起（宿主随后 DwmFlush 再冻结）。</summary>
     event EventHandler<ScreenshotCountdown>? Countdown { add { } remove { } }
 
+    // ↓ 选区后延时截图（2026-12-09 设计加，2.0 实测反馈，任务 194，docs/design.md「截图二期 → 延时截图」）。
+    //   改成「先框选、再倒计时」：托盘、启动器、延时热键都以「延时模式」打开截图层，框好后点「开始倒计时」才倒计时；
+    //   到点重新冻结，截图层带着原来的选区打开（选区由界面自己记着、自己恢复，服务不管）。
+    //   都带默认实现：工程实现前 DelayAreaSupported = false，界面用上面的整屏 RequestDelayed 代替（没有选区框），延时热键仍是旧的整屏倒计时。
+
+    /// <summary>服务支持选区后延时截图（<see cref="RequestDelayed(ScreenshotSource, ScreenRect)"/> 画选区框、延时热键改发 <see cref="DelayRequested"/>）。</summary>
+    bool DelayAreaSupported => false;
+
+    /// <summary>
+    /// 选区后延时截图：截图层已经关掉、桌面是活的，按 <see cref="Pane.Settings.ScreenshotSettings.DelaySeconds"/> 倒计时，到点截 <paramref name="area"/>（虚拟桌面物理像素，只在一块屏上）。
+    /// 和整屏版一样：立即发一次 <see cref="Countdown"/>(N)，每秒一次，到 0 时发 <see cref="Countdown"/>(0)、DwmFlush，再发 <see cref="Requested"/>（来源照传）；
+    /// 取消、立即截、临时 Esc、锁屏 / 睡眠 / 能力停用取消的规则同整屏版。<see cref="ScreenshotCountdown.Monitor"/> 是选区所在的屏，<see cref="ScreenshotCountdown.Area"/> = <paramref name="area"/>。
+    /// 区别：倒计时期间在选区外侧画 2 px 主题色框（同录屏倒计时的框：原生窗口、鼠标穿透、排除捕获），发 Countdown(0) 时一起收起；不在屏幕中间出提示（界面自己放倒计时条）。
+    /// 正在倒计时（任一种）时调用 = 取消。截图层开着、长截图或录制中不做事。默认实现退回整屏版。
+    /// </summary>
+    void RequestDelayed(ScreenshotSource source, ScreenRect area) => RequestDelayed(source);
+
+    /// <summary>
+    /// 按了延时截图热键、且没有在倒计时（倒计时中按 = 取消，服务自己处理，不发这个事件）。界面线程触发；截图层开着时也照发（界面切到延时模式）。
+    /// 界面收到后以延时模式打开截图层（<see cref="Request"/>），或把开着的截图层切到延时模式。<see cref="DelayAreaSupported"/> 为 true 时延时热键只走这里，不再直接整屏倒计时。
+    /// </summary>
+    event EventHandler? DelayRequested { add { } remove { } }
+
     /// <summary>各个热键注册失败的说明（同 <see cref="HotkeyProblem"/>），没问题为 null。变化时发 <see cref="ProblemChanged"/>。</summary>
     string? ProblemOf(ScreenshotHotkey which) => which switch
     {
@@ -145,6 +168,7 @@ public interface IScreenshotService
     /// <summary>
     /// 本机识别文字（截图工具条「翻译」、贴图「翻译」，issue 104）：系统 OCR，按界面语言和已装的识别语言选；行高不到 20 像素的小字放大 2 倍再认。
     /// 按行拼接，行内按词间距补空格（中文之间不补）。系统没有识别能力或语言（未打包被拒、没有语言包）返回 null；认不出文字返回 ""。不联网、不发图片。
+    /// 任务 190 起界面改调 <see cref="RecognizeAsync"/>；这个方法保留为「只用系统 OCR」，供 RecognizeAsync 回落和旧调用方使用，语义不变。
     /// </summary>
     Task<string?> RecognizeTextAsync(ScreenshotImage image, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 
@@ -205,6 +229,14 @@ public interface IScreenshotService
     /// </summary>
     ILongShot? StartLongShot(ScreenRect area, nint window, int previewWidth, int previewHeight) => null;
 
+    /// <summary>
+    /// 四向长截图（任务 185，PANE-42，2026-12-03 设计加）：同上，另给横向预览框 <paramref name="stripWidth"/> × <paramref name="stripHeight"/>（物理像素）。
+    /// 主轴锁定到 <see cref="LongShotDirection.Left"/> / <see cref="LongShotDirection.Right"/> 后，<see cref="LongShotProgress.Preview"/> 按横向框缩小（见 <see cref="LongShotProgress"/>）。
+    /// 界面只调这一个；默认实现转给上面的四参数版（只支持纵向），工程实现四向后改为实现这一个。
+    /// </summary>
+    ILongShot? StartLongShot(ScreenRect area, nint window, int previewWidth, int previewHeight, int stripWidth, int stripHeight)
+        => StartLongShot(area, window, previewWidth, previewHeight);
+
     /// <summary>能录哪些（任务 177 实现 MP4 / GIF，任务 181 加声音）。None 时截图工具条、托盘、启动器都不出「录屏」。</summary>
     RecordSupport RecordSupport => RecordSupport.None;
 
@@ -222,34 +254,232 @@ public interface IScreenshotService
 
     /// <summary>把一个文件（录好的 MP4 / GIF）以文件形式放进系统剪贴板（同资源管理器复制文件），可直接粘贴到聊天或文件夹。不进剪贴板历史。</summary>
     Task CopyFileAsync(string path, CancellationToken cancellationToken) => Task.FromException(new NotSupportedException());
+
+    // ↓ 离线文字识别（PANE-46，issue 117，2026-12-07 设计加，任务 190）。都带默认实现：阶段 B 之前「提取文字」「翻译」照旧走系统 OCR
+    //   （上面的 RecognizeTextAsync），设置页不出「离线增强模型」。交互见 docs/design.md「离线文字识别」，原型 prototype/settings.html#screenshot。
+
+    /// <summary>离线模型包的管理（下载、取消、换位置、删除）。null = 这个构建没有离线识别能力（阶段 B 之前），设置页只说明系统自带识别。</summary>
+    IOcrModelManager? OcrModels => null;
+
+    /// <summary>
+    /// 识别文字（截图工具条「提取文字」「翻译」、贴图菜单同名两项都走这里；界面不再直接调 <see cref="RecognizeTextAsync"/>）。
+    /// 引擎：<see cref="OcrRequest.Engine"/> 为 null 时按 <see cref="Pane.Settings.OcrSettings.Engine"/>；要离线但模型不是 Ready（没下载、下载 / 迁移中、损坏、找不到）、
+    /// 或离线识别进程失败（崩溃、超时、CPU 不支持、格式不对）时，这一次改用系统 OCR，结果里 <see cref="OcrRecognitionResult.Fallback"/> 写明原因。
+    /// 两个引擎都不可用：<see cref="OcrOutcome.Unavailable"/>。不联网、不发图片；不会因为失败自动改走「识别图片」。取消抛 <see cref="OperationCanceledException"/>，不回落。
+    /// 默认实现（阶段 B 之前）：只用系统 OCR，没有模型服务时 Fallback = None。
+    /// </summary>
+    async Task<OcrRecognitionResult> RecognizeAsync(OcrRequest request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var text = await RecognizeTextAsync(request.Image, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var fallback = request.Engine == Pane.Settings.OcrEngineKind.System || OcrModels is not { } models ? OcrFallback.None
+            : models.State.Status switch
+            {
+                OcrModelStatus.Ready => OcrFallback.Failed,
+                OcrModelStatus.Damaged => OcrFallback.Damaged,
+                OcrModelStatus.Missing => OcrFallback.Missing,
+                OcrModelStatus.Downloading or OcrModelStatus.Verifying or OcrModelStatus.Moving => OcrFallback.Busy,
+                _ => OcrFallback.NotInstalled,
+            };
+        return OcrRecognitionResult.FromSystem(text, fallback);
+    }
 }
+
+// ---------------- 文字识别与离线模型（PANE-46，任务 190） ----------------
+// 类型名都避开 Windows.Media.Ocr 里的 OcrEngine / OcrResult / OcrLine / OcrWord（服务同时引用两个命名空间）。
+
+/// <summary>一次识别请求。<paramref name="Image"/>：选区合成后的位图（带标注、不带美化，物理像素）。<paramref name="Engine"/>：null = 按设置；System = 只用系统 OCR（不启动离线识别进程）。</summary>
+public sealed record OcrRequest(ScreenshotImage Image, Pane.Settings.OcrEngineKind? Engine = null);
+
+/// <summary>识别结果的大类。Text = 有文字；NoText = 认不出文字（空白图、纯图形）；Unavailable = 两个引擎都不能用（系统没有识别语言、离线也没就绪或失败）。</summary>
+public enum OcrOutcome { Text, NoText, Unavailable }
+
+/// <summary>
+/// 想用离线模型却改用了系统 OCR 的原因（界面在结果窗口底栏说明）。None = 用的就是想用的引擎（或这个构建没有离线能力）；
+/// NotInstalled = 还没下载（界面给「下载离线增强模型」入口，不当成问题）；Damaged = 模型文件缺失或校验不符；Missing = 模型文件夹找不到（拔盘、改名、没权限）；
+/// Busy = 正在下载、校验或迁移；Failed = 离线识别进程失败（<see cref="OcrRecognitionResult.Detail"/> 给原因）。
+/// </summary>
+public enum OcrFallback { None, NotInstalled, Damaged, Missing, Busy, Failed }
+
+/// <summary>
+/// 一行文字。<paramref name="Bounds"/>：相对请求图片的物理像素外接矩形（离线模型的四边形取外接矩形；系统 OCR 取词框并集）。
+/// <paramref name="Confidence"/>：0～1，离线模型给，系统 OCR 为 null。首版界面不画框，留给以后「在图上选字」。
+/// </summary>
+public sealed record OcrTextLine(string Text, ScreenRect Bounds, double? Confidence = null);
+
+/// <summary>
+/// 识别结果。<paramref name="Text"/>：按阅读顺序用换行连起来的全文（中日韩字之间不补空格，保留拉丁词之间的空格）；没有文字时为 ""。
+/// <paramref name="Engine"/>：实际用的引擎。<paramref name="EngineVersion"/>：离线时是模型包版本（如「PP-OCRv6 small 2026.12.1」），系统时为 null。
+/// <paramref name="Lines"/>：逐行结果（可以为空列表，系统 OCR 旧实现不给行）。<paramref name="Detail"/>：Fallback = Failed 或 Outcome = Unavailable 时给用户看的原因，可为 null。
+/// </summary>
+public sealed record OcrRecognitionResult(OcrOutcome Outcome, string Text, Pane.Settings.OcrEngineKind Engine, IReadOnlyList<OcrTextLine> Lines,
+    string? EngineVersion = null, OcrFallback Fallback = OcrFallback.None, string? Detail = null)
+{
+    /// <summary>把旧的 <see cref="IScreenshotService.RecognizeTextAsync"/> 结果包成新结果：null = 不可用，空白 = 没有文字。</summary>
+    public static OcrRecognitionResult FromSystem(string? text, OcrFallback fallback = OcrFallback.None) => new(
+        text is null ? OcrOutcome.Unavailable : string.IsNullOrWhiteSpace(text) ? OcrOutcome.NoText : OcrOutcome.Text,
+        text?.Trim('\r', '\n') ?? "", Pane.Settings.OcrEngineKind.System, [], null, fallback);
+}
+
+/// <summary>模型包的种类。Base = 通用包（引擎 + 简繁中 / 英 / 日识别模型），首版只有它；Extension = 语言扩展包（如韩文，等真值样本验收后才开放，界面首版不画）。</summary>
+public enum OcrPackKind { Base, Extension }
+
+/// <summary>
+/// 一个可装的模型包（来自这个 Pane 构建内置的允许清单，不联网就能读）。
+/// <paramref name="Id"/>：稳定标识（基础包 "cjk"）；<paramref name="Version"/>：包版本（如 "2026.12.1"）；<paramref name="Model"/>：给用户看的模型名（如 "PP-OCRv6 small"）；
+/// <paramref name="Languages"/>：BCP-47 语言标记（基础包 zh-Hans、zh-Hant、en、ja）；<paramref name="DownloadBytes"/>：要下载的字节数（基础包含引擎，约 31.0 MiB）；
+/// <paramref name="ModelBytes"/>：展开后放在模型目录的字节数（约 30.3 MiB）；<paramref name="EngineBytes"/>：放在安装目录的识别引擎字节数（约 13.6 MiB，扩展包为 0）。
+/// </summary>
+public sealed record OcrPackInfo(string Id, OcrPackKind Kind, string Version, string Model, IReadOnlyList<string> Languages,
+    long DownloadBytes, long ModelBytes, long EngineBytes);
+
+/// <summary>
+/// 离线模型的状态。NotInstalled = 没下载；Downloading = 下载中（有进度）；Verifying = 校验、解压中；Moving = 迁移到新位置中（有进度）；
+/// Ready = 可用；Damaged = 文件缺失或校验不符（识别时改用系统 OCR）；Missing = 模型文件夹找不到（拔盘、改名、没权限；配置保留，不会静默下到系统盘）；
+/// Failed = 上次下载失败且没有可用的包（<see cref="OcrModelState.Error"/> 给原因；有旧包可用时状态仍是 Ready，只带 Error）。
+/// </summary>
+public enum OcrModelStatus { NotInstalled, Downloading, Verifying, Moving, Ready, Damaged, Missing, Failed }
+
+/// <summary>
+/// 离线模型此刻的状态（界面整块按它画，只读、不可变）。
+/// <paramref name="Directory"/>：模型目录（设置里的 ModelDirectory，null 时为默认位置的完整路径）；<paramref name="IsDefaultDirectory"/>：是不是默认位置。
+/// <paramref name="Version"/>：已装的包版本（Ready / Damaged 时有）；<paramref name="ModelBytes"/> / <paramref name="EngineBytes"/>：已装的实际占用（没装为 0）。
+/// <paramref name="Done"/> / <paramref name="Total"/>：Downloading 时是已下载 / 总字节，Moving 时是已复制 / 总字节，其余为 0。
+/// <paramref name="Error"/>：最近一次下载、迁移、删除失败给用户看的原因（Failed 时必有；Ready 时也可能有，如迁移失败、仍用原位置）；下一次操作开始时清掉。
+/// <paramref name="Extensions"/>：已装的扩展包 Id（预留，首版总是空）。
+/// </summary>
+public sealed record OcrModelState(OcrModelStatus Status, string Directory, bool IsDefaultDirectory, string? Version = null,
+    long ModelBytes = 0, long EngineBytes = 0, long Done = 0, long Total = 0, string? Error = null, IReadOnlyList<string>? Extensions = null)
+{
+    /// <summary>正在下载、校验或迁移（这时界面只给「取消」）。</summary>
+    public bool Busy => Status is OcrModelStatus.Downloading or OcrModelStatus.Verifying or OcrModelStatus.Moving;
+    /// <summary>有已装的包（可用或需要修复），设置页出「识别引擎」选择和「删除」。</summary>
+    public bool Installed => Status is OcrModelStatus.Ready or OcrModelStatus.Damaged or OcrModelStatus.Missing || Version != null;
+}
+
+/// <summary>
+/// 检查用户选的文件夹能不能放模型（<see cref="IOcrModelManager.CheckFolderAsync"/>）。Usable = 可以放（空的或没有 Pane 的模型）；
+/// HasPack = 已有完整、校验通过、和这个 Pane 兼容的包，可以原位复用（不用下载）；Unusable = 不能用（<see cref="OcrFolderCheck.Problem"/> 给原因）。
+/// </summary>
+public enum OcrFolderVerdict { Usable, HasPack, Unusable }
+
+/// <summary>
+/// 文件夹检查结果。<paramref name="Directory"/>：实际要用的模型目录——所选文件夹本身带 Pane 模型目录标记就是它，否则是它下面的「Pane OCR」子文件夹。
+/// <paramref name="FreeBytes"/>：所在卷的可用空间；<paramref name="Version"/>：HasPack 时已有包的版本；<paramref name="Problem"/>：Unusable 时给用户看的原因
+/// （系统 / 安装目录、和当前目录嵌套、网络位置、重解析点、没有写权限、空间不足等，文案用 <c>Settings_Ocr_Folder*</c> 资源）。
+/// </summary>
+public sealed record OcrFolderCheck(string Directory, OcrFolderVerdict Verdict, long FreeBytes, string? Version = null, string? Problem = null);
+
+/// <summary>
+/// 换位置的方式（<see cref="IOcrModelManager.MoveAsync"/>）。Migrate = 把当前可用的包复制到新位置、逐个校验、切换，成功后删掉原位置里 Pane 自己的模型文件（只删清单里的）；
+/// Reuse = 新位置已有完整的包，校验后直接用（不下载；原位置的包不动）；Switch = 只换位置（当前没有可用的包，之后在新位置下载）。
+/// </summary>
+public enum OcrMoveMode { Migrate, Reuse, Switch }
+
+/// <summary>
+/// 离线模型包的管理（PANE-46，任务 190）。只管模型数据和识别引擎文件，不管识别本身（识别走 <see cref="IScreenshotService.RecognizeAsync"/>）。
+/// 规则：只在用户点「下载」后才建目录、才联网；只访问内置清单里的受信下载源；包按清单逐文件校验 SHA-256 后才启用；删除、迁移只动清单里的文件，
+/// 目录里其他文件和用户选的父文件夹一律保留。识别引擎（EXE / DLL）只放在安装目录下固定位置，按程序内置哈希校验后才加载，不放进模型目录。细则见任务 190「阶段 B」。
+/// </summary>
+public interface IOcrModelManager
+{
+    /// <summary>当前状态。</summary>
+    OcrModelState State { get; }
+
+    /// <summary>这个构建能装的包（内置允许清单）。第一项是基础包；首版只有基础包，扩展包（韩文等）验收前不列出。</summary>
+    IReadOnlyList<OcrPackInfo> Packs { get; }
+
+    /// <summary>默认模型目录的完整路径（安装版 %LocalAppData%\Pane\ocr-models，便携版 data\ocr-models）。</summary>
+    string DefaultDirectory { get; }
+
+    /// <summary>状态或进度变化。界面线程触发；进度最多每 250 毫秒一次。</summary>
+    event EventHandler? Changed;
+
+    /// <summary>
+    /// 下载并安装基础包到当前目录（没装时「下载」、Damaged 时「修复」、Failed 时「重试」都调它；已就绪时不做事）。支持断点续传（同版本的分片还在就接着下）。
+    /// 进度经 <see cref="State"/>（Downloading → Verifying → Ready）和 <see cref="Changed"/> 报。失败抛 <see cref="OcrModelException"/>（Message 给用户看），
+    /// 状态变 Failed（或保留可用的旧包并带 Error）；取消抛 <see cref="OperationCanceledException"/>，回到开始前的状态，保留分片。
+    /// </summary>
+    Task DownloadAsync(CancellationToken cancellationToken);
+
+    /// <summary>取消正在进行的下载或迁移（同取消对应调用的令牌；没有就不做事）。</summary>
+    void Cancel();
+
+    /// <summary>检查选择器返回的文件夹；传 null 时直接检查默认模型目录。不写文件、不建目录。</summary>
+    Task<OcrFolderCheck> CheckFolderAsync(string? folder, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 换模型位置。<paramref name="directory"/>：<see cref="OcrFolderCheck.Directory"/>，null = 回到默认位置。成功后服务自己把
+    /// <see cref="Pane.Settings.OcrSettings.ModelDirectory"/> 存进设置（默认位置存 null）；失败抛 <see cref="OcrModelException"/>，取消抛
+    /// <see cref="OperationCanceledException"/>，两种情况都继续用原位置。迁移期间识别改用系统 OCR（Fallback = Busy）。
+    /// </summary>
+    Task MoveAsync(string? directory, OcrMoveMode mode, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 删除离线模型和识别引擎（只删清单里的文件；目录空了才删目录），之后识别回到系统 OCR。返回释放的字节数。
+    /// 识别进程在用时先停掉再删；删不掉的文件（被占用）下次启动再删，不报错。设置里的 Engine 不改（再下载后自动用离线）。
+    /// </summary>
+    Task<long> DeleteAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>离线模型的下载、迁移、删除失败。Message 是给用户看的原因（界面资源 <c>Settings_Ocr_Error*</c>，或服务自己格式化的说明）。</summary>
+public sealed class OcrModelException(string message, Exception? inner = null) : Exception(message, inner);
 
 // ---------------- 长截图（PANE-29，任务 176） ----------------
 
-/// <summary>长截图的上限（物理像素）。到 MaxHeight 或 MaxPixels 自动停止拼接（<see cref="LongShotStatus.Limit"/>）；超过 MaxComposePixels 只能保存，不能复制。</summary>
+/// <summary>
+/// 长截图的上限（物理像素）。主轴方向的长度到 MaxExtent（纵向是高、横向是宽）或总像素到 MaxPixels 自动停止拼接（<see cref="LongShotStatus.Limit"/>）；
+/// 超过 MaxComposePixels 只能保存，不能复制。
+/// </summary>
 public static class LongShotLimits
 {
-    public const int MaxHeight = 32768;
+    /// <summary>宽、高单边最大值（任务 185 起四向共用）。</summary>
+    public const int MaxExtent = 32768;
+    /// <summary>旧名（任务 176，只有纵向时的高度上限），等于 <see cref="MaxExtent"/>，留着兼容。</summary>
+    public const int MaxHeight = MaxExtent;
     public const long MaxPixels = 96_000_000, MaxComposePixels = 32_000_000;
 }
 
 /// <summary>
-/// 长截图的状态（面板上的一行字）。Ready：还没滚动；Stitching：正在拼接；AutoScrolling：正在自动滚动；AutoPaused：用户动了鼠标，自动滚动已暂停；
-/// Mismatch：找不到和上一段的重叠，没有写入，等用户往回滚；TooFast：一次滚过的距离超过选区高度的 2/3，没有写入，等用户往回滚；
-/// Bottom：连续几次滚动都没有新内容（可能到底了，自动滚动停下，手动仍可继续）；Limit：到上限，已停止拼接；
-/// SourceLost：窗口关了、锁屏、显示器变了，已停止拼接；AutoBlocked：无法替这个窗口滚动（以管理员身份运行等），已回到手动。
+/// 长截图的拼接方向（任务 185，PANE-42）：新内容从哪一边出来。Ready 时为 Down（还没锁定）；用户第一次有效滚动后锁定主轴，本次长截图不再变。
+/// Down：往下滚、图向下长（任务 176 原有）；Up：往上滚、图向上长；Right：往右滚、图向右长；Left：往左滚、图向左长。
+/// </summary>
+public enum LongShotDirection { Down, Up, Left, Right }
+
+/// <summary>
+/// 长截图的状态（面板上的一行字，四向通用）。Ready：还没滚动；Stitching：正在拼接；AutoScrolling：正在自动滚动；AutoPaused：用户动了鼠标，自动滚动已暂停；
+/// Mismatch：找不到和上一段的重叠，没有写入，等用户往回滚；TooFast：一次滚过的距离超过选区主轴方向尺寸（纵向是高、横向是宽）的 2/3，没有写入，等用户往回滚；
+/// Bottom：连续几次滚动都没有新内容（可能到了拼接方向的尽头，四向都用这一个；自动滚动停下，手动仍可继续）；Limit：到上限，已停止拼接；
+/// SourceLost：窗口关了、锁屏、显示器变了，已停止拼接；AutoBlocked：无法替这个窗口滚动（以管理员身份运行、不支持水平滚轮等），已回到手动。
 /// 停止拼接以后已拼好的部分照样能复制、保存。
 /// </summary>
 public enum LongShotStatus { Ready, Stitching, AutoScrolling, AutoPaused, Mismatch, TooFast, Bottom, Limit, SourceLost, AutoBlocked }
 
+/// <summary>
+/// 长截图进度。预览、拼缝、新写入都按 <paramref name="Direction"/> 取「最新的一端」：
+/// <list type="bullet">
+/// <item>Down：拼好的图缩到预览框宽度，取最底下不超过预览框高度的一截；新写入在底部。</item>
+/// <item>Up：缩到预览框宽度，取最顶上不超过预览框高度的一截；新写入在顶部。</item>
+/// <item>Right：缩到横向框高度，取最右边不超过横向框宽度的一截；新写入在右侧。</item>
+/// <item>Left：缩到横向框高度，取最左边不超过横向框宽度的一截；新写入在左侧。</item>
+/// </list>
+/// 纵向用 StartLongShot 的 previewWidth × previewHeight，横向用 stripWidth × stripHeight（服务只实现四参数版时一直是纵向）。
+/// </summary>
 /// <param name="Width">拼好的图宽（物理像素，自动裁剪前）。</param>
 /// <param name="Height">拼好的图高（物理像素，自动裁剪前）。</param>
-/// <param name="Preview">拼好的图缩到预览区宽度后、最底下不超过预览区高度的那一截（BGRA）；没有变化时沿用上一张（同一个对象）。</param>
-/// <param name="Seams">拼缝在 <paramref name="Preview"/> 里的纵坐标（像素，从上往下），只列落在这一截里的。</param>
-/// <param name="Appended">这次新写入的部分在 <paramref name="Preview"/> 底部占多高（像素），界面在那一块闪一下主题色；没有新写入为 0。</param>
-/// <param name="FixedTop">选区顶部不随内容滚动的固定区高度（物理像素，标题栏、吸顶栏）：框上打斜线，只保留一次。</param>
-/// <param name="FixedBottom">选区底部的固定区高度（物理像素）：结束时才接在图的最后。</param>
-public sealed record LongShotProgress(LongShotStatus Status, int Width, int Height, ScreenshotImage? Preview, IReadOnlyList<int> Seams, int Appended, int FixedTop = 0, int FixedBottom = 0);
+/// <param name="Preview">拼好的图缩小后最新一端的那一截（BGRA，见上）；没有变化时沿用上一张（同一个对象）。</param>
+/// <param name="Seams">拼缝在 <paramref name="Preview"/> 里沿主轴的坐标（像素）：纵向是纵坐标（从上往下），横向是横坐标（从左往右）；只列落在这一截里的。</param>
+/// <param name="Appended">这次新写入的部分在 <paramref name="Preview"/> 最新一端占多少（像素，纵向是高、横向是宽），界面在那一块闪一下主题色；没有新写入为 0。</param>
+/// <param name="FixedTop">主轴起点一侧不随内容滚动的固定区（物理像素，框上打斜线，只保留一次）：纵向是选区顶部的高度（标题栏、吸顶栏），横向是选区左侧的宽度。</param>
+/// <param name="FixedBottom">主轴终点一侧的固定区（物理像素）：纵向是选区底部的高度，横向是选区右侧的宽度；结束时接在图的对应一端。</param>
+/// <param name="Direction">拼接方向（任务 185）。Ready 时为 Down；锁定后不变。</param>
+public sealed record LongShotProgress(LongShotStatus Status, int Width, int Height, ScreenshotImage? Preview, IReadOnlyList<int> Seams, int Appended, int FixedTop = 0, int FixedBottom = 0,
+    LongShotDirection Direction = LongShotDirection.Down)
+{
+    /// <summary>横向（Left / Right）：面板切成横向长条预览、停靠在选区下方。</summary>
+    public bool Horizontal => Direction is LongShotDirection.Left or LongShotDirection.Right;
+}
 
 /// <summary>
 /// 一次长截图（任务 176）。所有成员界面线程调用、界面线程回调。Dispose = 取消：停止采集和自动滚动、关掉框、删掉临时条带，不提示。
@@ -264,7 +494,7 @@ public interface ILongShot : IDisposable
     /// <summary>按了 Esc（长截图期间临时注册，结束即注销）：界面当成「取消」。</summary>
     event EventHandler? CancelRequested;
     /// <summary>
-    /// 自动滚动。设成 true：鼠标指针移到选区中间（只移这一次）再开始往下滚，每次等画面停稳、按新增行数调间隔；
+    /// 自动滚动。设成 true：鼠标指针移到选区中间（只移这一次）再开始按锁定的方向滚（Down / Up 发纵向滚轮，Right / Left 发水平滚轮；还没锁定时按 Down 开始并锁定），每次等画面停稳、按新增行数调间隔；
     /// 用户移动鼠标（超过 6 像素）、鼠标下不再是目标窗口、前台变了时停下并发 AutoPaused；到底发 Bottom；没法替它滚发 AutoBlocked。设成 false 立即停。
     /// </summary>
     bool AutoScroll { get; set; }
@@ -341,8 +571,11 @@ public interface IScreenRecording : IDisposable
     Task<RecordingResult> StopAsync(CancellationToken cancellationToken);
 }
 
-/// <summary>倒计时：Remaining = 还剩几秒（&gt; 0）、0 = 马上冻结（界面立即收起提示）、-1 = 已取消。Monitor = 鼠标所在显示器（提示显示在这块屏上）。</summary>
-public readonly record struct ScreenshotCountdown(int Remaining, ScreenRect Monitor);
+/// <summary>
+/// 倒计时：Remaining = 还剩几秒（&gt; 0）、0 = 马上冻结（界面立即收起提示）、-1 = 已取消。Monitor = 鼠标所在显示器（提示显示在这块屏上）；
+/// 选区后延时截图（任务 194）时 Monitor = 选区所在的屏、Area = 选区，整屏倒计时为 null。
+/// </summary>
+public readonly record struct ScreenshotCountdown(int Remaining, ScreenRect Monitor, ScreenRect? Area = null);
 
 /// <summary>截图能力的各个热键（报占用用）。</summary>
 public enum ScreenshotHotkey { Capture, Pin, Delay, PinsToggle, PinRestore, PinPassThroughOff, Record }

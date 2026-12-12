@@ -83,6 +83,12 @@ const char *quirc_strerror(quirc_decode_error_t err);
 #define QUIRC_MAX_BITMAP	(((QUIRC_MAX_GRID_SIZE * QUIRC_MAX_GRID_SIZE) + 7) / 8)
 #define QUIRC_MAX_PAYLOAD	8896
 
+/* 纹理误检也可能产生网格。访问定长位图前先检查范围，再计算版本步长。 */
+static inline int quirc_bitmap_size_valid(int size)
+{
+	return size >= 17 && size <= QUIRC_MAX_GRID_SIZE && (size - 17) % 4 == 0;
+}
+
 /* QR-code ECC types. */
 #define QUIRC_ECC_LEVEL_M     0
 #define QUIRC_ECC_LEVEL_L     1

@@ -1,10 +1,12 @@
 using Pane.Localization;
 // 超级面板逻辑（设计负责人）。交互照原型 app.js「超级面板」，另加键盘：
 // ←/→ 选动作、1~6 直接执行、Enter 执行（有结果时 = 粘贴替换选中文字）、Ctrl+C 复制结果、Ctrl+R 重新生成、Esc 关闭。
+// 功能自定义（184，PANE-41，docs/specs/184）：动作按设置排（SuperActionCatalog），选中文字 7～12 个时折两排，↑ ↓ 在两排之间走（同一列，第二排短时落到最后一个），
+// 1～9 直接执行（10～12 用方向键）；自定义动作（发快捷键、打开）面板先收起再交给 ISelectionActions。
 // 选中外文自动翻译（2026-10-30，原型 launcher.html #sp，设置 → AI 里打开）：弹出就翻、不防抖，单个单词也翻；
 // 超过约 2000 字不自动翻，给「翻译」按钮；中文照旧。自动翻译时动作换成 复制译文 / 翻译窗口 / 问 AI / 总结 / 复制原文 / 搜索。
 // Tab：到翻译窗口继续（自动翻译、翻译结果卡片时）。
-// 选中的是文件（040）：动作换成 批量重命名 / 复制路径 / 复制名称（每行一个），不自动翻译。
+// 选中的是文件（040）：动作换成 批量重命名 / 复制文件 / 复制路径 / 复制名称（每行一个），不自动翻译；184 起可在设置里增删排序，最多 8 个、一排 4 个。
 using System.ComponentModel;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -14,6 +16,7 @@ using Microsoft.UI.Xaml.Media;
 using Pane.Contracts;
 using Pane.DesignData;
 using Pane.Hosting;
+using Pane.Settings;
 using Pane.Views.Controls;
 using Windows.Foundation;
 using Windows.System;
@@ -24,11 +27,14 @@ namespace Pane.Views;
 public sealed partial class SuperAction : INotifyPropertyChanged
 {
     public SuperAction(string id, string name, string glyph, bool ai, double width = 56) { Id = id; Name = name; Glyph = glyph; IsAi = ai; ItemWidth = width; }
-    /// <summary>格子宽：平时 6 个各 56；选中文件时只有 3 个，加宽到 84（「批量重命名」放得下）。</summary>
+    /// <summary>格子宽：1～6 个各 56；7～12 个折两排，每排 ⌈n/2⌉ 个平分 336（4 个 84、5 个 67）；选中文件各 84（「批量重命名」放得下），一排 4 个。</summary>
     public double ItemWidth { get; }
+    /// <summary>按设置来的动作（184）；自动翻译那一排、141 的「打开」没有。</summary>
+    public SuperActionInfo? Info { get; init; }
     public string Id { get; }
     public string Name { get; }
     public string Glyph { get; }
+    public FrameworkElement Icon => SuperActionIcon.Create(Glyph, Info?.IconPath, 19);
     public bool IsAi { get; }
     bool enabled = true;
     public bool Enabled { get => enabled; set { if (enabled == value) return; enabled = value; PropertyChanged?.Invoke(this, new(nameof(ItemOpacity))); } }
@@ -58,7 +64,10 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
     public event Action<string>? OpenChat;
     /// <summary>批量重命名：打开重命名窗口，带上选中的文件。</summary>
     public event Action<IReadOnlyList<string>>? OpenRename;
-    readonly List<SuperAction> fileActions = [new("rename", Strings.Common_Rename, "pencil", false, 84), new("copy-path", Strings.Common_CopyPath, "link", false, 84), new("copy-name", Strings.SuperPanel_CopyName, "copy", false, 84)];
+    /// <summary>
+    /// 选中文字时的「分词」「备忘录」（184）：面板先收起，宿主打开分词窗口 / 用这段文字新建一条备忘录。参数：动作 Id（SuperActionIds.Words / Memo）、选中的文字。
+    /// </summary>
+    public event Action<string, string>? OpenToolWithText;
     IReadOnlyList<string>? files;
     int selected;
     bool activate;
@@ -71,7 +80,7 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
         this.ai = ai;
         this.actions = actions;
         InitializeComponent();
-        normal = NormalActions();
+        normal = NormalActions(null);
         var summary = ai.Actions.FirstOrDefault(a => a.Id == "summary");
         auto = [new("copy-translation", Strings.SuperPanel_CopyTranslation, "paste", false), new("translate-window", Strings.SuperPanel_TranslateWindow, "external", false), new("ask", Strings.Launcher_AskAi, "ai", false),
             .. summary is null ? Array.Empty<SuperAction>() : [new SuperAction(summary.Id, summary.Name, summary.Glyph, true)],
@@ -87,26 +96,35 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
         Card.ContentGrew += (_, _) => RequestHeight();
     }
 
-    // 设置 → 超级面板 →「面板里的动作」（2026-10-30）：按设置的顺序；AI 动作被删了就跳过
-    List<SuperAction> NormalActions()
+    // 能力开着才出现（AI 动作另看 AI 总开关，issue 8；055 起在「能力」页）
+    static bool Available(string? module) => module is null || ModuleGate.On(module) && (module != ModuleIds.Ai || AiOptions.Enabled);
+
+    // 设置 → 超级面板 →「选中文字」（184）：前台程序有「追加」规则时它的专属动作在前，再接通用列表，最多 12 个；认不出的、能力停用的跳过
+    // 设计预览：PANE_DESIGN_SUPER_ACTIONS=all 时用全部候选（看两排），PANE_DESIGN_PROGRAM 指定前台程序（看程序规则）
+    List<SuperAction> NormalActions(string? program)
     {
-        var ids = ((App)Application.Current).Store.Current.SuperPanel.Actions ?? Settings.SuperPanelSettings.DefaultActions(ai.Actions.Select(a => a.Id));
-        var list = new List<SuperAction>();
-        foreach (var id in ids)
-        {
-            if (!(AiOptions.Enabled && ModuleGate.On(Contracts.ModuleIds.Ai)) && id.StartsWith("ai:", StringComparison.Ordinal)) continue;   // AI 停用（issue 8；055 起在「能力」页）
-            SuperAction? a = id switch
-            {
-                "search" => new("search", Strings.Common_Search, "globe", false),
-                "copy" => new("copy", Strings.Common_Copy, "clipboard", false),
-                _ when id.StartsWith("ai:", StringComparison.Ordinal) && ai.Actions.FirstOrDefault(x => x.Id == id[3..]) is { } act => new(act.Id, act.Name, act.Glyph, true),
-                _ => null,
-            };
-            if (a is not null && list.All(x => x.Id != a.Id)) list.Add(a);
-            if (list.Count == Settings.SuperPanelSettings.MaxActions) break;
-        }
-        return list;
+        var settings = Host.Store.Current;
+        var list = Environment.GetEnvironmentVariable("PANE_DESIGN_SUPER_ACTIONS") == "all"
+            ? SuperActionCatalog.Candidates(settings, SuperScene.Text).Where(a => Available(a.Module)).Take(SuperPanelSettings.MaxActions).ToList()
+            : SuperActionCatalog.Effective(settings, SuperScene.Text, program ?? DesignProgram, Available);
+        double width = CellWidth(list.Count, false);
+        // AI 动作的 Id 用预设动作本身的 Id（AiRequest、结果卡片、PANE_DESIGN_RUN 都认它），其余用设置里的 Id
+        return [.. list.Select(a => new SuperAction(a.IsAi ? a.Ai!.Id : a.Id, a.Name, a.Glyph, a.IsAi, width) { Info = a })];
     }
+
+    List<SuperAction> FileActions(string? program)
+    {
+        var list = SuperActionCatalog.Effective(Host.Store.Current, SuperScene.File, program ?? DesignProgram, Available);
+        return [.. list.Select(a => new SuperAction(a.Id, a.Name, a.Glyph, false, CellWidth(list.Count, true)) { Info = a })];
+    }
+
+    static string? DesignProgram => Environment.GetEnvironmentVariable("PANE_DEMO") == "1" ? Environment.GetEnvironmentVariable("PANE_DESIGN_PROGRAM") : null;
+
+    const double RowWidth = 336;   // 360 - 两边内边距 12
+    static double CellWidth(int count, bool files) =>
+        files ? 84 : count <= SuperPanelSettings.ActionsPerRow ? 56 : Math.Floor(RowWidth / Math.Ceiling(count / 2.0));
+    /// <summary>当前一排几个（由格子宽反推，自动翻译那一排也对）。</summary>
+    int RowSize => items.Count == 0 ? 1 : Math.Max(1, (int)(RowWidth / items[0].ItemWidth + 0.01));
 
     /// <summary>宿主在显示面板之前调用（选区必须在面板抢走焦点之前读好）。</summary>
     public void SetSelection(SelectionResult result) => selection = result;
@@ -121,7 +139,6 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
     public void OnShowing(PanelShowContext context)
     {
         activate = context.Activate;
-        normal = NormalActions();
         Card.Cancel();
         ResultArea.Visibility = Visibility.Collapsed;
         // 设计预览：PANE_DESIGN_SELECTION 指定选中文字（"-" 表示没读到）；宿主没给选区时用演示文字
@@ -133,6 +150,7 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
                                               : new SelectionResult(string.IsNullOrEmpty(preview) ? DemoSelection : preview, 0, SelectionFailure.None));
         selection = null; // 每次呼出由宿主重新给
         current = sel;
+        normal = NormalActions(sel.Program);
         files = sel.Files is { Count: > 0 } f ? f : null;
         // 按场景变（148）：选中文件 → 对话框 → 选中文字 → 常用面板
         if (files is null && sel.Dialog is { } dialogInfo) { ShowDialogScene(dialogInfo); return; }
@@ -144,7 +162,7 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
         {
             ShowFiles(files);
             StartAuto(null);
-            SetItems(ModuleGate.On(Contracts.ModuleIds.Rename) ? fileActions : fileActions.Where(a => a.Id != "rename").ToList());   // 批量重命名停用（055）
+            SetItems(FileActions(sel.Program));   // 184：按设置排；批量重命名停用（055）时不出现
             foreach (var a in items) a.Enabled = true;
             highlight.Hide();
             selected = 0;
@@ -213,13 +231,30 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
     {
         if (files is null || index < 0 || index >= items.Count) return;
         Select(index);
-        var id = items[index].Id;
+        var a = items[index];
+        var id = a.Id;
         var list = files;
         CloseRequested?.Invoke(this, EventArgs.Empty);
-        if (id == "rename") { OpenRename?.Invoke(list); return; }
-        var text = string.Join(Environment.NewLine, id == "copy-path" ? list : list.Select(p => System.IO.Path.GetFileName(p)));
-        try { await actions.CopyAsync(text, CancellationToken.None); }
-        catch (Exception e) { ((App)Application.Current).ReportFailure(id == "copy-path" ? Strings.Common_CopyPath : Strings.SuperPanel_CopyName, e); }
+        if (a.Info?.Custom is { } custom) { await RunCustom(custom, a.Name, new SuperActionContext(null, list, current.SourceWindow)); return; }
+        if (id == SuperActionIds.Rename) { OpenRename?.Invoke(list); return; }
+        try
+        {
+            if (id == SuperActionIds.CopyFiles) await actions.CopyFilesAsync(list, CancellationToken.None);   // PANE-31：同资源管理器 Ctrl+C
+            else await actions.CopyAsync(string.Join(Environment.NewLine, id == SuperActionIds.CopyPath ? list : list.Select(p => System.IO.Path.GetFileName(p))), CancellationToken.None);
+        }
+        catch (Exception e) { Host.ReportFailure(a.Name, e); }
+    }
+
+    // 自定义动作（184）：面板已收起；服务还没实现（阶段 B 前）时提示「暂不可用」
+    async Task RunCustom(SuperCustomAction custom, string name, SuperActionContext context)
+    {
+        try
+        {
+            if (custom.Kind == SuperCustomAction.SendKeys) await actions.SendKeysAsync(custom.Keys, context.Window, CancellationToken.None);
+            else await actions.OpenCustomAsync(custom, context, CancellationToken.None);
+        }
+        catch (NotSupportedException) { Host.ReportFailure(name, new NotSupportedException(Strings.SuperPanel_ActionNotReady)); }
+        catch (Exception e) { Host.ReportFailure(name, e); }
     }
 
     public void OnShown()
@@ -229,7 +264,7 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
         if (Environment.GetEnvironmentVariable("PANE_DESIGN_RUN") is { Length: > 0 } run && items.FindIndex(a => a.Id == run) is var i and >= 0) _ = Execute(i);
     }
 
-    public void OnHidden() { Card.Cancel(); autoRun?.Cancel(); }
+    public void OnHidden() { Card.Cancel(); autoRun?.Cancel(); StopDesignFlip(); }
 
     // 永久销毁时由宿主调用（GlassPanel.Dispose，055 起能力停用、二级窗口关闭都会销毁视图）。
     // 不能只靠 Unloaded：内容岛直接释放时它不一定来。退订常驻对象的事件、停计时器、取消任务、释放附着的合成视觉
@@ -238,6 +273,7 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
     // ---------------- 自动翻译 ----------------
 
     static Settings.AiSettings AiOptions => ((App)Application.Current).Store.Current.Ai;
+    static ITranslationService? Translator => ((App)Application.Current).Translator;
 
     void StartAuto(string? text)
     {
@@ -245,8 +281,11 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
         autoResult = "";
         AutoBox.Visibility = LongBox.Visibility = Visibility.Collapsed;
         // 设计预览：PANE_DESIGN_AUTO=1 不管设置都当打开
-        bool on = AiOptions.Enabled && AiOptions.AutoTranslateSelection || Environment.GetEnvironmentVariable("PANE_DESIGN_AUTO") == "1";
-        autoMode = on && text is not null && ai.Status == AiStatus.Ready && !Languages.IsChinese(text) && text.Trim().Length > 0;
+        // 2026-12-09 起看「翻译」能力和统一翻译服务（任务 196）：选了在线翻译时 AI 停用也能自动翻译；服务没接上（阶段 B 前）时照旧走 AI
+        bool on = ModuleGate.On(ModuleIds.Translation) && AiOptions.AutoTranslateSelection || Environment.GetEnvironmentVariable("PANE_DESIGN_AUTO") == "1";
+        var translator = Translator;
+        bool ready = translator?.Status == TranslationStatus.Ready;
+        autoMode = on && text is not null && ready && !Languages.IsChinese(text) && text.Trim().Length > 0;
         if (autoMode && text!.Length > AutoLimit)
         {
             autoMode = false;
@@ -256,19 +295,21 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
         SetItems(autoMode ? auto : normal);
         if (!autoMode) return;
         var target = Languages.AutoTarget(text!, AiOptions.TranslateTarget);
-        AutoDirection.Text = $"{Languages.Detect(text!)} → {Languages.NameOf(target)}" + (ai.TranslationModelName is { } m ? $" · {m}" : "");
+        var by = translator!.Current.Name;   // 署名：在线服务商名或翻译模型名
+        AutoDirection.Text = $"{Languages.Detect(text!)} → {Languages.NameOf(target)}" + (by is { } m ? $" · {m}" : "");
         AutoOut.Text = "…";
         AutoOut.Opacity = 0.6;
         AutoBox.Visibility = Visibility.Visible;
-        _ = RunAuto(text!, target, autoRun = new CancellationTokenSource());
+        _ = RunAuto(translator, text!, target, autoRun = new CancellationTokenSource());
     }
 
-    async Task RunAuto(string text, string target, CancellationTokenSource cts)
+    async Task RunAuto(ITranslationService translator, string text, string target, CancellationTokenSource cts)
     {
         try
         {
             var first = true;
-            await foreach (var piece in ai.RunAsync(new AiRequest("translate", text, target, null), cts.Token))
+            var stream = translator.TranslateTextAsync(text, target, cts.Token);
+            await foreach (var piece in stream)
             {
                 if (cts.IsCancellationRequested) return;
                 if (first) { AutoOut.Text = ""; AutoOut.Opacity = 1; first = false; }
@@ -278,7 +319,7 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
             }
         }
         catch (OperationCanceledException) { }
-        catch (Exception e) { if (!cts.IsCancellationRequested) { AutoOut.Text = string.Format(Strings.SuperPanel_TranslateError, App.FailureReason(e) ?? Strings.Common_UnexpectedProblem); AutoOut.Opacity = 0.7; RequestHeight(); } }
+        catch (Exception e) { if (!cts.IsCancellationRequested) { AutoOut.Text = string.Format(Strings.SuperPanel_TranslateError, e is TranslationException t ? Screenshot.TranslationText.Message(t) : App.FailureReason(e) ?? Strings.Common_UnexpectedProblem); AutoOut.Opacity = 0.7; RequestHeight(); } }
     }
 
     void SetItems(List<SuperAction> list)
@@ -332,8 +373,20 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
         switch (a.Id)
         {
             case "copy-translation": CopyTranslation(); return;
-            case "translate-window": OpenTranslate?.Invoke(text); return;
-            case "ask": OpenChat?.Invoke(text); return;
+            case "translate-window" or SuperActionIds.TranslateWindow: OpenTranslate?.Invoke(text); return;
+            case SuperActionIds.Ask: OpenChat?.Invoke(text); return;
+            case SuperActionIds.Words or SuperActionIds.Memo when !a.IsAi:
+                CloseRequested?.Invoke(this, EventArgs.Empty);
+                OpenToolWithText?.Invoke(a.Id, text);
+                return;
+        }
+        if (a.Info?.Custom is { } custom)
+        {
+            CloseRequested?.Invoke(this, EventArgs.Empty);
+            // 选中的文字本身是存在的文件 / 文件夹（141 认出来的）时，{path} 就是它
+            IReadOnlyList<string> paths = selectionTarget is { Kind: not OpenTargetKind.Url } t ? [t.Value] : [];
+            await RunCustom(custom, a.Name, new SuperActionContext(text, paths, current.SourceWindow));
+            return;
         }
         if (a.Id == "open" && selectionTarget is { } target)
         {
@@ -397,7 +450,8 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
         {
             case VirtualKey.Left when current.Text is not null || files is not null: Select(selected - 1); break;
             case VirtualKey.Right when current.Text is not null || files is not null: Select(selected + 1); break;
-            case >= VirtualKey.Number1 and <= VirtualKey.Number6 when !ctrl: _ = Execute(key - VirtualKey.Number1); break;
+            case VirtualKey.Up or VirtualKey.Down when items.Count > RowSize && (current.Text is not null || files is not null) && !hasResult: MoveRow(key == VirtualKey.Up ? -1 : 1); break;   // 两排时（184）
+            case >= VirtualKey.Number1 and <= VirtualKey.Number9 when !ctrl: _ = Execute(key - VirtualKey.Number1); break;   // 184：1～9（10～12 用方向键）
             case VirtualKey.Enter when hasResult: _ = Replace(); break;
             case VirtualKey.Enter: _ = Execute(selected); break;
             case VirtualKey.C when ctrl && hasResult: _ = actions.CopyAsync(Card.Result, CancellationToken.None); break;
@@ -407,6 +461,15 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
             default: return false;
         }
         return true;
+    }
+
+    // ↑ ↓ 在两排之间走：同一列，第二排短时落到最后一个；到头不动
+    void MoveRow(int dir)
+    {
+        int size = RowSize, row = Math.Max(0, selected) / size + dir;
+        if (row < 0 || row * size >= items.Count) return;
+        int to = Math.Min(row * size + Math.Max(0, selected) % size, items.Count - 1);
+        if (items[to].Enabled) Select(to);
     }
 
     async Task Replace()

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   剪贴板（设计负责人）。照原型 prototype/index.html #clipboard 和 style.css「剪贴板」一节。
-  宽 320 / 372 / 456（设置里三档，PANE-24，标准 372）、高 640（随内容时是最高高度）：搜索框 → 类型筛选 → 分组列表（已固定 / 今天 / 更早）→ 底部快捷键提示。
+  宽 320 / 372 / 456（设置里三档，PANE-24，标准 372；issue 124 起可拖动左右边缘自由调宽，320 到屏幕的 90%）、高 640（随内容时是最高高度）：搜索框 → 类型筛选 → 分组列表（已固定 / 今天 / 更早）→ 底部快捷键提示。
   已固定区多于 3 条时收起，末尾一行展开行（docs/design.md「剪贴板已固定区可折叠」）。
 -->
 <UserControl
@@ -27,15 +27,15 @@
                 </Border>
                 <StackPanel Grid.Column="1">
                     <!-- 文本 / 链接：最多两行 -->
-                    <TextBlock clip:ClipMatch.Source="{x:Bind Body}" Visibility="{x:Bind TextVisibility}"
+                    <TextBlock x:Name="TextBody" x:Load="{x:Bind IsText}" clip:ClipMatch.Source="{x:Bind Body}"
                                FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextMd}" LineHeight="20"
                                Foreground="{ThemeResource PaneText1Brush}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
                     <!-- 代码：等宽 -->
-                    <TextBlock clip:ClipMatch.Source="{x:Bind Body}" Visibility="{x:Bind CodeVisibility}"
+                    <TextBlock x:Name="CodeBody" x:Load="{x:Bind IsCode}" clip:ClipMatch.Source="{x:Bind Body}"
                                FontFamily="{StaticResource PaneFontMono}" FontSize="12.5" LineHeight="19"
                                Foreground="{ThemeResource PaneText1Brush}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
                     <!-- 颜色：色块 + 色值 -->
-                    <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind ColorVisibility}">
+                    <StackPanel x:Name="ColorBody" x:Load="{x:Bind IsColor}" Orientation="Horizontal" Spacing="8">
                         <Border Width="16" Height="16" CornerRadius="5" Background="{x:Bind Swatch}" BorderBrush="#26000000" BorderThickness="1"/>
                         <TextBlock clip:ClipMatch.Source="{x:Bind Body}" VerticalAlignment="Center"
                                    FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextMd}" Foreground="{ThemeResource PaneText1Brush}"/>
@@ -43,7 +43,7 @@
                     <!-- 图片（以及复制的单个图片文件）：按原图比例显示，宽图铺满一行、竖图限高靠左（2026-11-01 用户：一条横条看不出竖图） -->
                     <Border Width="{x:Bind ThumbWidth}" Height="{x:Bind ThumbHeight}" HorizontalAlignment="{x:Bind ThumbAlign}" CornerRadius="8"
                             Background="{x:Bind Thumb}" BorderBrush="{ThemeResource PaneStrokeBrush}" BorderThickness="1"
-                            Visibility="{x:Bind ThumbVisibility}">
+                            x:Name="ThumbnailBody" x:Load="{x:Bind HasThumb}">
                         <Grid>
                             <Image Source="{x:Bind ThumbPicture}" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="{x:Bind ThumbDim}"/>
                             <!-- Pane 云：原图不在本机时的状态（正在下载 / 已过期 / 未同步 / 流量用完），缩略图底部一条半透明深色 -->
@@ -52,16 +52,57 @@
                             </Border>
                         </Grid>
                     </Border>
-                    <!-- 文件：每行一个文件名 -->
-                    <ItemsControl ItemsSource="{x:Bind FileLines}" Visibility="{x:Bind FilesVisibility}" IsTabStop="False">
+                    <!-- 文件：每行一个文件名。别的电脑来的（187）右侧带状态（大小 / 46% / 等待中 / 已收到的对勾），正在接收时下面一条 2px 进度条 -->
+                    <ItemsControl x:Name="FileBody" x:Load="{x:Bind IsFiles}" ItemsSource="{x:Bind FileLines}" IsTabStop="False">
                         <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="clip:ClipText">
-                                <TextBlock clip:ClipMatch.Source="{x:Bind}" Margin="0,0,0,2"
-                                           FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextMd}"
-                                           Foreground="{ThemeResource PaneText1Brush}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                            <DataTemplate x:DataType="clip:ClipFileLine">
+                                <Grid Margin="0,0,0,2" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <TextBlock clip:ClipMatch.Source="{x:Bind Name}" Opacity="{x:Bind NameOpacity}"
+                                               FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextMd}"
+                                               Foreground="{ThemeResource PaneText1Brush}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                        <c:PaneIcon Glyph="check" Width="12" Height="12" VerticalAlignment="Center"
+                                                    Foreground="{ThemeResource PaneText3Brush}" Visibility="{x:Bind CheckVisibility}"/>
+                                        <TextBlock Text="{x:Bind Tail, Mode=OneWay}" Visibility="{x:Bind TailVisibility}" VerticalAlignment="Center"
+                                                   FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}"
+                                                   Foreground="{ThemeResource PaneText3Brush}"/>
+                                    </StackPanel>
+                                    <Grid Grid.Row="1" Grid.ColumnSpan="2" Height="2" Margin="0,3,0,1" CornerRadius="1"
+                                          Background="{ThemeResource PaneStrokeBrush}" Visibility="{x:Bind BarVisibility}">
+                                        <Border Background="{ThemeResource PaneAccentBrush}" CornerRadius="1" RenderTransformOrigin="0,0.5">
+                                            <Border.RenderTransform>
+                                                <ScaleTransform ScaleX="{x:Bind Fraction, Mode=OneWay}"/>
+                                            </Border.RenderTransform>
+                                        </Border>
+                                    </Grid>
+                                </Grid>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                    <!-- 别的电脑来的文件（187）：整组一行状态（正在接收 / 已收到几个 / 不能获取的原因，原因用警告色图标） -->
+                    <Grid x:Name="TransferNote" x:Load="{x:Bind HasFileItems}" ColumnSpacing="6" Margin="0,2,0,0" Visibility="{x:Bind FileNoteVisibility, Mode=OneWay}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid VerticalAlignment="Top" Margin="0,2,0,0">
+                            <c:PaneIcon Glyph="{x:Bind FileNoteGlyph, Mode=OneWay}" Width="12" Height="12"
+                                        Foreground="{ThemeResource PaneText3Brush}" Visibility="{x:Bind FileNoteIconVisibility, Mode=OneWay}"/>
+                            <c:PaneIcon Glyph="warn" Width="12" Height="12"
+                                        Foreground="{ThemeResource PaneWarningBrush}" Visibility="{x:Bind FileNoteWarnVisibility, Mode=OneWay}"/>
+                        </Grid>
+                        <TextBlock Grid.Column="1" Text="{x:Bind FileNote, Mode=OneWay}" TextWrapping="Wrap" LineHeight="16"
+                                   FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}"
+                                   Foreground="{ThemeResource PaneText2Brush}"/>
+                    </Grid>
 
                     <!-- 元信息：图钉、来源小图标、来源 · 时间；右端 Alt+数字 / 操作按钮 -->
                     <Grid Margin="0,4,0,0" ColumnSpacing="6" MinHeight="24">
@@ -91,6 +132,11 @@
                                         Visibility="{x:Bind HotkeyVisibility}" Opacity="{x:Bind HotkeyOpacity, Mode=OneWay}"/>
                             <StackPanel Orientation="Horizontal" Spacing="2" Opacity="{x:Bind ActionsOpacity, Mode=OneWay}"
                                         IsHitTestVisible="{x:Bind ActionsHitTest, Mode=OneWay}">
+                                <!-- 别的电脑来的文件（187）：立即获取 / 取消获取 / 重试 -->
+                                <Button x:Name="TransferButton" x:Load="{x:Bind HasFileItems}" Style="{StaticResource PaneIconButton}" Width="{StaticResource PaneControlXs}" Height="{StaticResource PaneControlXs}" CornerRadius="7"
+                                        Click="{x:Bind FileAction}" Visibility="{x:Bind FileActionVisibility}" ToolTipService.ToolTip="{x:Bind FileActionTip}">
+                                    <c:PaneIcon Glyph="{x:Bind FileActionGlyph}" Width="14" Height="14" Foreground="{ThemeResource PaneText2Brush}"/>
+                                </Button>
                                 <Button Style="{StaticResource PaneIconButton}" Width="{StaticResource PaneControlXs}" Height="{StaticResource PaneControlXs}" CornerRadius="7"
                                         Click="{x:Bind Send}" Visibility="{x:Bind SendVisibility}" ToolTipService.ToolTip="{x:Bind loc:Strings.Clipboard_SendToLauncherHint}">
                                     <c:PaneIcon Glyph="R" Width="14" Height="14" Foreground="{ThemeResource PaneText2Brush}"/>
@@ -325,5 +371,9 @@
         <!-- 拖动上下边缘调整高度（2026-11-23）：8 高的拖动区，靠近时浮出居中细线；双击恢复默认 -->
         <c:ResizeGrip x:Name="TopGrip" Grid.RowSpan="5" VerticalAlignment="Top" Margin="24,0,24,0" FromTop="True"/>
         <c:ResizeGrip x:Name="BottomGrip" Grid.RowSpan="5" VerticalAlignment="Bottom" Margin="24,0,24,0"/>
+        <!-- 拖动左右边缘调整宽度（issue 124，2026-12-10）：8 宽的拖动区，靠近时浮出居中竖线；双击恢复设置里选的档位。
+             上下各让出 24，不压圆角和上下抓手；只占列表和搜索行两侧的留白，不盖住条目按钮 -->
+        <c:ResizeGrip x:Name="LeftGrip" Grid.RowSpan="5" HorizontalAlignment="Left" Margin="0,24,0,24" Horizontal="True" FromLeft="True"/>
+        <c:ResizeGrip x:Name="RightGrip" Grid.RowSpan="5" HorizontalAlignment="Right" Margin="0,24,0,24" Horizontal="True"/>
     </Grid>
 </UserControl>

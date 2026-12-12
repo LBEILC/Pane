@@ -15,13 +15,13 @@ namespace Pane.Hosting
             : this("Pane 178", editor, fixture, glass)
         {
             demo = false;
-            SetWindowLongPtrW(Input, -20, GetWindowLongPtrW(Input, -20) & ~(nint)0x08000000);
+            windows.SetPassive(false);
         }
 
         internal (float Material, float Content, bool Through) ProbeDragState(int x, int y)
         {
             CheckDragOutAt(x, y);
-            return (scene.Root.Opacity, ElementCompositionPreview.GetElementVisual(root).Opacity,
+            return (ReadWindowOpacity(Visual), ReadWindowOpacity(Input),
                 (GetWindowLongPtrW(Input, -20) & TransparentStyle) != 0 &&
                 (GetWindowLongPtrW(Visual, -20) & TransparentStyle) != 0);
         }

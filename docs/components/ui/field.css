@@ -1,0 +1,25 @@
+/* 输入框 <input class="field">（原生输入框，只加样式）。WinUI：TextBox 本身去掉底色和边框（Themes/Controls.xaml），
+ * 外面套一层 Border 画框：控件底 + 1px 描边、圆角 control（SettingsView.Launcher.cs 的 Field / Wrap）。
+ *   .field     设置页：32 高（control-md）、左右 10、sm 字 text-1，占位 text-3；宽度由页面给（WinUI 每处写死，如 96 / 180 / 220 / 300）
+ *   .field.sm  窗口里的小输入框（批量重命名的规则、定时的分钟数 / 时刻、存为预设）：28 高（control-sm）、左右 8
+ *   .field.n   数字：居中、等宽数字，左右 4（批量重命名的起始 / 步长 / 位数，宽 48）
+ *   .field.mono 等宽字（正则、API 地址）
+ * 聚焦时外圈 2px 主题色光环（45%），和其他控件的焦点一致。 */
+.field {
+  height: var(--control-md);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--fill-control);
+  box-shadow: inset 0 0 0 1px var(--stroke);
+  font-size: var(--text-sm);
+  color: var(--text-1);
+  outline: 0;
+  transition: box-shadow var(--dur-fast) var(--ease-smooth);
+}
+.field::placeholder { color: var(--text-3); }
+.field:focus { box-shadow: inset 0 0 0 1px var(--stroke), 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+.field.sm { height: var(--control-sm); padding: 0 8px; }
+.field.n { padding: 0 4px; text-align: center; font-variant-numeric: tabular-nums; }
+.field.mono { font-family: var(--font-mono); }
+textarea.field { height: auto; padding: 8px 10px; line-height: 1.6; resize: vertical; }

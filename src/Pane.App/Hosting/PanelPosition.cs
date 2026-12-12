@@ -116,6 +116,22 @@ public sealed partial class GlassPanel
         return Height;
     }
     /// <summary>
+    /// 拖动左右边缘改宽度（设计加，2026-12-10，issue 124，剪贴板）：立即改（不走弹簧），最窄 min（紧凑档 320）、最宽所在屏幕工作区的 90%。
+    /// keepRight：拖左边缘，面板右边不动（锚点跟着左右移）；四周夹进工作区留 8。返回实际宽度（DIP）。
+    /// </summary>
+    public double ResizeWidthTo(double width,bool keepRight,double min=ClipboardSettings.MinPanelWidth)
+    {
+        if(activeMonitor is not {} m||disposing)return Width;
+        double work=(m.Work.Right-m.Work.Left)/dpi;
+        (width,anchorX)=PanelResize.Width(width,Width,anchorX,work,keepRight,min,ClipboardSettings.MaxPanelWidthFraction);
+        if(resizing)Height=targetHeight;
+        resizing=false;targetWidth=width;targetHeight=Height;Width=width;
+        LayoutAtAnchor();
+        return Width;
+    }
+    /// <summary>某个屏幕点所在显示器工作区的宽度（DIP）。剪贴板打开时用它把自定义宽度夹到屏幕的 90%（issue 124）。</summary>
+    internal static double WorkAreaWidthAt(int x,int y){var m=At(x,y);return (m.Work.Right-m.Work.Left)/m.Dpi;}
+    /// <summary>
     /// 立即改位置和尺寸（不走弹簧，设计加，2026-11-23，对话框搜索框跟着对话框走）。x / y：玻璃左上角的物理像素；宽高是 DIP。
     /// 照常夹进所在屏幕的工作区（四周留 8）。
     /// </summary>
@@ -197,10 +213,7 @@ public sealed partial class GlassPanel
     {
         movingWindows=true;inputX=ix;inputY=iy;inputW=w;inputH=h;
         try {
-            nint batch=BeginDeferWindowPos(2);
-            if(batch!=0)batch=DeferWindowPos(batch,Visual,0,x,y,(int)((Width+96)*dpi),(int)((Height+112)*dpi),0x214);
-            if(batch!=0)batch=DeferWindowPos(batch,Input,0,ix,iy,w,h,0x214);
-            if(batch==0||!EndDeferWindowPos(batch))throw new System.ComponentModel.Win32Exception();
+            windows.Move(x,y,(int)((Width+96)*dpi),(int)((Height+112)*dpi),ix,iy,w,h);
         }finally{movingWindows=false;}
     }
     internal string PositionDiagnostics()

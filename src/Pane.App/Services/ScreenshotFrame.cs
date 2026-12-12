@@ -24,9 +24,7 @@ internal sealed class ScreenshotFrame : IScreenshotFrame
 
     internal static ScreenshotFrame Freeze(CancellationToken token)
     {
-        List<Node> windows = [];
-        EnumWindows((window, _) => { if (ReadNode(window,true) is {} node) windows.Add(node); return true; },0);
-        var frame = new ScreenshotFrame(windows);
+        var frame = new ScreenshotFrame(SnapshotWindows());
         List<nint> displays = [];
         if (!EnumDisplayMonitors(0,0,(monitor,_,_,_) => { displays.Add(monitor); return true; },0) || displays.Count==0)
             throw new Win32Exception();
@@ -47,16 +45,36 @@ internal sealed class ScreenshotFrame : IScreenshotFrame
         return frame;
     }
 
+    internal static List<Node> SnapshotWindows()
+    {
+        List<Node> windows=[];
+        EnumWindows((window, _) => { if (ReadNode(window,true) is {} node) windows.Add(node); return true; },0);
+        return windows;
+    }
+
     static Node? ReadNode(nint window,bool top)
     {
         if (!IsWindowVisible(window) || IsIconic(window)) return null;
         if (top && DwmGetWindowAttribute(window,14,out int cloaked,4)==0 && cloaked!=0) return null;
         Native.Rect rect=default;
-        if ((!top || DwmGetWindowAttribute(window,9,out rect,16)!=0) && !Native.GetWindowRect(window,out rect)) return null;
+        if (!top || DwmGetWindowAttribute(window,9,out rect,16)!=0 || rect.Right<=rect.Left || rect.Bottom<=rect.Top)
+            if (!Native.GetWindowRect(window,out rect)) return null;
         var bounds=Rect(rect);
         if (bounds.Width<=0 || bounds.Height<=0) return null;
         if (top)
         {
+            const int transparent=0x20, layered=0x80000, noActivate=0x08000000, toolWindow=0x80, topmost=8;
+            int style=GetWindowLongW(window,-20);
+            if ((style&transparent)!=0 || ((style&layered)!=0 &&
+                GetLayeredWindowAttributes(window,out _,out byte alpha,out uint flags) && (flags&2)!=0 && alpha==0)) return null;
+            // 某些桌面控制条拥有整屏大小的宿主；正常的全屏应用仍参与吸附。
+            if ((style&(noActivate|toolWindow|topmost))==(noActivate|toolWindow|topmost))
+            {
+                var info=new MonitorInfo { Size=Marshal.SizeOf<MonitorInfo>() };
+                if (GetMonitorInfoW(MonitorFromWindow(window,0),ref info) &&
+                    rect.Left<=info.Bounds.Left && rect.Top<=info.Bounds.Top &&
+                    rect.Right>=info.Bounds.Right && rect.Bottom>=info.Bounds.Bottom) return null;
+            }
             var name=new System.Text.StringBuilder(64);
             GetClassNameW(window,name,name.Capacity);
             string windowClass=name.ToString();
@@ -94,7 +112,7 @@ internal sealed class ScreenshotFrame : IScreenshotFrame
         var fallback=WindowsAt(x,y);
         if (fallback.Count==0) return fallback;
         lock(cache) if(cache.TryGetValue((x,y),out var found)) return found;
-        var root=windows.First(w=>w.Bounds.Contains(x,y)).Handle;
+        var root=fallback[^1].Window;
         if (!automation.Wait(0)) return fallback;
         var work=Task.Run(() =>
         {
@@ -110,6 +128,7 @@ internal sealed class ScreenshotFrame : IScreenshotFrame
                     if (bounds!=fallback[^1].Bounds && !result.Any(e=>e.Bounds==bounds))
                         result.Add(new(bounds,ScreenshotElementKind.Control,null));
                 }
+                if (result.Count==0) return fallback;
                 result.Add(fallback[^1]);
                 lock(cache) if (!disposed) { if(cache.Count>=128) cache.Clear(); cache[(x,y)]=result; }
                 return (IReadOnlyList<ScreenshotElement>)result;
@@ -135,6 +154,9 @@ internal sealed class ScreenshotFrame : IScreenshotFrame
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern int GetClassNameW(nint hwnd,System.Text.StringBuilder name,int count);
     [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(nint hwnd,int attribute,out Native.Rect value,int size);
     [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(nint hwnd,int attribute,out int value,int size);
+    [DllImport("user32")] static extern int GetWindowLongW(nint hwnd,int index);
+    [DllImport("user32")] static extern bool GetLayeredWindowAttributes(nint hwnd,out uint key,out byte alpha,out uint flags);
+    [DllImport("user32")] static extern nint MonitorFromWindow(nint hwnd,uint fallback);
     [DllImport("user32")] static extern nint GetTopWindow(nint hwnd);
     [DllImport("user32")] static extern nint GetWindow(nint hwnd,uint relation);
     [DllImport("Pane.Screenshot.dll")] static extern int PaneScreenshot(nint monitor,int x,int y,int w,int h,[Out] byte[] pixels);

@@ -14,6 +14,8 @@ internal sealed partial class ScreenshotService : IScreenshotService, IDisposabl
     readonly string temporary;
     readonly Func<string> pictures;
     readonly bool bind;
+    readonly Ocr.OcrModelManager models;
+    public IOcrModelManager OcrModels=>models;
     readonly object cleanupGate=new();
     System.Threading.Timer? cleanup;
     readonly Native.Proc proc;
@@ -44,7 +46,9 @@ internal sealed partial class ScreenshotService : IScreenshotService, IDisposabl
     }
     bool disposed, recording;
     ScreenshotSettings settings=new();
-    internal bool Busy { get => field || activeRecording!=null; set; }
+    internal Func<Hotkey,bool>? DuplicateLocalKey {get;init;}
+    internal bool OverlayActive { get; set; }
+    internal bool CaptureActive => OverlayActive || activeRecording!=null || activeLongShot!=null;
     public string? HotkeyProblem { get; private set; }
     public string? PinHotkeyProblem { get; private set; }
     public event EventHandler? PinRequested;
@@ -52,10 +56,24 @@ internal sealed partial class ScreenshotService : IScreenshotService, IDisposabl
     public event EventHandler? ProblemChanged;
     public event EventHandler<ScreenshotSource>? Requested;
 
-    internal ScreenshotService(string directory,bool bind,Func<string>? pictures=null)
+    internal ScreenshotService(string directory,bool bind,Func<string>? pictures=null,SettingsStore? store=null)
     {
         temporary=Path.Combine(directory,"temp","screenshots");
         this.bind=bind;
+        models=new(directory,AppContext.BaseDirectory,action=>queue.TryEnqueue(()=>action()),folder=>{
+            var saved=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if(!queue.TryEnqueue(()=>{
+                try {
+                    if(store==null)throw new InvalidOperationException();
+                    store.Update(s=>s with {Screenshot=s.Screenshot with {Ocr=s.Screenshot.OcrOptions with {ModelDirectory=folder}}});
+                    saved.SetResult();
+                } catch(Exception e){saved.SetException(e);}
+            }))saved.SetCanceled();
+            return saved.Task;
+        },defaultDirectory:Hosting.RuntimeMode.Current.IsProduction && !Hosting.RuntimeMode.Current.IsPortable &&
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PANE_DATA_DIR")) &&
+            Ocr.OcrFiles.Same(directory,SettingsStore.ProductionDirectory)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Pane","ocr-models"):null);
         this.pictures=pictures??(()=>Environment.GetFolderPath(Environment.SpecialFolder.MyPictures,Environment.SpecialFolderOption.DoNotVerify));
         proc=WindowProc;
         CleanTemporary();
@@ -74,6 +92,7 @@ internal sealed partial class ScreenshotService : IScreenshotService, IDisposabl
         var key=value.EffectiveHotkey;
 
         settings=value;
+        models.Apply(value.OcrOptions);
         if (!bind || recording) return;
         if (window==0)
         {
@@ -115,49 +134,51 @@ internal sealed partial class ScreenshotService : IScreenshotService, IDisposabl
     }
     string? RegisterKey(int id, Hotkey? key, ref Hotkey? bound)
     {
-        if (key == null || bound != null) return null;
-        uint mods = ((uint)key.Modifiers & 12) | ((uint)key.Modifiers & 1)<<1 | ((uint)key.Modifiers & 2)>>1;
-        if (key.DoubleTap || mods == 0 || key.VirtualKey == 0) return "截图热键需要组合键";
-        if (!BindShortcut(window, id, mods | 0x4000, key.VirtualKey))
+        if(key!=null && DuplicateLocalKey?.Invoke(key)==true){
+            ReleaseKey(id,ref bound);
+            return Pane.Localization.Strings.Settings_Hotkey_Duplicate;
+        }
+        if (key is null or { IsUnset: true } || HotkeyPolicy.IsMouse(key) || bound != null) return null;
+        if (!HotkeyPolicy.Allows(key, HotkeyUse.GlobalRestricted)) return Pane.Localization.Strings.Settings_Hotkey_Invalid;
+        if (!BindShortcut(window, id, HotkeyPolicy.RegistrationModifiers(key.Modifiers), key.VirtualKey))
             return string.Format(Pane.Localization.Strings.Settings_Hotkey_Occupied, Views.Controls.HotkeyBox.Text(key));
         bound = key;
         return null;
     }
     nint WindowProc(nint hwnd,uint msg,nuint w,nint l)
     {
-        if (msg==0x312 && activeLongShot is { } shot)
+        if (msg==0x312 && w==LongEscapeId && activeLongShot is {} shot) { shot.Cancel(); return 0; }
+        if (msg==0x312 && (w==1 && captureKey!=null || w==2 && pinKey!=null || w==3 && delayKey!=null ||
+            w is >= FirstManagementId and < FirstManagementId+4 && managementKeys[(int)w-FirstManagementId]!=null))
         {
-            if (w==LongEscapeId) { shot.Cancel(); return 0; }
-            if (w==1 && captureKey!=null) { shot.Finish(); return 0; }
-        }
-        if (msg==0x312 && w is >= FirstManagementId and < FirstManagementId+4)
-        {
-            int index=(int)w-FirstManagementId;
-            if(managementKeys[index]!=null)
-            {
-                var handler=index switch { 0=>PinsToggleRequested, 1=>PinRestoreRequested, 2=>PinPassThroughOffRequested, _=>RecordRequested };
-                handler?.Invoke(this,EventArgs.Empty);
-            }
+            DispatchHotkey((int)w);
             return 0;
         }
-        if (msg==0x312 && w==3 && delayKey!=null) { RequestDelayed(ScreenshotSource.Hotkey); return 0; }
         if (msg==0x312 && w==4 && escapeBound) { CancelDelayed(); return 0; }
         if (msg==0x312 && w==RecordEscapeId) { activeRecording?.Escape(); return 0; }
         if (msg==0x7e || (msg==0x2b1 && w==7) || (msg==0x218 && w==4)) activeRecording?.Interrupt();
         if ((msg==0x218 && w is 4 or 7 or 18) || (msg==0x2B1 && w is 2 or 4 or 6 or 7)) CancelDelayed();
-        if (msg==0x312 && w==1 && captureKey!=null) { Request(ScreenshotSource.Hotkey); return 0; }
-        if (msg==0x312 && w==2 && pinKey!=null)
-        {
-            if (Busy) PinInCapture?.Invoke(this, EventArgs.Empty);
-            else PinRequested?.Invoke(this, EventArgs.Empty);
-            return 0;
-        }
         return Native.DefWindowProcW(hwnd,msg,w,l);
+    }
+    internal void DispatchHotkey(int id)
+    {
+        if (disposed || recording) return;
+        switch (id) {
+            case 1 when activeLongShot is {} shot: shot.Finish(); break;
+            case 1: Request(ScreenshotSource.Hotkey); break;
+            case 2: (OverlayActive ? PinInCapture : PinRequested)?.Invoke(this,EventArgs.Empty); break;
+            case 3 when countdownTimer!=null: CancelDelayed(); break;
+            case 3: DelayRequested?.Invoke(this,EventArgs.Empty); break;
+            case 5: PinsToggleRequested?.Invoke(this,EventArgs.Empty); break;
+            case 6: PinRestoreRequested?.Invoke(this,EventArgs.Empty); break;
+            case 7: PinPassThroughOffRequested?.Invoke(this,EventArgs.Empty); break;
+            case 8: RecordRequested?.Invoke(this,EventArgs.Empty); break;
+        }
     }
     public void Request(ScreenshotSource source)
     {
         if (!queue.HasThreadAccess) { queue.TryEnqueue(()=>Request(source)); return; }
-        if (disposed || Busy || activeLongShot!=null || activeRecording!=null) return;
+        if (disposed || CaptureActive) return;
         if (countdownTimer!=null) EndCountdown(0);
         Requested?.Invoke(this,source);
     }
@@ -262,6 +283,7 @@ internal sealed partial class ScreenshotService : IScreenshotService, IDisposabl
         EndCountdown(-1);
         activeLongShot?.Dispose();
         processing.Cancel();
+        models.Dispose();
         processing.Dispose();
         foreach(var pin in livePins.ToArray()) pin.Close();
         if (window==0) return;

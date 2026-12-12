@@ -35,56 +35,79 @@ public sealed partial class SettingsView
     {
         var a = app.Store.Current.Ai;   // AI 总开关（issue 8）挪到「能力」页（055）
         var setup = app.AiSetup;
-        bool api = a.Provider == AiProvider.Api;
-        var rows = new List<FrameworkElement>
+        HookAiCloud();
+        if (aiNotice is { } notice && !aiKeysOpen) Group(null, Row("", null, Status(true, notice)));
+        // 服务方式（PANE-35）：Pane 云 AI / 自定义接口。只有「Pane 云」能力启用（服务可用）或已经选了 Pane 云时才出现这一行
+        bool offerCloud = app.AiCloud != null || a.UseCloud;
+        bool cloud = offerCloud && a.UseCloud;
+        bool api = !cloud && a.Provider == AiProvider.Api;
+        var rows = new List<FrameworkElement>();
+        // 服务方式、接入方式、服务商一换，下面那几行由另一组顶替：切换容器 ai-source / ai-access / ai-vendor 交接过渡（PANE-62）
+        if (offerCloud)
+            rows.Add(SwapText("ai-source", Row(Strings.Settings_Ai_Provider, cloud ? Strings.Settings_Ai_CloudSourceDescription : Strings.Settings_Ai_CustomSourceDescription,
+                Seg([("cloud", Strings.Settings_Ai_CloudSource), ("custom", Strings.Settings_Ai_CustomSource)], cloud ? "cloud" : "custom", v =>
+                {
+                    SaveAi(x => x with { UseCloud = v == "cloud" });
+                    aiModels = null; aiResult = null;
+                    Later(0);
+                }, swap: "ai-source"))));
+        var source = new List<FrameworkElement>();
+        if (cloud) source.AddRange(CloudServiceRows());
+        else
         {
-            Row(Strings.Settings_Ai_Provider, null, Seg([("Api", Strings.Settings_Ai_ApiProvider), ("ChatGpt", Strings.Settings_Ai_ChatGptProvider)], a.Provider.ToString(), v =>
+            // 自定义接口：第三方 API / ChatGPT 账号（有「服务方式」一行时这行叫「接入方式」）
+            source.Add(Row(offerCloud ? Strings.Settings_Ai_Access : Strings.Settings_Ai_Provider, null, Seg([("Api", Strings.Settings_Ai_ApiProvider), ("ChatGpt", Strings.Settings_Ai_ChatGptProvider)], a.Provider.ToString(), v =>
             {
                 SaveAi(x => x with { Provider = Enum.Parse<AiProvider>(v) });
                 aiModels = null; aiResult = null;
                 Later(0);
-            })),
-        };
-        if (api)
-        {
-            rows.Add(VendorRow(a));
-            rows.AddRange(EndpointRows(a));
-            rows.Add(KeyRow(setup));
+            }, swap: "ai-access")));
+            var access = new List<FrameworkElement>();
+            var vendor = new List<FrameworkElement>();   // 第三方 API 换服务商时一起换的：地址、Key、模型、测试、删除这个服务商
+            if (api)
+            {
+                access.Add(VendorRow(a));
+                vendor.AddRange(EndpointRows(a));
+                vendor.Add(KeyRow(setup));
+            }
+            else access.AddRange(AccountRows(setup));
+            var tail = api ? vendor : access;
+            if (api || setup.Account != null)
+            {
+                tail.Add(ModelRow(a, api));
+                var test = Button(aiBusy == "test" ? Strings.Settings_Ai_Testing : Strings.Common_Test, null, () => _ = RunAi("test", async t => { await setup.TestAsync(t); return Strings.Settings_Ai_Connected; }));
+                Enable(test, aiBusy == null);
+                tail.Add(aiResult is { } r && aiLast != "proxy" ? Row(Strings.Settings_Ai_TestConnection, null, Status(r.Ok, r.Text), test) : Row(Strings.Settings_Ai_TestConnection, Strings.Settings_Ai_TestConnectionDescription, test));
+            }
+            if (aiFieldError != null) tail.Add(Row(Strings.Common_NotSaved, null, Status(false, aiFieldError)));
+            if (api && AiPresets.Find(a.CurrentEndpoint.Id) is null) tail.Add(DeleteEndpointRow(a));
+            if (api) access.Add(Swap("ai-vendor", vendor));
+            source.Add(Swap("ai-access", access));
         }
-        else rows.AddRange(AccountRows(setup));
-        if (api || setup.Account != null)
-        {
-            rows.Add(ModelRow(a, api));
-            var test = Button(aiBusy == "test" ? Strings.Settings_Ai_Testing : Strings.Common_Test, null, () => _ = RunAi("test", async t => { await setup.TestAsync(t); return Strings.Settings_Ai_Connected; }));
-            Enable(test, aiBusy == null);
-            rows.Add(aiResult is { } r && aiLast != "proxy" ? Row(Strings.Settings_Ai_TestConnection, null, Status(r.Ok, r.Text), test) : Row(Strings.Settings_Ai_TestConnection, Strings.Settings_Ai_TestConnectionDescription, test));
-        }
-        if (aiFieldError != null) rows.Add(Row(Strings.Common_NotSaved, null, Status(false, aiFieldError)));
-        if (api && AiPresets.Find(a.CurrentEndpoint.Id) is null) rows.Add(DeleteEndpointRow(a));
+        if (cloud && aiFieldError != null) source.Add(Row(Strings.Common_NotSaved, null, Status(false, aiFieldError)));
+        rows.Add(Swap("ai-source", source));
         // 思考程度（042，用户提）：ChatGPT 的推理模型等支持；不支持的模型服务自动去掉这个参数
         rows.Add(Row(Strings.Settings_Ai_Reasoning, a.Reasoning == AiReasoningEffort.Default ? Strings.Settings_Ai_DefaultReasoningDescription : Strings.Settings_Ai_ReasoningDescription,
             Seg([("Default", Strings.Common_Default), ("Low", Strings.Settings_Ai_ReasoningLow), ("Medium", Strings.Settings_Ai_ReasoningMedium), ("High", Strings.Settings_Ai_ReasoningHigh)], a.Reasoning.ToString(),
                 v => { SaveAi(x => x with { Reasoning = Enum.Parse<AiReasoningEffort>(v) }); Later(); })));
         Group(Strings.Settings_Ai_Service, rows.ToArray());
 
+        // Pane 云 AI（PANE-35）：充值（就地展开，暂不开放时 RenderAiRecharge 什么都不画）、模型目录；外部 API Key 登录了就有，不论服务方式
+        if (app.AiCloud is { } aiCloud && CloudSignedIn)
+        {
+            SwapGroups("ai-source.models", () => { if (cloud) { RenderAiRecharge(); RenderCloudModels(aiCloud, a); } else if (aiRecharging) RenderAiRecharge(); });   // 跟着服务方式出现 / 消失，同一次过渡
+            RenderExternalKeys(aiCloud);
+        }
+
         RenderAiActions(a);
 
-        // 超级面板自动翻译：没配 AI 时开关灰掉（2026-10-30）
-        bool configured = app.Ai.Status != AiStatus.NotConfigured;
-        var autoSwitch = Switch(a.AutoTranslateSelection, v => SaveAi(x => x with { AutoTranslateSelection = v }));
-        autoSwitch.IsEnabled = configured;
-        autoSwitch.Opacity = configured ? 1 : 0.4;
-        Group(Strings.Settings_Ai_Translation,
-            Row(Strings.Settings_Ai_TargetLanguage, a.TranslateTarget == "auto" ? Strings.Settings_Ai_AutoLanguageDescription : null,
-                Seg([("auto", Strings.Common_Auto), ("zh", Strings.Translate_LanguageChinese), ("en", Strings.Translate_LanguageEnglish), ("ja", Strings.Translate_LanguageJapanese)], a.TranslateTarget,
-                    v => SaveAi(x => x with { TranslateTarget = v }))),
-            TranslationModelRow(a),
-            Row(Strings.Settings_Ai_AutoTranslate, configured ? Strings.Settings_Ai_AutoTranslateDescription : Strings.Settings_Ai_ConfigureFirst, autoSwitch));
+        // 翻译（2026-12-09 起是独立的「翻译」分区，SettingsView.Translation.cs）：这里只留一行联动说明
+        RenderAiTranslationLink(a);
         // 代理（042）：跟随系统 / 不走代理 / 自定义（http、socks5）；选「自定义」后填了地址才算数
         var mode = proxyCustomPending ? AiProxyMode.Custom : a.Proxy;
         var network = new List<FrameworkElement>
         {
-            Row(Strings.Settings_Ai_Proxy, mode switch
+            SwapText("ai-proxy", Row(Strings.Settings_Ai_Proxy, mode switch
                 {
                     AiProxyMode.None => Strings.Settings_Ai_DirectDescription,
                     AiProxyMode.Custom => Strings.Settings_Ai_CustomProxyDescription,
@@ -97,10 +120,12 @@ public sealed partial class SettingsView
                     if (!proxyCustomPending) SaveAi(x => x with { ProxyMode = m });
                     if (aiLast == "proxy") aiResult = null;
                     Later();
-                })),
+                }, swap: "ai-proxy"))),
         };
+        // 选「自定义」多出来的代理地址：切换容器 ai-proxy（PANE-62）
+        var proxyRows = new List<FrameworkElement>();
         if (mode == AiProxyMode.Custom)
-            network.Add(Row(Strings.Settings_Ai_ProxyAddress, Strings.Settings_Ai_ProxyPlaceholder,
+            proxyRows.Add(Row(Strings.Settings_Ai_ProxyAddress, Strings.Settings_Ai_ProxyPlaceholder,
                 CommitField("http://127.0.0.1:7890", 260, a.ProxyUrl ?? "", v =>
                 {
                     if (v.Length == 0) return Strings.Settings_Ai_ProxyRequired;
@@ -109,11 +134,12 @@ public sealed partial class SettingsView
                     if (error == null) proxyCustomPending = false;
                     return error;
                 })));
+        network.Add(Swap("ai-proxy", proxyRows));
         var proxyTest = Button(aiBusy == "proxy" ? Strings.Settings_Ai_Testing : Strings.Common_Test, null, () => _ = RunAi("proxy", async t => { await app.AiSetup.TestProxyAsync(t); return Strings.Settings_Ai_ProxyConnected; }));
         Enable(proxyTest, aiBusy == null && !proxyCustomPending);
         network.Add(aiResult is { } pr && aiLast == "proxy" ? Row(Strings.Settings_Ai_TestProxy, null, Status(pr.Ok, pr.Text), proxyTest) : Row(Strings.Settings_Ai_TestProxy, Strings.Settings_Ai_TestProxyDescription, proxyTest));
         Group(Strings.Settings_Ai_Network, network.ToArray(),
-            Strings.Settings_Ai_PrivacyDescription);
+            cloud ? Strings.Settings_Ai_CloudPrivacyDescription : Strings.Settings_Ai_PrivacyDescription, null, "ai-source.note");   // 说明跟着服务方式换字，同一次过渡
     }
 
     // API Key：只显示掩码；输入框只在要改的时候用，保存后清空
@@ -192,6 +218,7 @@ public sealed partial class SettingsView
             if (e.Id == current.Id) continue;
             chip.Tapped += (_, _) =>
             {
+                BeginSwap("ai-vendor");   // 地址、Key、模型那几行换成这一家的（PANE-62）
                 aiFieldError = Try(() => SaveAi(x => x with { ApiEndpoint = e.Id }));
                 aiModels = null; aiResult = null; deleteEndpointArmed = false;
                 Later(0);
@@ -214,14 +241,15 @@ public sealed partial class SettingsView
                 while (names.Contains(string.Format(Strings.Settings_Ai_NewEndpointName, n))) n++;
                 var id = "custom-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
                 var created = new AiEndpoint(id, string.Format(Strings.Settings_Ai_NewEndpointName, n), "", AiApiFormat.OpenAi, null, null);
+                BeginSwap("ai-vendor");
                 aiFieldError = Try(() => SaveAi(x => x with { ApiEndpoint = id, Endpoints = [.. x.Endpoints ?? [], created] }));
                 aiModels = null; aiResult = null; deleteEndpointArmed = false; focusEndpoint = aiFieldError == null;
                 Later(0);
             };
         }
-        var row = AiPresets.Find(current.Id) is { } preset
+        var row = SwapText("ai-vendor", AiPresets.Find(current.Id) is { } preset
             ? Row(Strings.Settings_Ai_Vendor, Strings.Settings_Ai_VendorDescription, Button(Strings.Settings_Ai_GetKey, "external", () => OpenUrl(preset.KeyUrl)))
-            : Row(Strings.Settings_Ai_Vendor, Strings.Settings_Ai_CustomVendorDescription);
+            : Row(Strings.Settings_Ai_Vendor, Strings.Settings_Ai_CustomVendorDescription));
         var stack = new StackPanel();
         stack.Children.Add(row);
         chips.Margin = new Thickness(14, 0, 14, 10);
@@ -267,6 +295,7 @@ public sealed partial class SettingsView
             deleteEndpointArmed = false;
             var all = a.AllEndpoints.ToList();
             var next = all[Math.Max(0, all.FindIndex(x => x.Id == e.Id) - 1)];
+            BeginSwap("ai-vendor");
             aiFieldError = Try(() => SaveAi(x => x with { ApiEndpoint = next.Id, Endpoints = [.. (x.Endpoints ?? []).Where(y => y.Id != e.Id)] }));
             aiModels = null; aiResult = null;
             Later(0);
@@ -473,11 +502,14 @@ public sealed partial class SettingsView
             var block = new StackPanel { Spacing = 8, Padding = new Thickness(14, 10, 14, 12) };
             block.Children.Add(head);
             block.Children.Add(Wrap(prompt));
-            list.Add(block);
+            list.Add(Appear("aiaction:" + act.Id, block));
         }
+        // 添加：新动作在「添加」上面长出来（2026-12-10，原来一下子冒出来）
         list.Add(AddRow(Button(Strings.Settings_Ai_AddAction, "plus", () =>
         {
-            SaveAi(x => x with { Actions = [.. x.Actions, new AiActionSettings("custom-" + DateTime.Now.ToString("yyyyMMddHHmmss"), "新动作", "ai", "对下面的内容……\n\n{text}")] }); // 不翻译：用户数据
+            var id = "custom-" + DateTime.Now.ToString("yyyyMMddHHmmss");
+            SaveAi(x => x with { Actions = [.. x.Actions, new AiActionSettings(id, "新动作", "ai", "对下面的内容……\n\n{text}")] }); // 不翻译：用户数据
+            appearing.Add("aiaction:" + id);
             Render();
         })));
         Group(Strings.Settings_Ai_Actions, list.ToArray(), Strings.Settings_Ai_ActionsDescription);

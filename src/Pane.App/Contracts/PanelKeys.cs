@@ -29,7 +29,10 @@ public enum PanelKey
     Right,
     /// <summary>1～9（主键盘，不带修饰键）；Number 为 1～9</summary>
     Digit,
-    /// <summary>Ctrl+C</summary>
+    /// <summary>
+    /// Ctrl+C。超级面板：固定拦 Ctrl+C。剪贴板模式（PANE-55，2026-12-10 设计加）：可改的键，默认 Ctrl+C（Settings.ClipKeyActions.Copy），
+    /// 按 SetBindings 给的组合拦，界面把选中条目只写回剪贴板、不粘贴。原生层（PanelKeys.h 的 bound）要放行 PanelCopy、绑定表加大一格，由工程加。
+    /// </summary>
     Copy,
     /// <summary>Ctrl+R</summary>
     Retry,
@@ -78,6 +81,12 @@ public enum PanelKeyMode
     /// 宿主按场景选：选中文字 / 文件用 <see cref="Super"/>，文件夹列表和常用面板用这个。
     /// </summary>
     SuperGrid,
+    /// <summary>
+    /// 超级面板选中文字时动作折成两排（184，设计加，2026-12-03）：在 <see cref="Super"/> 的基础上多拦 ↑ ↓（报 Up / Down）和 Digit(7～9)。
+    /// 一排时仍用 <see cref="Super"/>（不拦 ↑ ↓，原窗口照常用）。原生层（PanelKeys.h 的 PanelMode）要按同样的值加这一项；
+    /// 加好以前宿主不得传入这个值：界面由 <c>SuperView.RowsKeyModeReady</c> 控制，工程接好后在宿主启动时置 true。
+    /// </summary>
+    SuperRows,
 }
 
 /// <summary>Number 只在 Quick 时有值（1～9），其余为 0。</summary>
@@ -111,8 +120,8 @@ public interface IPanelKeyRouter
 
     /// <summary>
     /// 剪贴板模式（Clipboard / ClipboardWithSend）里可改的那些键（PANE-24，任务 173）。界面在启动时和设置改了之后调用，下一次 Begin 起生效
-    /// （正在接管中也可以立即换表）。给了表之后，表里有的 PanelKey（ShiftEnter、Pin、PinPanel、More、Tags、Edit、Words、Send、Delete、NextFilter、PrevFilter、PinToScreen）
-    /// 只认表里的组合；表里没有的这些键 = 不拦（用户清掉了快捷键）。Up / Down / Enter / Escape / Quick / Type 固定，不受表影响。
+    /// （正在接管中也可以立即换表）。给了表之后，表里有的 PanelKey（ShiftEnter、Pin、PinPanel、More、Tags、Edit、Words、Send、Delete、NextFilter、PrevFilter、PinToScreen、Copy）
+    /// 只认表里的组合；表里没有的这些键 = 不拦（用户清掉了快捷键）。表最多 13 项（12 项旧键 + Copy，PANE-55；界面把 Copy 排在最后，原生表还是 12 格时多出的 Copy 被丢掉，不影响旧键）。Up / Down / Enter / Escape / Quick / Type 固定，不受表影响。
     /// Send 仍只在 ClipboardWithSend 时拦，Words 仍只在分词开着时拦。没调用过时沿用原来写死的组合。超级面板的两种模式不受影响。
     /// </summary>
     void SetBindings(IReadOnlyList<PanelKeyBinding> bindings) { }

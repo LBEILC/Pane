@@ -24,12 +24,10 @@ public sealed partial class SettingsView
     FrameworkElement ClipboardHotkeyRow(string label)
     {
         var s = app.Store.Current;
-        var c = s.Clipboard;
-        var conflict = app.HotkeyConflicts.FirstOrDefault(x => x.Target == "clipboard");
-        var hotkey = Hotkey(c.Hotkey, s.Launcher.Hotkey, h => SaveClipboard(x => x with { Hotkey = h }), doubleTap: true);
-        var winv = app.WinV;
-        return conflict != null ? Row(label, Strings.Settings_Hotkey_ConflictDescription, Status(false, ConflictText(conflict)), hotkey)
-            : Row(label, DevHotkey("clipboard") ?? (winv?.State == WinVState.On ? (c.KeepHotkeyWithWinV ? Strings.Settings_Clipboard_WinVActive : Strings.Settings_Clipboard_WinVOnly) : c.Hotkey.DoubleTap ? Strings.Settings_Hotkey_DoubleTapHint : null), hotkey);
+        string? description = DevHotkey("clipboard") ?? (app.WinV?.State == WinVState.On
+            ? s.Clipboard.KeepHotkeyWithWinV ? Strings.Settings_Clipboard_WinVActive : Strings.Settings_Clipboard_WinVOnly
+            : HotkeyPolicy.Effective(s, "clipboard")?.DoubleTap == true ? Strings.Settings_Hotkey_DoubleTapHint : null);
+        return GlobalRow("clipboard", label, description);
     }
 
     void RenderClipboard()
@@ -55,7 +53,10 @@ public sealed partial class SettingsView
             Row(Strings.Settings_Clipboard_MaxItems, Strings.Settings_Clipboard_MaxItemsDescription,
                 Seg([("200", Strings.Settings_Clipboard_LimitTwoHundred), ("500", Strings.Settings_Clipboard_LimitFiveHundred), ("1000", Strings.Settings_Clipboard_LimitThousand), ("5000", Strings.Settings_Clipboard_LimitFiveThousand)], c.Limit.ToString(),
                     v => SaveClipboard(x => x with { Limit = int.Parse(v) }))),
-            Row(Strings.Settings_Clipboard_Deduplicate, Strings.Settings_Clipboard_DeduplicateDescription, Switch(c.Dedupe, v => SaveClipboard(x => x with { Dedupe = v }))),
+            Row(Strings.Settings_Clipboard_Deduplicate, Strings.Settings_Clipboard_DeduplicateDescription, Seg(
+                [("off", Strings.Common_Off), ("consecutive", Strings.Settings_Clipboard_DedupeConsecutive), ("history", Strings.Settings_Clipboard_DedupeHistory)],
+                !c.Dedupe ? "off" : c.DedupeScope == ClipDedupeScope.History ? "history" : "consecutive",
+                v => SaveClipboard(x => x with { Dedupe = v != "off", DedupeScope = v == "history" ? ClipDedupeScope.History : ClipDedupeScope.Consecutive }))),
             Row(Strings.Settings_Clipboard_MovePastedFirst, Strings.Settings_Clipboard_MovePastedFirstDescription, Switch(c.MoveToTopAfterPaste, v => SaveClipboard(x => x with { MoveToTopAfterPaste = v }))));
 
         RenderClipboardTags();   // 2026-11-23：标签管理
@@ -101,60 +102,79 @@ public sealed partial class SettingsView
     // 用 Pane 替换 Win+V（2026-10-30，原型 settings.js winvDialog）：打开 / 关闭都先就地说明要改什么、要不要现在重启资源管理器，
     // 再点按钮才动手。下面跟一行「同时关闭 Windows 自带的剪贴板历史」，只在已替换时可用
     bool winvConfirm, winvBusy;
+    // 就地确认（2026-12-10）：确认的两行顶替下面这三行展开（Reveal 的 swap），「取消」收回成它们；选了「下次登录时」「立即重启」也先收回再动手。
+    // 正在处理时只把第一行右边换成「正在处理」，三行都留着（原来缩成一行、处理完又变回三行，来回跳）
     IEnumerable<FrameworkElement> WinVRows(IWinVReplacement w)
     {
         var state = w.State;
         bool replaced = state is WinVState.On or WinVState.Pending;
-        void Run(Func<CancellationToken, Task> work)
-        {
-            winvConfirm = false; winvBusy = true; Render();
-            _ = Go();
-            async Task Go()
-            {
-                try { await work(CancellationToken.None); } catch (Exception) { }   // 失败原因由服务放进 Error
-                winvBusy = false; Render();
-            }
-        }
-        var label = Strings.Settings_WinV_Replace;
-        if (winvBusy)
-        {
-            yield return Row(label, null, Status(true, Strings.Settings_WinV_Working));
-            yield break;
-        }
-        if (winvConfirm)
+        void Confirmed(Func<CancellationToken, Task> work) => Collapse("winv", () => WinVRun(work));
+        if (winvConfirm && !winvBusy)
         {
             // 说明一行占满宽度，问题和按钮另起一行（挤在一行时说明被压成很窄的一列）
-            yield return Row(replaced ? Strings.Settings_WinV_Restore : label, replaced
-                ? Strings.Settings_WinV_RestoreDescription
-                : Strings.Settings_WinV_RegistryDescription);
-            yield return Row(Strings.Settings_WinV_RestartPrompt, Strings.Settings_WinV_RestartDescription,
-                Button(Strings.Common_Cancel, null, () => { winvConfirm = false; Render(); }),
-                Button(Strings.Settings_WinV_NextLogin, null, () => Run(t => replaced ? w.DisableAsync(false, t) : w.EnableAsync(false, t))),
-                Button(Strings.Settings_WinV_RestartNow, "refresh", () => Run(t => replaced ? w.DisableAsync(true, t) : w.EnableAsync(true, t))));
+            yield return Reveal("winv", [
+                Row(replaced ? Strings.Settings_WinV_Restore : Strings.Settings_WinV_Replace, replaced
+                    ? Strings.Settings_WinV_RestoreDescription
+                    : Strings.Settings_WinV_RegistryDescription),
+                Row(Strings.Settings_WinV_RestartPrompt, Strings.Settings_WinV_RestartDescription,
+                    Button(Strings.Common_Cancel, null, () => Collapse("winv", () => { winvConfirm = false; Render(); })),
+                    Button(Strings.Settings_WinV_NextLogin, null, () => Confirmed(t => replaced ? w.DisableAsync(false, t) : w.EnableAsync(false, t))),
+                    Button(Strings.Settings_WinV_RestartNow, "refresh", () => Confirmed(t => replaced ? w.DisableAsync(true, t) : w.EnableAsync(true, t)))),
+            ], () => RowsBlock(WinVNormalRows(w)));
+            DesignWinV(w);
             yield break;
         }
+        foreach (var row in WinVNormalRows(w)) yield return row;
+        DesignWinV(w);
+    }
+
+    void WinVRun(Func<CancellationToken, Task> work)
+    {
+        winvConfirm = false; winvBusy = true; Render();
+        _ = Go();
+        async Task Go()
+        {
+            try { await work(CancellationToken.None); } catch (Exception) { }   // 失败原因由服务放进 Error
+            winvBusy = false; Render();
+        }
+    }
+
+    // 演示预览 PANE_DESIGN_REVEAL=winv：打开就地确认 / 取消（:save 第二下改成「下次登录时」；演示的替换服务不动系统）
+    void DesignWinV(IWinVReplacement w) =>
+        DesignEditor("winv", () => winvConfirm, () => { winvConfirm = true; revealKey = "winv"; Render(); }, "winv", () => winvConfirm = false,
+            () => Collapse("winv", () => WinVRun(t => w.State is WinVState.On or WinVState.Pending ? w.DisableAsync(false, t) : w.EnableAsync(false, t))));
+
+    // 不在确认时的三行：替换开关（带状态）、同时关闭系统剪贴板历史、保留原热键
+    List<FrameworkElement> WinVNormalRows(IWinVReplacement w)
+    {
+        var state = w.State;
+        bool replaced = state is WinVState.On or WinVState.Pending;
+        var label = Strings.Settings_WinV_Replace;
+        var rows = new List<FrameworkElement>();
         // 关闭 Pending（资源管理器还没放开 Win+V）不用重启，直接恢复；其余先就地确认
-        var toggle = Switch(replaced, _ => { if (state == WinVState.Pending) Run(t => w.DisableAsync(false, t)); else { winvConfirm = true; Render(); } });
-        FrameworkElement? status = w.Error is { } err ? Status(false, err) : state switch
+        var toggle = Switch(replaced, _ => { if (state == WinVState.Pending) WinVRun(t => w.DisableAsync(false, t)); else { winvConfirm = true; revealKey = "winv"; Render(); } });
+        FrameworkElement? status = winvBusy ? Status(true, Strings.Settings_WinV_Working) : w.Error is { } err ? Status(false, err) : state switch
         {
             WinVState.On => Status(true, Strings.Settings_WinV_Active),
             WinVState.Pending => Status(false, Strings.Settings_WinV_PendingEnable),
             WinVState.RestorePending => Status(false, Strings.Settings_WinV_PendingRestore),
             _ => null,
         };
-        var now = state is WinVState.Pending or WinVState.RestorePending
-            ? Button(Strings.Settings_WinV_RestartExplorer, "refresh", () => Run(t => state == WinVState.Pending ? w.EnableAsync(true, t) : w.DisableAsync(true, t)))
+        var now = !winvBusy && state is WinVState.Pending or WinVState.RestorePending
+            ? Button(Strings.Settings_WinV_RestartExplorer, "refresh", () => WinVRun(t => state == WinVState.Pending ? w.EnableAsync(true, t) : w.DisableAsync(true, t)))
             : null;
-        yield return Row(label, app.IsPortable ? $"{Strings.Settings_WinV_ReplaceDescription}；{Strings.Settings_Portable_RegistryNote}" : Strings.Settings_WinV_ReplaceDescription,
-            new[] { status, now, toggle }.OfType<FrameworkElement>());
-        var history = Switch(w.SystemHistoryDisabled, v => Run(t => w.SetSystemHistoryDisabledAsync(v, t)));
-        Enable(history, replaced);
-        yield return Row(Strings.Settings_WinV_DisableSystemHistory, replaced ? Strings.Settings_WinV_DisableSystemHistoryDescription : Strings.Settings_WinV_EnableFirst, history);
+        Enable(toggle, !winvBusy);
+        rows.Add(Row(label, app.IsPortable ? $"{Strings.Settings_WinV_ReplaceDescription}；{Strings.Settings_Portable_RegistryNote}" : Strings.Settings_WinV_ReplaceDescription,
+            new[] { status, now, toggle }.OfType<FrameworkElement>()));
+        var history = Switch(w.SystemHistoryDisabled, v => WinVRun(t => w.SetSystemHistoryDisabledAsync(v, t)));
+        Enable(history, replaced && !winvBusy);
+        rows.Add(Row(Strings.Settings_WinV_DisableSystemHistory, replaced ? Strings.Settings_WinV_DisableSystemHistoryDescription : Strings.Settings_WinV_EnableFirst, history));
         // 084：替换后可以不再占用原来的呼出热键。只在 Win+V 真正注册成功时才停用原热键（宿主判断），没生效时说明里写清楚
         var keep = Switch(app.Store.Current.Clipboard.KeepHotkeyWithWinV, v => { SaveClipboard(x => x with { KeepHotkeyWithWinV = v }); Render(); });   // 上面热键行的说明跟着变
-        Enable(keep, replaced);
-        yield return Row(Strings.Settings_WinV_KeepHotkey,
-            !replaced ? Strings.Settings_WinV_EnableFirst : state == WinVState.On ? Strings.Settings_WinV_KeepHotkeyDescription : Strings.Settings_WinV_KeepHotkeyPending, keep);
+        Enable(keep, replaced && !winvBusy);
+        rows.Add(Row(Strings.Settings_WinV_KeepHotkey,
+            !replaced ? Strings.Settings_WinV_EnableFirst : state == WinVState.On ? Strings.Settings_WinV_KeepHotkeyDescription : Strings.Settings_WinV_KeepHotkeyPending, keep));
+        return rows;
     }
 
     void OnWinVChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() => { if (current.Id == "clipboard" && !winvBusy) Later(0); });
@@ -171,10 +191,11 @@ public sealed partial class SettingsView
     }
 
     // 可多选的小标签（原型 .chipc）：选中是选中底色 + 主题色描边。onlyOne：至少要留一个时，最后一个点了不响应
-    Border ToggleChip(string text, string? glyph, bool on, bool onlyOne, Action<bool> changed)
+    Border ToggleChip(string text, string? glyph, bool on, bool onlyOne, Action<bool> changed, FrameworkElement? icon = null)
     {
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        if (glyph != null) content.Children.Add(new PaneIcon { Glyph = glyph, Width = 14, Height = 14, VerticalAlignment = VerticalAlignment.Center, Foreground = (on ? SmallStrongProto : SmallProto).Foreground });
+        if (icon != null) content.Children.Add(icon);
+        else if (glyph != null) content.Children.Add(new PaneIcon { Glyph = glyph, Width = 14, Height = 14, VerticalAlignment = VerticalAlignment.Center, Foreground = (on ? SmallStrongProto : SmallProto).Foreground });
         content.Children.Add(Text(text, on ? SmallStrongProto : SmallProto));
         var chip = new Border
         {

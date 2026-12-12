@@ -8,12 +8,14 @@
     <AppSource>../../src/Pane.App</AppSource>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="NSec.Cryptography" Version="25.4.0" />
+    <Compile Include="$(AppSource)/Contracts/FileTransfer.cs" />
     <Compile Include="$(AppSource)/Services/QrCode.cs" />
     <Compile Include="$(AppSource)/Services/Updates/*.cs;$(AppSource)/Services/Setup/SetupFiles.cs;$(AppSource)/Services/Setup/PayloadPatch.cs" />
     <Compile Include="../Pane.App.Tests/UpdateServer.cs" />
     <Content Include="$(AppSource)/Services/Launcher/Data/pinyin.tsv" Link="LauncherData/pinyin.tsv" CopyToOutputDirectory="PreserveNewest" />
     <None Update="qr-matrices.txt" CopyToOutputDirectory="PreserveNewest" />
-    <Compile Include="$(AppSource)/Services/Cloud/**/*.cs;$(AppSource)/Contracts/Cloud.cs;$(AppSource)/DesignData/CloudSample.cs" />
+    <Compile Include="$(AppSource)/Services/Cloud/**/*.cs;$(AppSource)/Contracts/Cloud.cs;$(AppSource)/Contracts/Sync.cs;$(AppSource)/DesignData/CloudSample.cs;$(AppSource)/DesignData/SyncSample.cs" />
     <Compile Include="$(AppSource)/Services/Modules/ModuleHost.cs;$(AppSource)/Contracts/Modules.cs" />
     <ProjectReference Include="../../src/Pane.Gestures/Pane.Gestures.csproj" />
     <Compile Include="$(AppSource)/Services/Ai/SecretStore.cs;$(AppSource)/Contracts/Ai.cs" />
@@ -26,8 +28,17 @@
     <Content Include="$(AppSource)/bin/native/Pane.Native.dll" Link="Pane.Native.dll" CopyToOutputDirectory="PreserveNewest" />
     <!-- 服务端的密钥派生测试向量（与 Pane 云服务端同一份），原样复制。 -->
     <!-- 服务端的同步加密测试向量（与 Pane 云服务端同一份），原样复制。 -->
+    <None Include="../cloud-vectors/free-sync/merge.json" Link="free-sync/merge.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../cloud-vectors/files/*.json" Link="files-187/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Update="sync-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="kdf-vectors.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Import Project="../Localization.targets" />
-<ItemGroup><Compile Include="../../src/Pane.App/Contracts/DialogSearch.cs;../../src/Pane.App/Contracts/Files.cs" /></ItemGroup></Project>
+<ItemGroup><Compile Include="../../src/Pane.App/Contracts/DialogSearch.cs;../../src/Pane.App/Contracts/Files.cs" /></ItemGroup>  <ItemGroup>
+    <Compile Include="../../src/Pane.App/Contracts/AiCloud.cs" />
+    <Compile Include="../../src/Pane.App/DesignData/AiCloudSample.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Pane.App/Services/SuperOpenTarget.cs;../../src/Pane.App/Services/Launcher/WindowsCommandLine.cs" />
+  </ItemGroup>
+</Project>

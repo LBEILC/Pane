@@ -1,0 +1,10 @@
+/* 内容切换的容器（脚本 ui/swap.js 的 Pane.swap）：包住会被另一组行顶替的那一块。
+ * 平时不占任何版式：放在 .rows 里时，里面的行和前后的行照常有分隔线（线画在里面第一行的顶上，容器空着时就没有线）；
+ * 放在分组之间时，里面的第一组照常离上一组 20。
+ * flow-root：把里面分组的外边距算进容器自己的高度，过渡时（overflow: hidden）和平时量到的高度一样，不差出 20 px。
+ * 过渡中旧内容叠在新容器里（.swapping > .swap），分隔线照它原来的位置画，不往上挪 1 px。
+ * WinUI：SettingsView.Layout.cs 的 Swap / SwapGroups。 */
+.swap { display: flow-root; }
+.swap.swapping { position: relative; overflow: hidden; }
+.rows > * + .swap > :first-child, .rows > * + .swap > .swap > :first-child, .rows > .swap + * { border-top: 1px solid var(--stroke); }
+.swap > .group:first-child { margin-top: 20px; }

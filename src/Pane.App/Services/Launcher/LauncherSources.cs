@@ -5,6 +5,7 @@ namespace Pane.Services.Launcher;
 
 internal sealed record SourceContext(string Query,LauncherSnapshot Snapshot,LauncherSettings Settings,IReadOnlyDictionary<string,AppUse> Usage)
 {
+    internal Func<string, LauncherItem?>? ResolveCommand { get; init; }
     sealed record HiddenLookup(LauncherSettings Settings,LauncherSnapshot Snapshot,HashSet<string> Ids);
     HiddenLookup? hidden;
     internal bool Hidden(string id)
@@ -49,7 +50,11 @@ internal sealed class ApplicationSource(ILauncherExecutor executor,Action<string
         token.ThrowIfCancellationRequested();
         if(c.Query.Length==0){
             var home=c.Snapshot.Apps.Where(a=>!c.Hidden(a.Id)&&c.Usage.ContainsKey(a.Id)).OrderByDescending(a=>c.Usage[a.Id].LastUsed).Take(Limit(c)).Select(a=>Item(a,LauncherGroups.Recent)).ToList();
-            var byId=c.Snapshot.Apps.ToDictionary(a=>a.Id);var pinned=new HashSet<string>();foreach(var id in c.Settings.PinnedApps)if(byId.TryGetValue(c.Snapshot.Aliases.GetValueOrDefault(id,id),out var app)&&pinned.Add(app.Id))home.Add(Item(app,LauncherGroups.Pinned));
+            var byId=c.Snapshot.Apps.ToDictionary(a=>a.Id);var pinned=new HashSet<string>();foreach(var id in c.Settings.PinnedApps){
+                var item = byId.TryGetValue(c.Snapshot.Aliases.GetValueOrDefault(id,id),out var app)
+                    ? Item(app,LauncherGroups.Pinned) : c.ResolveCommand?.Invoke(id);
+                if(item!=null && pinned.Add(item.Id))home.Add(item with { Group=LauncherGroups.Pinned });
+            }
             return Rows(home);
         }
         var hits=new List<(IndexedApp App,int Tier,NameMatch Match)>();
@@ -116,15 +121,22 @@ internal sealed class NoteSource(Func<INoteStore?> notes) : LauncherSource(Launc
     }
     public override Task ExecuteAsync(LauncherItem item,SourceContext c,CancellationToken token) => Task.CompletedTask;
 }
-internal sealed class CommandSource(ILauncherExecutor executor, Func<bool>? memoEnabled=null, Func<bool>? screenshotEnabled=null):EntrySource(LauncherGroups.Commands,4,"command:")
+internal sealed class CommandSource(ILauncherExecutor executor, Func<bool>? memoEnabled=null, Func<bool>? screenshotEnabled=null, Func<string,bool>? enabled=null):EntrySource(LauncherGroups.Commands,4,"command:")
 {
     internal static volatile bool RecordingAvailable;
-    static readonly SearchEntry Memo, Rename, Screenshot, DelayScreenshot, RecentFiles, Record;
-    static readonly SearchName EnglishRename, EnglishScreenshot, EnglishDelay, EnglishRecent, EnglishRecord;
+    static readonly SearchEntry Library, Memo, MemoNew, Rename, Screenshot, DelayScreenshot, RecentFiles, Record;
+    internal static readonly SearchName TimerName;
+    static readonly SearchName EnglishRename, EnglishScreenshot, EnglishDelay, EnglishRecent, EnglishRecord, EnglishMemoNew;
     static CommandSource()
     {
         var table = new PinyinTable();
+        TimerName = table.CreateLocalized(Strings.PowerTimer_PanelTitle, Strings.Simplified(nameof(Strings.PowerTimer_PanelTitle)));
+        Library = new("command:app-library", LauncherItemKind.Command, table.CreateLocalized(Strings.Module_AppLibrary_Name, Strings.Simplified(nameof(Strings.Module_AppLibrary_Name))), "Pane", "app");
         Memo = new("command:memo", LauncherItemKind.Command, table.Create("备忘录"), "Pane", "note");
+        // 198：「备忘录」只打开，「新建备忘录」打开并新建一条（设计加）
+        MemoNew = new("command:memo-new", LauncherItemKind.Command, table.CreateLocalized(Strings.Memo_NewTitle,
+            Strings.Simplified(nameof(Strings.Memo_NewTitle))), "Pane", "note-new");
+        EnglishMemoNew = table.Create("new memo");
         Rename = new("rename", LauncherItemKind.Command, table.CreateLocalized(Strings.Launcher_CommandRename,
             Strings.Simplified(nameof(Strings.Launcher_CommandRename))), Strings.Launcher_CommandSubtitle, "pencil");
         Screenshot = new("screenshot", LauncherItemKind.Command, table.CreateLocalized(Strings.Screenshot_Title,
@@ -142,8 +154,11 @@ internal sealed class CommandSource(ILauncherExecutor executor, Func<bool>? memo
         EnglishRecord = table.Create("record");
     }
     protected override SearchEntry[] Entries(SourceContext c) => [
-        ..c.Snapshot.Commands.Where(e => e.Id != "rename").Select(LocalizeCommand), Rename, RecentFiles,
-        ..(memoEnabled?.Invoke() == true ? new[] { Memo } : []),
+        ..c.Snapshot.Commands.Where(e => e.Id != "rename" && (e.Id != "command:clipboard" || enabled?.Invoke("clipboard") != false)).Select(LocalizeCommand),
+        ..(enabled?.Invoke("rename") != false ? new[] {Rename} : []),
+        ..(enabled?.Invoke("launcher") != false ? new[] {RecentFiles} : []),
+        ..(enabled?.Invoke("app-library") == true ? new[] {Library} : []),
+        ..(memoEnabled?.Invoke() == true ? new[] { Memo, MemoNew } : []),
         ..(screenshotEnabled?.Invoke() == true ? RecordingAvailable ? new[] { Screenshot, DelayScreenshot, Record } : [Screenshot, DelayScreenshot] : [])];
     static SearchEntry LocalizeCommand(SearchEntry entry)
     {
@@ -163,7 +178,7 @@ internal sealed class CommandSource(ILauncherExecutor executor, Func<bool>? memo
     protected override NameMatch? Match(SearchEntry entry, string query)
     {
         if (base.Match(entry, query) is {} title) return title;
-        var english = entry.Id switch { "rename" => EnglishRename, "screenshot" => EnglishScreenshot, "delay-screenshot" => EnglishDelay, "recent-files" => EnglishRecent, "record-screen" => EnglishRecord, _ => null };
+        var english = entry.Id switch { "rename" => EnglishRename, "screenshot" => EnglishScreenshot, "delay-screenshot" => EnglishDelay, "recent-files" => EnglishRecent, "record-screen" => EnglishRecord, "command:memo-new" => EnglishMemoNew, _ => null };
         return english?.Match(query) is {} alias ? alias with { Spans = [] } : null;
     }
     // TODO(design): 关机、重启由 LauncherView 在调用 ExecuteAsync 前确认（沿用 013）。

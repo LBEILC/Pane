@@ -314,7 +314,6 @@
     "SuperPanel_PasteReplaceSelection": "貼上取代選取文字",
     "SuperPanel_ReplaceSelection": "取代選取文字",
     "Setup_RollbackIncomplete": "安裝失敗，復原未完成。請保留 app.old / app.previous 後重試。",
-    "Settings_Super_ExcludedProgramsDescription": "在這些程式中長按側鍵時，按鍵照常傳給程式",
     "Settings_AccentColor_Description": "僅用於開關、滑桿、焦點等控制項，不用於文字",
     "Settings_Font_JhengHei": "微軟正黑體",
     "Settings_Autostart_EnableInTaskManager": "Pane 不會替你改回來；要開機啟動，請在工作管理員的「啟動應用程式」裡重新啟用",

@@ -19,8 +19,12 @@ public sealed class ClipboardSample : IClipboardHistory
 
     readonly List<ClipEntry> entries;
 
+    /// <summary>最近建的一份（演示的文件传输 FileTransferSample 改这里的条目状态）。</summary>
+    internal static ClipboardSample? Current { get; private set; }
+
     public ClipboardSample()
     {
+        Current = this;
         var now = DateTimeOffset.Now;
         int id = 0;
         ClipEntry T(ClipKind kind, string text, string source, int ago, bool pinned = false) =>
@@ -63,6 +67,10 @@ public sealed class ClipboardSample : IClipboardHistory
                 I("截图", 1920, 1080, "#43cea2", "#185a9d", "截图工具", 3) with { SourceDevice = "笔记本", Original = ClipOriginal.Downloading },
                 I("照片", 4000, 3000, "#f6d365", "#fda085", "微信", 5) with { SourceDevice = "笔记本", Original = ClipOriginal.NotSynced },
             ]);
+        // 截图核对用（187 剪贴板文件）：同样设了 PANE_DESIGN_SYNC 时，再插几条别的电脑复制的文件，覆盖各种传输状态
+        //（可局域网直传 / 多文件组逐项进度 / 超过 20 MB 且局域网没有源设备 / 经 Pane 云中转 / 云端暂存过期）。点「立即获取」由 FileTransferSample 模拟进度
+        if (Environment.GetEnvironmentVariable("PANE_DESIGN_SYNC") is { Length: > 0 } and not "off")
+            entries.InsertRange(7, FileSamples(now, ref id));
         // 截图核对用：PANE_DESIGN_CLIP_PINS=N 只保留前 N 条固定（看没有固定、固定很少时的已固定区；默认 7 条）
         if (int.TryParse(Environment.GetEnvironmentVariable("PANE_DESIGN_CLIP_PINS"), out var keepPins))
             for (var i = 0; i < entries.Count; i++)
@@ -83,6 +91,52 @@ public sealed class ClipboardSample : IClipboardHistory
 
     public event EventHandler? Changed;
 
+    // ---- 187：别的电脑来的文件条目（假数据；文件名、大小、摘要都是编的） ----
+    const long KB = 1024, MB = 1024 * 1024;
+    static int fileSeq;
+    static ClipFileItem F(string name, long length, ClipFileState state = ClipFileState.Remote, ClipFileRoute route = ClipFileRoute.Lan,
+        long verified = 0, string? error = null)
+    {
+        var n = (++fileSeq).ToString("D2");
+        return new($"f{n}AAAAAAAAAAAAAAAAAAA", $"v{n}AAAAAAAAAAAAAAAAAAA", name, length, new string('A', 62) + n)
+        {
+            State = state, Route = route, VerifiedBytes = state == ClipFileState.Ready ? length : verified, Error = error,
+            LocalPath = state == ClipFileState.Ready ? $@"C:\Users\你\AppData\Local\Pane\Received\{name}" : null,
+        };
+    }
+    static ClipEntry RemoteFiles(string id, IReadOnlyList<ClipFileItem> items, DateTimeOffset copied, string device = "笔记本") =>
+        new(id, ClipKind.Files, null, ReadyPaths(items), null, null, null, "文件资源管理器", Sources["文件资源管理器"], copied, false)
+        { SourceDevice = device, FileItems = items };
+    static List<string> ReadyPaths(IReadOnlyList<ClipFileItem> items) =>
+        items.Where(i => i.State == ClipFileState.Ready && i.LocalPath != null).Select(i => i.LocalPath!).ToList();
+
+    static List<ClipEntry> FileSamples(DateTimeOffset now, ref int id) =>
+    [
+        // 单个文件，同一局域网能直传：粘贴时获取
+        RemoteFiles((id++).ToString(), [F("报价单-2026.xlsx", 2 * MB + 420 * KB)], now.AddMinutes(-2)),
+        // 多文件组：第一项已收到、第二项正在接收、第三项排队（可先粘贴已完成的）
+        RemoteFiles((id++).ToString(), [F("方案说明.docx", 860 * KB, ClipFileState.Ready), F("界面截图.zip", 96 * MB, ClipFileState.Transferring, verified: 44 * MB),
+            F("预算表.xlsx", 310 * KB, ClipFileState.Queued)], now.AddMinutes(-4)),
+        // 超过 20 MB，局域网里没有源设备：不走云中转
+        RemoteFiles((id++).ToString(), [F("演示录屏.mp4", 1638 * MB, route: ClipFileRoute.None, error: "lan_only")], now.AddMinutes(-26)),
+        // 20 MB 以内，局域网连不上：经 Pane 云中转
+        RemoteFiles((id++).ToString(), [F("合同扫描件.pdf", 8 * MB + 300 * KB, route: ClipFileRoute.Relay)], now.AddMinutes(-35), "书房台式机"),
+        // 云端暂存已过期、源设备也不在线
+        RemoteFiles((id++).ToString(), [F("发票.pdf", 420 * KB, route: ClipFileRoute.None, error: "relay_expired")], now.AddDays(-8), "书房台式机"),
+    ];
+
+    /// <summary>演示的文件传输改一项的状态，同时更新条目的 Files（只放已完成的本机路径）。</summary>
+    internal void UpdateFile(string clipId, string fileId, Func<ClipFileItem, ClipFileItem> change, bool notify = true)
+    {
+        var i = entries.FindIndex(e => e.Id == clipId);
+        if (i < 0 || entries[i].FileItems is not { } items) return;
+        var next = items.Select(f => f.FileId == fileId ? change(f) : f).ToList();
+        entries[i] = entries[i] with { FileItems = next, Files = ReadyPaths(next) };
+        if (notify) Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    internal ClipEntry? Find(string clipId) => entries.Find(e => e.Id == clipId);
+
     public IReadOnlyList<ClipEntry> Snapshot() =>
         entries.OrderByDescending(e => e.Pinned).ThenByDescending(e => e.CopiedAt).ToList();
 
@@ -93,6 +147,10 @@ public sealed class ClipboardSample : IClipboardHistory
         if (i >= 0 && !entries[i].Pinned) { entries[i] = entries[i] with { CopiedAt = DateTimeOffset.Now }; Changed?.Invoke(this, EventArgs.Empty); }
         return Task.CompletedTask;
     }
+
+    // 假数据：只复制（PANE-55）同粘贴，挪到最前，不碰真实剪贴板。PANE_DESIGN_CLIP_COPY=unsupported 演示服务还没实现时的降级提示
+    public Task CopyAsync(string id, CancellationToken cancellationToken) =>
+        Environment.GetEnvironmentVariable("PANE_DESIGN_CLIP_COPY") == "unsupported" ? throw new NotSupportedException() : PasteAsync(id, false, 0, cancellationToken);
 
     public void SetPinned(string id, bool pinned)
     {
@@ -154,6 +212,17 @@ public sealed class ClipboardSample : IClipboardHistory
         for (var k = 0; k < entries.Count; k++)
             if (entries[k].Tags.Contains(name)) entries[k] = entries[k] with { Tags = entries[k].Tags.Where(t => t != name).ToList() };
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public ClipTag CreateTag(string name, int? color)
+    {
+        name = name.Trim();
+        if (name.Length == 0 || color is < 1 or > 6) throw new ArgumentException(Pane.Localization.Strings.Settings_Clipboard_TagInvalid);
+        if (tags.Any(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase))) throw new ArgumentException(Pane.Localization.Strings.Settings_Clipboard_TagRenameFailed);
+        var tag = new ClipTag(name, color);
+        tags.Add(tag);
+        Changed?.Invoke(this, EventArgs.Empty);
+        return tag;
     }
 
     public void UpdateText(string id, string text)

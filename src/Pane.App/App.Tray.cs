@@ -30,21 +30,49 @@ public sealed partial class App
     {
         var u=Updates;
         var pause=gestureService!=null?GestureConfig.Settings.PauseHotkey:null;
+        var s=Store.Current;
+        var selected=s.General.TrayItems ?? Settings.PaneFeatureIds.Default;
+        IReadOnlyList<string> Keys(string id)
+        {
+            if (id=="pause") return pause is {} k ? HotkeyBox.Names(new Settings.Hotkey((Settings.KeyModifiers)(int)k.Modifiers,k.VirtualKey)).ToArray() : [];
+            if (id=="clipboard" && Settings.HotkeyPolicy.Effective(s,id)==null) return [];
+            if (id=="clipboard" && shell?.OriginalClipboardHotkeySuppressed==true) return ["Win","V"];
+            if (id=="launcher" && s.Launcher.StartKey && s.Launcher.StartOnly && shell?.KeyboardHookActive==true &&
+                !(s.Launcher.StartTarget==Settings.StartTarget.AppLibrary && Modules.IsActive(ModuleIds.AppLibrary))) return [];
+            if (id=="memo") id="memo-open";   /* 198：托盘「打开备忘录」只打开，显示「打开备忘录」热键 */
+            if (id is "rename" or "timer")
+            {
+                id=id=="timer" ? "power:panel" : "rename";
+                if(AppHotkeys?.State(id)!=AppHotkeyState.Active)return [];
+            }
+            ScreenshotHotkey? shot=id switch { "screenshot"=>ScreenshotHotkey.Capture, "delay-screenshot"=>ScreenshotHotkey.Delay,
+                "record"=>ScreenshotHotkey.Record, _=>null };
+            if(shot is {} which && Screenshot?.ProblemOf(which)!=null)return [];
+            if(shell?.Conflicts.Any(c=>c.Target==id)==true)return [];
+            return Settings.HotkeyPolicy.Effective(s,id) is {} key ? HotkeyBox.Names(key).ToArray() : [];
+        }
+        bool Available(string id) => id switch {
+            "screenshot" or "delay-screenshot" => Screenshot!=null,
+            "record" => Screenshot!=null && CanRecord,
+            "timer" => Modules.IsActive(ModuleIds.PowerTimer) && PowerTimer!=null,
+            "pause" => Modules.IsActive(ModuleIds.Gestures),
+            _ => Modules.IsActive(id)
+        };
         return new TrayMenuState(
             u is {State:UpdateState.Ready,Latest:{} r}?r.Version:null,
-            HotkeyBox.Names(Store.Current.Launcher.Hotkey).ToList(),
-            HotkeyBox.Names(shell?.OriginalClipboardHotkeySuppressed==true?new Settings.Hotkey(Settings.KeyModifiers.Win,86):Store.Current.Clipboard.Hotkey).ToList(),
+            Keys("launcher"),
+            Keys("clipboard"),
             Modules.IsActive(ModuleIds.Gestures),gestureService?.IsPaused??false,
             pause is {} k?HotkeyBox.Names(new Settings.Hotkey((Settings.KeyModifiers)(int)k.Modifiers,k.VirtualKey)).ToList():[],
             Modules.IsActive(ModuleIds.Clipboard),Modules.IsActive(ModuleIds.Launcher),
-            Modules.IsActive(ModuleIds.Rename)&&!Modules.IsActive(ModuleIds.Launcher)&&!Modules.IsActive(ModuleIds.SuperPanel),   /* 055：按能力列菜单项 */
+            Modules.IsActive(ModuleIds.Rename)&&selected.Contains("rename"),   /* 055：按能力列菜单项 */
             Modules.IsActive(ModuleIds.PowerTimer)&&PowerTimer!=null,
             PowerTimer?.Current is {} timer?string.Format(Strings.Tray_TimerStatus,(object?)PowerTimerText.State(timer),(object?)PowerTimerText.Span(timer.At-DateTimeOffset.Now)):null,   /* 058 */
-            Screenshot!=null?HotkeyBox.Names(Store.Current.Screenshot.EffectiveHotkey).ToList():null,   /* 截图（165） */
-            Screenshot!=null?(Store.Current.Screenshot.DelayHotkey is {} delay?HotkeyBox.Names(delay).ToList():[]):null,   /* 延时截图（PANE-26） */
+            Screenshot!=null?Keys("screenshot"):null,   /* 截图（165） */
+            Screenshot!=null?(Settings.HotkeyPolicy.Effective(Store.Current,"delay-screenshot") is {} delay?HotkeyBox.Names(delay).ToList():[]):null,   /* 延时截图（PANE-26） */
             Screenshot!=null?new TrayPins(PinCount,PinsHidden,PinGroups,AnyPinPassThrough,CanRestorePins,CanManagePins):null,   /* 贴图段（PANE-28） */
-            Screenshot!=null&&CanRecord?(Store.Current.Screenshot.RecordHotkey is {} record?HotkeyBox.Names(record).ToList():[]):null,   /* 录屏（PANE-29） */
-            RecordingTimeText);
+            Screenshot!=null&&CanRecord?(Settings.HotkeyPolicy.Effective(Store.Current,"record") is {} record?HotkeyBox.Names(record).ToList():[]):null,   /* 录屏（PANE-29） */
+            RecordingTimeText, selected.Where(Available).Select(id=>new TrayItem(id,Keys(id))).ToArray());
     }
     void TrayInvoked(string id)
     {
@@ -52,8 +80,10 @@ public sealed partial class App
         {
             case "update":Updates?.InstallAndRestart();break;
             case "launcher":Command("show-launcher");break;
+            case "app-library":Command("show-app-library");break;
+            case "memo":Command("show-memo");break;   /* 198：只打开、不新建，也不因窗口在前台而收起 */
             case "screenshot":Screenshot?.Request(ScreenshotSource.Tray);break;
-            case "delay-screenshot":Screenshot?.RequestDelayed(ScreenshotSource.Tray);break;   /* PANE-26 */
+            case "delay-screenshot":RequestDelay(ScreenshotSource.Tray);break;   /* PANE-26；任务 194 起以延时模式打开截图层 */
             case "record":RequestRecord(ScreenshotSource.Tray);break;   /* PANE-29 */
             case "stop-recording":StopRecording();break;
             case "pins-toggle":TogglePins();break;   /* PANE-28 */

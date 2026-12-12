@@ -46,6 +46,7 @@ internal static class PowerTimerParser
 internal sealed class PowerTimerSource(Func<IPowerTimer?> provider, TimeProvider? clock = null) : LauncherSource(LauncherGroups.Timer, -10, "power:")
 {
     readonly TimeProvider clock = clock ?? TimeProvider.System;
+    internal static LauncherItem PanelItem() => new("power:panel", LauncherItemKind.Command, LauncherGroups.Timer, Strings.PowerTimer_PanelTitle, Strings.PowerTimer_PanelSubtitle, new("timer"));
     public override int Limit(SourceContext c) => 2;
     internal static string Name(PowerAction action) => action switch { PowerAction.Shutdown=>Strings.PowerTimer_Shutdown,PowerAction.Restart=>Strings.PowerTimer_Restart,_=>Strings.PowerTimer_Sleep };
     internal static string Span(double minutes)

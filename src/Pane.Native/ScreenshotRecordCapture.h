@@ -4,8 +4,27 @@
 #pragma comment(lib,"dwmapi.lib")
 
 namespace pane_record {
+// GlassPanel 为每对顶层窗口注册独有的类，只有内容窗承载 XAML 子窗口。
+HWND glassPanelInput(HWND hwnd) {
+    DWORD pid{};
+    if (!hwnd || !GetWindowThreadProcessId(hwnd,&pid) || pid!=GetCurrentProcessId()) return nullptr;
+    constexpr wchar_t prefix[]=L"Pane011";
+    constexpr int prefixLength=ARRAYSIZE(prefix)-1;
+    wchar_t name[64]{};
+    if (GetClassNameW(hwnd,name,ARRAYSIZE(name))!=prefixLength+32 || wcsncmp(name,prefix,prefixLength)!=0 ||
+        wcsspn(name+prefixLength,L"0123456789abcdef")!=32) return nullptr;
+    if (GetWindow(hwnd,GW_CHILD)) return hwnd;
+    HWND other=nullptr;
+    while ((other=FindWindowExW(nullptr,other,name,nullptr))!=nullptr) {
+        DWORD owner{};
+        if (GetWindowThreadProcessId(other,&owner) && owner==pid && GetWindow(other,GW_CHILD)) return other;
+    }
+    return nullptr;
+}
+
 struct Capture {
     HWND window;
+    ATOM panelClass{};
     RECT area, monitorBounds{};
     int width, height;
     SizeInt32 poolSize{};
@@ -20,11 +39,17 @@ struct Capture {
     std::shared_ptr<std::atomic_bool> closed=std::make_shared<std::atomic_bool>(false);
     GraphicsCaptureItem::Closed_revoker revoker;
     com_ptr<IWICImagingFactory> wic=create_instance<IWICImagingFactory>(CLSID_WICImagingFactory);
-    Capture(HWND hwnd,RECT rect,int w,int h,bool cursor) : window(hwnd),area(rect),width(w),height(h) {
+    Capture(HWND hwnd,RECT rect,int w,int h,bool cursor,bool followPanel=false) : window(hwnd),area(rect),width(w),height(h) {
         auto factory=get_activation_factory<GraphicsCaptureItem,IGraphicsCaptureItemInterop>();
-        if (hwnd) {
+        if (hwnd && !followPanel) {
             check_hresult(factory->CreateForWindow(hwnd,guid_of<GraphicsCaptureItem>(),put_abi(target)));
         } else {
+            if (followPanel) {
+                if (!hwnd || glassPanelInput(hwnd)!=hwnd) throw hresult_invalid_argument();
+                panelClass=static_cast<ATOM>(GetClassLongPtrW(hwnd,GCW_ATOM));
+                check_bool(panelClass);
+                check_bool(GetWindowRect(hwnd,&rect));
+            }
             auto monitor=MonitorFromRect(&rect,MONITOR_DEFAULTTONULL);
             MONITORINFO info{sizeof(info)};
             check_bool(monitor && GetMonitorInfoW(monitor,&info));
@@ -52,7 +77,15 @@ struct Capture {
     }
     HRESULT read(BYTE* dest, RECT* bounds, const RECT* windowCrop=nullptr) {
         if (closed->load() || (window && !IsWindow(window))) return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
-        if (window && FAILED(DwmGetWindowAttribute(window,DWMWA_EXTENDED_FRAME_BOUNDS,bounds,sizeof(RECT))))
+        if (panelClass) {
+            DWORD cloaked{};
+            if (GetClassLongPtrW(window,GCW_ATOM)!=panelClass || !IsWindowVisible(window) || IsIconic(window) ||
+                (SUCCEEDED(DwmGetWindowAttribute(window,DWMWA_CLOAKED,&cloaked,sizeof(cloaked))) && cloaked))
+                return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
+            check_bool(GetWindowRect(window,bounds));
+            RECT overlap{};
+            if (!IntersectRect(&overlap,bounds,&monitorBounds) || !EqualRect(&overlap,bounds)) return E_BOUNDS;
+        } else if (window && FAILED(DwmGetWindowAttribute(window,DWMWA_EXTENDED_FRAME_BOUNDS,bounds,sizeof(RECT))))
             check_bool(GetWindowRect(window,bounds));
         if (!window) *bounds=area;
         auto frame=pool.TryGetNextFrame();
@@ -69,8 +102,9 @@ struct Capture {
         com_ptr<ID3D11Texture2D> source;
         check_hresult(frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>()
             ->GetInterface(IID_PPV_ARGS(source.put())));
-        int x=window?0:area.left-monitorBounds.left, y=window?0:area.top-monitorBounds.top;
-        int sw=window?size.Width:area.right-area.left, sh=window?size.Height:area.bottom-area.top;
+        bool windowSurface=window && !panelClass;
+        int x=windowSurface?0:bounds->left-monitorBounds.left, y=windowSurface?0:bounds->top-monitorBounds.top;
+        int sw=windowSurface?size.Width:bounds->right-bounds->left, sh=windowSurface?size.Height:bounds->bottom-bounds->top;
         if (windowCrop) {
             // 长截图保留原始物理像素。不同窗口的捕获面可能包含或省略不可见的调整大小边框。
             RECT origin=*bounds;
@@ -119,6 +153,10 @@ struct Capture {
 };
 }
 
+RECORD_API HWND PaneGlassPanelInput(HWND window) noexcept { return pane_record::glassPanelInput(window); }
+RECORD_API HRESULT PaneRecordPanelCaptureOpen(HWND input,int w,int h,int cursor,pane_record::Capture** result) noexcept {
+    try { *result=new pane_record::Capture(input,{},w,h,cursor!=0,true); return S_OK; } catch (...) { return to_hresult(); }
+}
 RECORD_API HRESULT PaneRecordCaptureOpen(HWND window,RECT rect,int w,int h,int cursor,pane_record::Capture** result) noexcept {
     try { *result=new pane_record::Capture(window,rect,w,h,cursor!=0); return S_OK; } catch (...) { return to_hresult(); }
 }

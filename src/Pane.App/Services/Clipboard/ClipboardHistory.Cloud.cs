@@ -16,6 +16,11 @@ internal sealed class ClipboardCloudLink
     internal Func<string?>? Owner {get;set;}
     internal Func<string,string?>? DeviceName {get;set;}
     internal Action? Wake {get;set;}
+    internal event Action? Copied;
+    internal long CopyGeneration;
+    internal void LocalCopy() { Interlocked.Increment(ref CopyGeneration); Copied?.Invoke(); }
+    internal Func<bool>? FilesEnabled { get; set; }
+    internal Func<string,CancellationToken,Task<CloudResult>>? FetchOriginal { get; set; }
 }
 internal sealed record ClipReplica(string Owner,string Id,string? Origin,long Edit,long Pin,long Tags,
     string? Thumb=null,string? Orig=null,long? Size=null,int QuotaMonth=0,long Base=0,string? Program=null,
@@ -43,8 +48,9 @@ internal sealed partial class ClipboardHistory
 {
     ClipLedger ledger=new();
     static bool Within(DateTimeOffset a,DateTimeOffset b)=>(a-b).Duration()<=TimeSpan.FromMinutes(10);
-    bool MoveEcho(string owner,string hash,DateTimeOffset now,string program)
+    bool MoveEcho(string owner,string hash,DateTimeOffset now,ClipboardContent content,bool restoreImage)
     {
+        string program = content.Program;
         var match=entries.Where(c=>c.Replica?.Owner==owner && c.SyncHash==hash &&
             c.Replica.ReceivedHash==hash && c.Replica.ReceivedAt is {} at && Within(now,at)).MaxBy(c=>c.Replica!.ReceivedAt);
         if (match==null && ledger.Writes.TryGetValue(owner+"/"+hash,out var write) && Within(now,write.At))
@@ -59,7 +65,11 @@ internal sealed partial class ClipboardHistory
                 r.Owner==owner && Within(now,copied) && !Names.Equals(Path.GetFileName(program),r.Program))
                 .MaxBy(c=>c.Replica!.CopiedAt);
         if(match==null)return false;
-        entries[entries.IndexOf(match)]=match with{Entry=match.Entry with{CopiedAt=now}};
+        var entry = match.Entry;
+        bool restoreOriginal = restoreImage && entry.Kind == ClipKind.Image && content.Png != null && !File.Exists(entry.ContentPath);
+        if (restoreOriginal) entry = SaveCapturedImage(entry, content.Png!);
+        entries[entries.IndexOf(match)]=match with{Entry=entry with{CopiedAt=now}};
+        if (restoreOriginal) TrimImages();
         return true;
     }
     void TrackDeletion(ClipReplica replica)
@@ -72,13 +82,14 @@ internal sealed partial class ClipboardHistory
     string? CaptureOwner(string program,ClipKind kind)
     {
         var options=settings.Current.SyncOptions;
-        return kind==ClipKind.Files || kind==ClipKind.Image && options.ClipScope==ClipSyncScope.Text ||
+        return kind == ClipKind.Files && CloudLink.FilesEnabled?.Invoke() != true ||
+            (kind is ClipKind.Files or ClipKind.Image) && options.ClipScope==ClipSyncScope.Text ||
             options.ExcludedApps?.Contains(Path.GetFileName(program),StringComparer.OrdinalIgnoreCase)==true ? null:ActiveOwner;
     }
     ClipEntry DisplayEntry(StoredClip clip)
     {
         var entry=clip.Entry;
-        if(clip.Replica is not {Origin:{} origin} replica)return entry;
+        if(clip.Replica is not {Origin:{} origin} replica)return entry.Kind == ClipKind.Files ? entry with { FileItems = null } : entry;
         return entry with {SourceDevice=CloudLink.DeviceName?.Invoke(origin)??Strings.Clipboard_OtherDevice,
             Original=entry.Original==ClipOriginal.QuotaExceeded && replica.QuotaMonth!=CloudLink.Month ||
                 entry.Original==ClipOriginal.Downloading && !downloads.Contains(entry.Id) ? ClipOriginal.Remote:entry.Original};
@@ -183,7 +194,9 @@ internal sealed partial class ClipboardHistory
     }
     static bool MatchesContent(StoredClip clip,ClipKind kind,string hash)
     {
-        if(clip.Entry.Kind==ClipKind.Files || (clip.Entry.Kind==ClipKind.Image)!=(kind==ClipKind.Image))return false;
+        if (clip.Entry.Kind == ClipKind.Files || kind == ClipKind.Files)
+            return clip.Entry.Kind == kind && clip.SyncHash == hash;
+        if ((clip.Entry.Kind==ClipKind.Image)!=(kind==ClipKind.Image))return false;
         if(clip.SyncHash!=null)return clip.SyncHash==hash;
         // 没有 h 的云记录保持独立。尚未开同步时保存的本机内容可以按原文或原图核对。
         if(clip.Replica!=null)return false;
@@ -249,7 +262,19 @@ internal sealed partial class ClipboardHistory
             string fingerprint=prior?.Fingerprint??"cloud:"+replica.Id;
             if(fingerprint.StartsWith("t:",StringComparison.Ordinal) && entry.Text!=null)
                 fingerprint="t:"+Hash(System.Text.Encoding.UTF8.GetBytes(entry.Text));
-            result=new(entry,fingerprint,format,replica with{ReceivedAt=received,ReceivedHash=receivedHash},hash);
+            if (entry.Kind == ClipKind.Files && prior?.Entry.FileItems is {} previous && entry.FileItems is {} incomingFiles)
+            {
+                if (alias || prior.Replica?.Origin == null && replica.Origin == null)
+                    entry = entry with { FileItems = previous, Files = prior.Entry.Files };
+                else
+                {
+                    var files = incomingFiles.Select(f => previous.FirstOrDefault(p => p.FileId == f.FileId &&
+                        p.Version == f.Version && p.Length == f.Length && p.Sha256 == f.Sha256) ?? f).ToArray();
+                    entry = entry with { FileItems = files, Files = ReadyPaths(files) };
+                }
+            }
+            result=new(entry,fingerprint,format,replica with{ReceivedAt=received,ReceivedHash=receivedHash},hash)
+                {FileWriteTimes=prior?.FileWriteTimes};
             if(index<0)entries.Add(result);else entries[index]=result;
             Schedule(false);
         }
@@ -263,6 +288,8 @@ internal sealed partial class ClipboardHistory
             if(i<0||stopping)return;
             var c=entries[i];var r=c.Replica!;
             if((thumbnail?r.Thumb:r.Orig)!=(thumbnail?clip.Replica!.Thumb:clip.Replica!.Orig))return;
+            // 下载期间可能已从本机复制补齐图片，迟到的结果不能覆盖它。
+            if (thumbnail ? c.Entry.Thumbnail?.Path != null : File.Exists(c.Entry.ContentPath)) return;
             string? path=null;
             if(bytes!=null)
             {

@@ -1,5 +1,5 @@
 // 设置窗口：数据（设计负责人，2026-11-08，082）。规则见 docs/design.md「数据分区」。
-// 三组：存储占用（统计在后台做，清理缓存、清空日志要点两次）、剪贴板图片上限、大文件位置（更改 / 恢复默认 / 重新使用，带进度）。
+// 三组：存储占用（统计在后台做，清理缓存、清空日志要点两次）、剪贴板图片上限、存放位置（剪贴板图片和备忘录各一行，更改 / 恢复默认 / 重新使用，带进度；198 前叫「大文件位置」）。
 // 最后是导出、导入两组（083），在 SettingsView.DataTransfer.cs。
 using Pane.Localization;
 using Microsoft.UI.Xaml;
@@ -25,7 +25,7 @@ public sealed partial class SettingsView
     void RenderData()
     {
         if (dataReport is null && !dataMeasuring) _ = MeasureData();
-        RenderSync();   // 2026-11-24：Pane 云的「同步」组在最前（SettingsView.Sync.cs），能力没启用时不出
+        RenderSync();   // 「同步」组在最前（SettingsView.Sync.cs / SyncFree.cs）：Pane 云能力没启用时，只有支持网盘文件夹 / WebDAV 的同步服务在才出（186）
 
         // 存储占用
         var usage = new List<FrameworkElement>
@@ -75,7 +75,11 @@ public sealed partial class SettingsView
             buttons.Add(Button(Strings.Common_Change, "folder", () => _ = PickLargeFiles()));
             if (!location.IsDefault || location.Unavailable) buttons.Add(Button(Strings.Settings_Data_RestoreDefault, null, () => _ = MoveLargeFiles(reuse: false, null)));
         }
-        Group(Strings.Settings_Data_LargeFiles, [Row(Strings.Settings_Data_ClipboardImages, where, buttons)], largeNote ?? Strings.Settings_Data_LargeFilesNote);
+        // 198：备忘录单独选位置后，这一组改叫「存放位置」，多一行「备忘录」（和 备忘录 →「存放位置」同一行）；服务还没实现时照旧只有剪贴板图片
+        var places = new List<FrameworkElement> { Row(Strings.Settings_Data_ClipboardImages, where, buttons) };
+        if (MemoPlace is not null && ModuleGate.On(ModuleIds.Memo)) places.Add(MemoFolderRow(Strings.Settings_Data_CategoryMemo));
+        if (places.Count == 1) Group(Strings.Settings_Data_LargeFiles, places.ToArray(), largeNote ?? Strings.Settings_Data_LargeFilesNote);
+        else Group(Strings.Settings_Data_Locations, places.ToArray(), largeNote ?? memoNote ?? Strings.Settings_Data_LocationsNote);
 
         // 导出、导入（083）
         RenderDataTransfer();

@@ -45,7 +45,7 @@ inline std::wstring Key(std::wstring path){
     if(!path.empty())CharLowerBuffW(path.data(),static_cast<DWORD>(path.size()));
     return path;
 }
-template<class Exists> std::vector<Entry> Select(std::vector<Entry> entries,Exists exists,bool showRecent=true){
+template<class Exists> std::vector<Entry> Select(std::vector<Entry> entries,Exists exists,bool showRecent=true,int recentLimit=8){
     std::stable_sort(entries.begin(),entries.end(),[](const Entry& a,const Entry& b){return a.recent!=b.recent?!a.recent:a.order>b.order;});
     std::vector<Entry> result;std::vector<std::wstring> seen;int recent=0;
     for(auto& e:entries){
@@ -53,7 +53,7 @@ template<class Exists> std::vector<Entry> Select(std::vector<Entry> entries,Exis
         // 仅接受绝对文件系统目录；虚拟 Shell 位置和文件都过滤。
         if(e.path.empty()||!((e.path.size()>2&&e.path[1]==L':'&&e.path[2]==L'\\')||e.path.rfind(L"\\\\",0)==0)||!exists(e.path))continue;
         auto key=Key(e.path);if(std::find(seen.begin(),seen.end(),key)!=seen.end())continue;
-        if(e.recent&&recent>=8)continue;
+        if(e.recent&&recent>=recentLimit)continue;
         seen.push_back(key);if(e.recent)recent++;result.push_back(std::move(e));
     }
     return result;

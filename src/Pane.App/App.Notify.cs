@@ -7,11 +7,26 @@ namespace Pane;
 public sealed partial class App
 {
     /// <summary>报告一个动作失败。what 是动作名（「粘贴」「打开」「复制」），界面线程或后台线程都可以调。用户自己取消的不提示。</summary>
-    public void ReportFailure(string what, Exception e)
+    public void ReportFailure(string what, Exception e) => ReportFailure(what, e, useTrayFallback: false);
+
+    internal void ReportFailure(string what, Exception e, bool useTrayFallback)
     {
         if (closing || FailureReason(e) is not { } reason) return;
-        queue.TryEnqueue(() => { if (!closing) gestures?.Hint(new(GestureHintKind.Failed, [], CommandName: what, Detail: reason)); });
+        queue.TryEnqueue(() =>
+        {
+            if (closing) return;
+            if (gestures is { ShowHint: true } overlay)
+                overlay.Hint(new(GestureHintKind.Failed, [], CommandName: what, Detail: reason));
+            else if (useTrayFallback)
+                shell?.Notify(string.Format(Strings.Common_ActionFailed, what, reason));
+        });
     }
+
+    /// <summary>
+    /// 面板收起之后的完成提示（PANE-55 剪贴板只复制起用）：同截图里「已复制颜色」那种，用手势提示框在屏幕中间说一句，不抢焦点、几秒后消失。
+    /// 手势能力停用时没有提示框，不提示（同失败提示）。
+    /// </summary>
+    internal void Notice(string text) => queue.TryEnqueue(() => { if (!closing) gestures?.Hint(new(GestureHintKind.Notice, [], CommandName: text)); });
 
     /// <summary>给用户看的失败原因：一句短话；null = 用户自己取消的，不用提示。面板还开着时由面板自己显示。</summary>
     public static string? FailureReason(Exception e) => e switch
@@ -24,6 +39,7 @@ public sealed partial class App
         UnauthorizedAccessException => Strings.Common_InputPermissionDenied,
         Pane.Services.Clipboard.ClipboardFocusException => Strings.Common_FocusFailed,
         TimeoutException => Strings.Common_Timeout,
+        LauncherActionException => e.Message,
         FileNotFoundException or DirectoryNotFoundException or Win32Exception { NativeErrorCode: 2 or 3 } => Strings.Common_FileNotFound,
         _ when HasChinese(e.Message) => e.Message.TrimEnd('。', '.'),        // 服务自己写的中文原因直接用
         _ => Strings.Common_TryAgain,

@@ -17,6 +17,8 @@ internal sealed partial class AccountService : IAccountService, IAsyncDisposable
     readonly SecretStore secrets;
     readonly string devicePath;
     readonly object deviceLock = new();
+    internal readonly object LanSessionLock = new();
+    internal SecretStore LanSecrets => secrets;
     readonly HttpClient http;
     readonly string cache;
     readonly Func<string?[]> hardware;
@@ -56,7 +58,15 @@ internal sealed partial class AccountService : IAccountService, IAsyncDisposable
     {
         var profile = next["me"] is {} me ? ReadProfile(me, CachedPath(me)) : null;
         secrets.Write(SessionFile, JsonSerializer.Serialize(next, CloudJson.Default.JsonObject));
-        Volatile.Write(ref session,next);
+        lock (LanSessionLock)
+        {
+            if (session["token"] != null && (next["token"] == null || (string?)session["id"] != (string?)next["id"]))
+            {
+                secrets.Write("lan-key.bin", null);
+                secrets.Write("lan-cache.bin", null);
+            }
+            Volatile.Write(ref session,next);
+        }
         Profile = profile;
         Changed?.Invoke(this, EventArgs.Empty);
     }
@@ -105,7 +115,7 @@ internal sealed partial class AccountService : IAccountService, IAsyncDisposable
         internal readonly string Code = code;
         internal readonly JsonNode? Detail = detail;
     }
-    async Task<CloudResult<T>> Run<T>(CancellationToken caller, Func<CancellationToken,Task<T?>> work)
+    internal async Task<CloudResult<T>> Run<T>(CancellationToken caller, Func<CancellationToken,Task<T?>> work)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(caller, stopped);
         var ct = linked.Token;
@@ -134,14 +144,20 @@ internal sealed partial class AccountService : IAccountService, IAsyncDisposable
         if (bearer != null) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         return req;
     }
-    async Task<JsonObject> Send(HttpMethod method, string path, CancellationToken ct, JsonObject? body = null, bool auth = true, string? bearer = null)
+    internal Uri BaseAddress => http.BaseAddress!;
+    internal Task<HttpResponseMessage> SendGatewayAsync(HttpRequestMessage request, CancellationToken ct) =>
+        http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+
+    internal async Task<JsonObject> Send(HttpMethod method, string path, CancellationToken ct, JsonObject? body = null, bool auth = true, string? bearer = null)
     {
         using var req = Request(method, path, auth, bearer);
         if (body != null) req.Content = new StringContent(JsonSerializer.Serialize(body, CloudJson.Default.JsonObject), Encoding.UTF8, "application/json");
         using var response = await http.SendAsync(req, ct);
         if (!response.IsSuccessStatusCode) throw await Error(response, ct);
         if (response.StatusCode == HttpStatusCode.NoContent) return new();
-        return JsonNode.Parse(await response.Content.ReadAsStringAsync(ct))!.AsObject();
+        var json = await response.Content.ReadAsStringAsync(ct);
+        if ((method == HttpMethod.Patch || method == HttpMethod.Delete) && string.IsNullOrWhiteSpace(json)) return new();
+        return JsonNode.Parse(json) as JsonObject ?? throw new JsonException();
     }
     static async Task<Failure> Error(HttpResponseMessage response, CancellationToken ct)
     {

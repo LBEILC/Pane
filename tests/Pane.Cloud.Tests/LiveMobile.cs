@@ -46,7 +46,7 @@ internal static partial class Program
         var source=new ClipFixture();
         var writer=new MobileWriter();
         using var history=new ClipboardHistory(pc,source,writer,new WindowsClipboardImages());
-        var notes=new NoteStore(()=>NoteDisk.FolderFor(pc.DirectoryPath,null),pc.StorageSync,File.Delete);
+        var notes=new NoteStore(()=>Pane.Services.Clipboard.StorageLocation.ResolveMemo(pc.DirectoryPath,pc.Current.Storage).Path,pc.StorageSync,File.Delete);
         await Task.WhenAll(history.Ready,notes.Completion);
         await using var account=new AccountService(pc.DirectoryPath,"1.0",new MobileDevicesHandler());
         await using var phone=new AccountService(ios.DirectoryPath,"1.0");
@@ -166,7 +166,7 @@ internal static partial class Program
         await Send(browser,"note-tag-retire","note-tag-rename","note-after");
         await Wait(()=>notes.Find(noteId)?.Tags.SequenceEqual(["新名"])==true,"备忘录改名同步");
         Check(notes.Tags.Single()==new NoteTag("新名",2) && notes.Find(noteId)!.Modified.ToUnixTimeMilliseconds()==SampleTime+1,"定义、引用和修改时间");
-        var localNotes=new NoteStore(()=>NoteDisk.FolderFor(reference.DirectoryPath,null),reference.StorageSync,File.Delete);
+        var localNotes=new NoteStore(()=>Pane.Services.Clipboard.StorageLocation.ResolveMemo(reference.DirectoryPath,reference.Current.Storage).Path,reference.StorageSync,File.Delete);
         await localNotes.Completion;
         var localNote=localNotes.Add("合成备忘录");
         localNotes.CreateTag("初名",2);

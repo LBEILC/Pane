@@ -3,7 +3,10 @@
 #include <memory>
 #include <vector>
 #include <cstring>
+#include <atomic>
 #pragma comment(lib,"dxgi.lib")
+
+extern "C" __declspec(dllexport) int PaneScreenshot(HMONITOR monitor,int x,int y,int w,int h,BYTE* pixels);
 
 namespace pane::longshot {
 using winrt::com_ptr;
@@ -36,7 +39,7 @@ struct DesktopDuplication {
                 check_hresult(output->GetDesc(&desc));
                 if (!desc.AttachedToDesktop || desc.Monitor!=monitor) continue;
                 const RECT r=desc.DesktopCoordinates;
-                if (area.right>r.right || area.bottom>r.bottom) winrt::throw_hresult(E_INVALIDARG);
+                if (area.left<r.left || area.top<r.top || area.right>r.right || area.bottom>r.bottom) winrt::throw_hresult(E_INVALIDARG);
                 check_hresult(D3D11CreateDevice(adapter.get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                     nullptr,0,D3D11_SDK_VERSION,device.put(),nullptr,context.put()));
                 check_hresult(output.as<IDXGIOutput1>()->DuplicateOutput(device.get(),duplication.put()));
@@ -130,6 +133,8 @@ struct Dib {
 struct Source {
     HWND hwnd{};
     DWORD pid{};
+    std::atomic<HWND> panel{};
+    bool refreshRegion=false, freshScreen=false;
     RECT area{},initial{};
     std::unique_ptr<DesktopDuplication> desktop;
     std::unique_ptr<pane_record::Capture> graphics;
@@ -155,7 +160,8 @@ struct Source {
         if (hwnd && GetWindowDisplayAffinity(hwnd,&affinity) && affinity!=WDA_NONE)
             winrt::throw_hresult(E_ACCESSDENIED);
         dib=std::make_unique<Dib>();
-        dib->open(w,h);
+        try { dib->open(w,h); }
+        catch (const winrt::hresult_error&) { if (!freshScreen) throw; dib.reset(); }
     }
     bool openGraphics() {
         try {
@@ -168,14 +174,25 @@ struct Source {
             if (!GetWindowThreadProcessId(hwnd,&pid) || !GetWindowRect(hwnd,&initial) || IsIconic(hwnd)) winrt::throw_hresult(E_INVALIDARG);
             RECT clipped{};
             if (!IntersectRect(&clipped,&area,&initial) || !EqualRect(&clipped,&area)) winrt::throw_hresult(E_INVALIDARG);
+            // 窗口捕获和 PrintWindow 都只包含一层。复用随选区移动的桌面后端和操作面板避让。
+            if (pane_record::glassPanelInput(hwnd)) { refreshRegion=true; return; }
             if (!openGraphics()) openDib(initial.right-initial.left,initial.bottom-initial.top);
             return;
         }
-        auto monitor=MonitorFromPoint({area.left,area.top},MONITOR_DEFAULTTONULL);
-        if (!monitor) winrt::throw_hresult(DXGI_ERROR_NOT_FOUND);
+        // 单输出后端只能裁自己的显示器。跨屏（包括负坐标）用虚拟桌面的屏幕 DC。
+        auto monitor=MonitorFromRect(&area,MONITOR_DEFAULTTONULL);
         MONITORINFO info{sizeof(info)};
-        winrt::check_bool(GetMonitorInfoW(monitor,&info));
-        if (area.right>info.rcMonitor.right || area.bottom>info.rcMonitor.bottom) winrt::throw_hresult(E_INVALIDARG);
+        if (!monitor || !GetMonitorInfoW(monitor,&info) || area.left<info.rcMonitor.left || area.top<info.rcMonitor.top ||
+            area.right>info.rcMonitor.right || area.bottom>info.rcMonitor.bottom) {
+            LONG x=GetSystemMetrics(SM_XVIRTUALSCREEN), y=GetSystemMetrics(SM_YVIRTUALSCREEN);
+            if (!monitor || area.left<x || area.top<y || area.right>x+GetSystemMetrics(SM_CXVIRTUALSCREEN) ||
+                area.bottom>y+GetSystemMetrics(SM_CYVIRTUALSCREEN)) winrt::throw_hresult(E_INVALIDARG);
+            freshScreen=true;
+            openDib(width(),height());
+            return;
+        }
+        // 无处绘制外框时读当前屏幕 DC；异步帧池可能仍保存着暂隐前的内框。
+        if (needsInsideBorder(area)) { freshScreen=true; openDib(width(),height()); return; }
         desktop=std::make_unique<DesktopDuplication>();
         try {
             if (SUCCEEDED(desktop->open(area,monitor))) return;
@@ -193,32 +210,68 @@ struct Source {
             Sleep(4);
         }
     }
+    // 虚拟输出或非交互桌面的屏幕 DC 可能拒绝回读。逐屏重新取帧，不复用藏框前的帧池。
+    struct MonitorCopy { RECT area; BYTE* dest; bool copied=false; };
+    static BOOL CALLBACK copyMonitor(HMONITOR monitor,HDC,LPRECT bounds,LPARAM data) noexcept {
+        auto& dst=*reinterpret_cast<MonitorCopy*>(data);
+        RECT part{};
+        if (!IntersectRect(&part,bounds,&dst.area)) return TRUE;
+        try {
+            int w=bounds->right-bounds->left,h=bounds->bottom-bounds->top;
+            if (EqualRect(bounds,&dst.area)) {
+                if (!PaneScreenshot(monitor,bounds->left,bounds->top,w,h,dst.dest)) return FALSE;
+            } else {
+                std::vector<BYTE> pixels(size_t(w)*h*4);
+                if (!PaneScreenshot(monitor,bounds->left,bounds->top,w,h,pixels.data())) return FALSE;
+                for (LONG y=part.top;y<part.bottom;y++)
+                    memcpy(dst.dest+(size_t(y-dst.area.top)*(dst.area.right-dst.area.left)+(part.left-dst.area.left))*4,
+                        pixels.data()+(size_t(y-bounds->top)*w+(part.left-bounds->left))*4,size_t(part.right-part.left)*4);
+            }
+            dst.copied=true;
+            return TRUE;
+        } catch (...) { return FALSE; }
+    }
     HRESULT screenCopy(BYTE* dest) {
-        HDC screen=GetDC(nullptr);
-        if (!screen) return E_FAIL;
-        BOOL ok=BitBlt(dib->dc,0,0,width(),height(),screen,area.left,area.top,SRCCOPY|CAPTUREBLT);
-        ReleaseDC(nullptr,screen);
-        if (!ok || !GdiFlush()) return E_FAIL;
-        memcpy(dest,dib->bits,bytes());
-        return S_OK;
+        HDC screen=dib?GetDC(nullptr):nullptr;
+        if (screen) {
+            BOOL ok=BitBlt(dib->dc,0,0,width(),height(),screen,area.left,area.top,SRCCOPY|CAPTUREBLT);
+            ReleaseDC(nullptr,screen);
+            if (ok && GdiFlush()) { memcpy(dest,dib->bits,bytes()); return S_OK; }
+        }
+        if (!freshScreen) return E_FAIL;
+        memset(dest,0,bytes());
+        MonitorCopy output{area,dest};
+        return EnumDisplayMonitors(nullptr,nullptr,copyMonitor,reinterpret_cast<LPARAM>(&output)) && output.copied ? S_OK:E_FAIL;
+    }
+    bool panelOverlaps(const RECT& current) const {
+        RECT bounds{},overlap{};
+        DWORD affinity{};
+        HWND visual=panel.load();
+        return visual && IsWindowVisible(visual) && GetWindowRect(visual,&bounds) && IntersectRect(&overlap,&bounds,&current) &&
+            !(GetWindowDisplayAffinity(visual,&affinity) && affinity==WDA_EXCLUDEFROMCAPTURE);
     }
     HRESULT readRegion(BYTE* dest,bool first,const RECT& current) {
-        if (!region || !EqualRect(&current,&region->area)) {
+        // 窗口刚移动、宿主还未来得及挪开操作面板时，不把被遮挡的屏幕帧交给拼接。
+        if (panelOverlaps(current)) { refreshRegion=true; return S_FALSE; }
+        if (!region || refreshRegion || !EqualRect(&current,&region->area)) {
             region=std::make_unique<Source>();
             region->area=current;
-            check_hresult(DwmFlush());
+            DwmFlush();
             region->open();
+            refreshRegion=false;
             first=true;
         }
-        return region->readPixels(dest,first,current);
+        auto hr=region->readPixels(dest,first,current);
+        if (panelOverlaps(current)) { refreshRegion=true; return S_FALSE; }
+        return hr;
     }
     HRESULT readPixels(BYTE* dest,bool first,const RECT& current) {
-        if (region) return readRegion(dest,first,current);
+        if (region || refreshRegion) return readRegion(dest,first,current);
         if (desktop) {
-            if (!first) return desktop->read(dest,false,width(),height());
             HRESULT hr;
-            try { hr=desktop->read(dest,true,width(),height()); }
+            try { hr=desktop->read(dest,first,width(),height()); }
             catch (const winrt::hresult_error& e) { hr=e.code(); }
+            if (!first && SUCCEEDED(hr)) return hr;
             // 即使驱动报告有桌面更新，首帧全黑也用独立的合成面确认。真黑在回读后照常保留。
             if (hr==S_OK) {
                 auto pixels=reinterpret_cast<const DWORD*>(dest);
@@ -226,12 +279,13 @@ struct Source {
             }
             desktop.reset();
             if (!openGraphics()) openDib(width(),height());
+            first=true;
         }
         if (graphics) {
             HRESULT hr;
             try { hr=readGraphics(dest,first,current); }
             catch (const winrt::hresult_error& e) { hr=e.code(); }
-            if (!first) return hr;
+            if (!first && SUCCEEDED(hr)) return hr;
             if (hr==S_OK && std::any_of(dest,dest+bytes(),[](BYTE value){return value!=0;})) return hr;
             graphics.reset();
             if (hwnd) openDib(initial.right-initial.left,initial.bottom-initial.top);
@@ -268,6 +322,12 @@ extern "C" __declspec(dllexport) HRESULT PaneLongOpen(HWND window,RECT area,pane
         *out=src.release();
         return S_OK;
     } catch (...) { return winrt::to_hresult(); }
+}
+extern "C" __declspec(dllexport) BOOL PaneLongReadsScreen(const pane::longshot::Source* src) noexcept {
+    return !src->hwnd || src->region || src->refreshRegion;
+}
+extern "C" __declspec(dllexport) void PaneLongSetPanel(pane::longshot::Source* src,HWND panel) noexcept {
+    src->panel=panel;
 }
 extern "C" __declspec(dllexport) HRESULT PaneLongRead(pane::longshot::Source* src,BYTE* dest,bool first) noexcept {
     try { return src->read(dest,first); } catch (...) { return winrt::to_hresult(); }

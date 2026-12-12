@@ -270,6 +270,18 @@
   <data name="Settings_Account_TrafficDescription" xml:space="preserve"><value>同步和從「Pane 雲」下載更新共用，{0}重置</value></data>
   <data name="Settings_Account_Storage" xml:space="preserve"><value>雲端圖片</value></data>
   <data name="Settings_Account_StorageDescription" xml:space="preserve"><value>已固定或加了標籤的圖片原圖</value></data>
+  <data name="Settings_Account_TrafficPack" xml:space="preserve"><value>流量包</value></data>
+  <data name="Settings_Account_TrafficPackDescription" xml:space="preserve"><value>剩餘 {0}。本月流量用完後，跨網傳輸檔案、原圖和從 Pane 雲下載更新時使用</value></data>
+  <data name="Settings_Account_TrafficPackExpiry" xml:space="preserve"><value>剩餘 {0}，其中 {1} 將於{2}到期</value></data>
+  <data name="Settings_Account_TrafficPackNone" xml:space="preserve"><value>本月流量用完後，跨網傳輸檔案、原圖和下載更新可繼續使用流量包；文字和縮圖同步不受影響</value></data>
+  <data name="Settings_Account_TrafficPackBuy" xml:space="preserve"><value>購買流量包</value></data>
+  <data name="Settings_Account_TrafficPackLocked" xml:space="preserve"><value>開通會員或領取試用後可購買流量包</value></data>
+  <data name="Settings_Account_ChooseTrafficPack" xml:space="preserve"><value>選擇流量包</value></data>
+  <data name="Settings_Account_TrafficPackYear" xml:space="preserve"><value>1 年內有效</value></data>
+  <data name="Settings_Account_TrafficPackDays" xml:space="preserve"><value>{0} 天內有效</value></data>
+  <data name="Settings_Account_TrafficPackForever" xml:space="preserve"><value>長期有效</value></data>
+  <data name="Settings_Account_TrafficPackNote" xml:space="preserve"><value>透過愛發電付款，到帳後立即可用。先用每月流量，用完後按到期時間從早到晚扣流量包；文字和縮圖同步不扣。愛發電目前不支援退款</value></data>
+  <data name="Settings_Account_TrafficPackDone" xml:space="preserve"><value>付款成功，已到帳 {0} 流量包</value></data>
   <data name="Settings_Account_Redeem" xml:space="preserve"><value>兌換碼</value></data>
   <data name="Settings_Account_RedeemDescription" xml:space="preserve"><value>直接在愛發電購買、獲贈時使用</value></data>
   <data name="Settings_Account_RedeemButton" xml:space="preserve"><value>兌換</value></data>
@@ -281,9 +293,10 @@
   <data name="Settings_Account_TrialDone" xml:space="preserve"><value>已領取 7 天免費試用</value></data>
   <data name="Settings_Account_ChoosePlan" xml:space="preserve"><value>選擇檔位</value></data>
   <data name="Settings_Account_ChoosePlanNote" xml:space="preserve"><value>透過愛發電付款，不會自動續費；新買的時長接在原到期時間之後。愛發電目前不支援退款，建議先領取免費試用</value></data>
-  <data name="Settings_Account_PlanMonth" xml:space="preserve"><value>31 天，每月流量 1 GB</value></data>
-  <data name="Settings_Account_PlanYear" xml:space="preserve"><value>366 天，每月流量 2 GB，相當於每月 5.8 元</value></data>
-  <data name="Settings_Account_PlanLifetime" xml:space="preserve"><value>服務存續期間有效，每月流量 2 GB；前 100 位贈「創始會員」銘牌</value></data>
+  <data name="Settings_Account_PlanMonth" xml:space="preserve"><value>31 天，每月流量 1 GB，Pane 雲 AI 每月贈 100 點</value></data>
+  <data name="Settings_Account_PlanYear" xml:space="preserve"><value>366 天，每月流量 2 GB，Pane 雲 AI 每月贈 150 點；相當於每月 {0} 元</value></data>
+  <data name="Settings_Account_PlanLifetime" xml:space="preserve"><value>服務存續期間有效，每月流量 2 GB，Pane 雲 AI 首次贈 4,000 點；前 100 位贈「創始會員」銘牌</value></data>
+  <data name="Settings_Account_SaleUntil" xml:space="preserve"><value>限時至{0}</value></data>
   <data name="Settings_Account_PayTitle" xml:space="preserve"><value>掃碼付款 ¥{0}</value></data>
   <data name="Settings_Account_PayDescription" xml:space="preserve"><value>用手機掃描 QR Code，在愛發電付款。付款後自動開通，無須返回此頁；訂單 1 小時內有效</value></data>
   <data name="Settings_Account_PayWaiting" xml:space="preserve"><value>正在等待付款…</value></data>
@@ -328,8 +341,9 @@
   <data name="Settings_Account_DeleteNeedPassword" xml:space="preserve"><value>請輸入目前密碼</value></data>
   <data name="Settings_Account_Deleted" xml:space="preserve"><value>帳號已刪除</value></data>
   <data name="Settings_Memo_Tags" xml:space="preserve"><value>標籤</value></data>
-  <data name="Settings_Memo_TagsEmpty" xml:space="preserve"><value>還沒有標籤，在備忘錄視窗裡按 Ctrl+T 新增</value></data>
   <data name="Settings_Memo_TagsNote" xml:space="preserve"><value>刪除標籤只從備忘錄上移除它，不刪備忘錄；和剪貼簿的標籤是兩套</value></data>
+  <data name="Settings_Memo_NewTag" xml:space="preserve"><value>新增標籤</value></data>
+  <data name="Settings_Memo_TagPlaceholder" xml:space="preserve"><value>標籤名稱</value></data>
   <data name="Settings_Portable_RegistryNote" xml:space="preserve"><value>會寫入這台電腦的登錄檔，換電腦後要重新開啟</value></data>
   <data name="Settings_Sync" xml:space="preserve"><value>同步</value></data>
   <data name="Settings_Sync_Cloud" xml:space="preserve"><value>Pane 雲同步</value></data>
@@ -355,23 +369,36 @@
   <data name="Settings_Sync_Usage" xml:space="preserve"><value>使用記錄</value></data>
   <data name="Settings_Sync_UsageDescription" xml:space="preserve"><value>啟動器的使用次數和終端機歷史，各台電腦的次數合併計算</value></data>
   <data name="Settings_Sync_Clipboard" xml:space="preserve"><value>剪貼簿</value></data>
-  <data name="Settings_Sync_ClipboardDescription" xml:space="preserve"><value>之後複製的文字和圖片會加密上傳，幾秒內出現在其他電腦上；以前的歷史不上傳</value></data>
-  <data name="Settings_Sync_ClipScope" xml:space="preserve"><value>同步範圍</value></data>
-  <data name="Settings_Sync_ClipScopeText" xml:space="preserve"><value>文字</value></data>
-  <data name="Settings_Sync_ClipScopeImages" xml:space="preserve"><value>文字和圖片</value></data>
+  <data name="Settings_Sync_ClipboardDescription" xml:space="preserve"><value>之後複製的內容會加密上傳，幾秒內出現在其他電腦上；以前的歷史不上傳</value></data>
   <data name="Settings_Sync_Excluded" xml:space="preserve"><value>不同步的程式</value></data>
   <data name="Settings_Sync_ExcludedDescription" xml:space="preserve"><value>這些程式裡複製的內容照常記錄在本機，只是不上傳</value></data>
   <data name="Settings_Sync_ExcludedAdd" xml:space="preserve"><value>新增程式</value></data>
   <data name="Settings_Sync_ExcludedNone" xml:space="preserve"><value>全部同步。可以新增不想上傳的程式，如密碼管理器</value></data>
   <data name="Settings_Sync_WriteSystem" xml:space="preserve"><value>其他電腦複製時，同時放進本機剪貼簿</value></data>
   <data name="Settings_Sync_WriteSystemDescription" xml:space="preserve"><value>開啟後可以直接 Ctrl+V 貼上其他電腦剛複製的內容</value></data>
+  <data name="Settings_Sync_ClipFiles" xml:space="preserve"><value>圖片與檔案傳輸</value></data>
+  <data name="Settings_Sync_ClipFilesDescription" xml:space="preserve"><value>其他電腦可貼上這裡複製的圖片原圖和檔案；同一區域網路時直接傳輸，不計流量</value></data>
+  <data name="Settings_Sync_FileRelay" xml:space="preserve"><value>經 Pane 雲中轉</value></data>
+  <data name="Settings_Sync_FileRelayDescription" xml:space="preserve"><value>區域網路無法使用時，20 MB 以內的檔案加密後在雲端暫存 7 天，下載計入流量；更大的檔案只在區域網路傳輸</value></data>
+  <data name="Settings_Sync_LanAutoWrite" xml:space="preserve"><value>自動接收區域網路小檔案</value></data>
+  <data name="Settings_Sync_LanAutoWriteDescription" xml:space="preserve"><value>同一區域網路的電腦複製 20 MB 以內的檔案時自動接收並放進本機剪貼簿，可直接 Ctrl+V</value></data>
+  <data name="Settings_Sync_Lan" xml:space="preserve"><value>區域網路直傳</value></data>
+  <data name="Settings_Sync_LanReady" xml:space="preserve"><value>已連線同一區域網路的 {0} 台電腦</value></data>
+  <data name="Settings_Sync_LanNone" xml:space="preserve"><value>同一區域網路中暫無其他登入此帳號的電腦</value></data>
+  <data name="Settings_Sync_LanStarting" xml:space="preserve"><value>正在尋找同一區域網路的電腦…</value></data>
+  <data name="Settings_Sync_LanBlocked" xml:space="preserve"><value>已找到其他電腦但無法連線，可能被防火牆攔截。請在 Windows 安全性中允許 Pane 存取私人網路</value></data>
+  <data name="Settings_Sync_LanNoNetwork" xml:space="preserve"><value>未連線到區域網路（私人網路）</value></data>
+  <data name="Settings_Sync_LanNoCredential" xml:space="preserve"><value>這台電腦的區域網路認證已過期，連線 Pane 雲後自動續期</value></data>
+  <data name="Settings_Sync_FileCache" xml:space="preserve"><value>接收檔案快取</value></data>
+  <data name="Settings_Sync_FileCacheDescription" xml:space="preserve"><value>已用 {0}。超出上限時清理最久未用的；未固定的檔案 {1} 天後清理</value></data>
+  <data name="Settings_Sync_FileCacheCleared" xml:space="preserve"><value>已清理接收檔案快取</value></data>
   <data name="Settings_Sync_DeviceView" xml:space="preserve"><value>其他電腦的條目</value></data>
   <data name="Settings_Sync_DeviceViewDescription" xml:space="preserve"><value>在剪貼簿面板裡怎麼顯示其他電腦同步來的條目</value></data>
   <data name="Settings_Sync_DeviceViewMixed" xml:space="preserve"><value>混在時間線裡</value></data>
   <data name="Settings_Sync_DeviceViewFilter" xml:space="preserve"><value>只在裝置篩選裡</value></data>
   <data name="Settings_Sync_Note" xml:space="preserve"><value>同步不是備份：在一台電腦上刪除的內容，其他電腦上也會刪除。重要資料請用下方的「匯出」另存</value></data>
   <data name="Settings_Data" xml:space="preserve"><value>資料</value></data>
-  <data name="Settings_Data_Description" xml:space="preserve"><value>儲存空間占用、剪貼簿圖片上限和大型檔案位置</value></data>
+  <data name="Settings_Data_Description" xml:space="preserve"><value>同步、儲存空間占用、剪貼簿圖片上限和大型檔案位置</value></data>
   <data name="Settings_Data_Usage" xml:space="preserve"><value>儲存空間占用</value></data>
   <data name="Settings_Data_Total" xml:space="preserve"><value>共占用</value></data>
   <data name="Settings_Data_Measuring" xml:space="preserve"><value>正在統計…</value></data>
@@ -398,6 +425,8 @@
   <data name="Settings_Data_Moving" xml:space="preserve"><value>正在移動… {0:P0}</value></data>
   <data name="Settings_Data_Moved" xml:space="preserve"><value>已移動到 {0}</value></data>
   <data name="Settings_Data_LargeFilesNote" xml:space="preserve"><value>變更位置時會在所選資料夾中建立 Pane 子資料夾，先複製並逐一核對，全部完成後才刪除原檔案</value></data>
+  <data name="Settings_Data_Locations" xml:space="preserve"><value>存放位置</value></data>
+  <data name="Settings_Data_LocationsNote" xml:space="preserve"><value>變更位置時先複製並逐一核對，全部完成後才刪除原檔案。剪貼簿圖片放在所選資料夾下建立的 Pane 子資料夾中，備忘錄直接放在所選資料夾中</value></data>
   <data name="Settings_Data_Export" xml:space="preserve"><value>匯出</value></data>
   <data name="Settings_Data_ExportSettingsDescription" xml:space="preserve"><value>包括滑鼠手勢；大型檔案位置、開機啟動等本機設定除外</value></data>
   <data name="Settings_Data_UsageDescription" xml:space="preserve"><value>啟動器使用次數和終端機歷史</value></data>
@@ -540,6 +569,7 @@
   <data name="Files_TodayTime" xml:space="preserve"><value>今天 {0}</value></data>
   <data name="Files_YearMonthDay" xml:space="preserve"><value>{0}年{1}月{2}日</value></data>
   <data name="Files_YesterdayTime" xml:space="preserve"><value>昨天 {0}</value></data>
+  <data name="FolderJump_Arke" xml:space="preserve"><value>已開啟的 Arke 視窗</value></data>
   <data name="FolderJump_Empty" xml:space="preserve"><value>沒有開啟的檔案總管視窗，也沒有最近使用的資料夾</value></data>
   <data name="FolderJump_Explorer" xml:space="preserve"><value>已開啟的檔案總管視窗</value></data>
   <data name="FolderJump_JumpAction" xml:space="preserve"><value>跳轉到資料夾</value></data>
@@ -590,6 +620,7 @@
   <data name="Launcher_CommandSleep" xml:space="preserve"><value>睡眠</value></data>
   <data name="Launcher_CommandSubtitle" xml:space="preserve"><value>命令</value></data>
   <data name="Launcher_ConfirmAction" xml:space="preserve"><value>再按一次 Enter 確認{0}</value></data>
+  <data name="Launcher_PressTwice" xml:space="preserve"><value>按兩次執行</value></data>
   <data name="Launcher_ContinueChat" xml:space="preserve"><value>繼續對話</value></data>
   <data name="Launcher_ControlPanelCategory" xml:space="preserve"><value>控制台</value></data>
   <data name="Launcher_CopyImage" xml:space="preserve"><value>複製圖片</value></data>
@@ -615,6 +646,7 @@
   <data name="Launcher_Group_Pinned" xml:space="preserve"><value>已固定</value></data>
   <data name="Launcher_Group_Recent" xml:space="preserve"><value>最近使用</value></data>
   <data name="Launcher_Group_Settings" xml:space="preserve"><value>設定</value></data>
+  <data name="Launcher_Group_Power" xml:space="preserve"><value>電源</value></data>
   <data name="Launcher_Group_Terminal" xml:space="preserve"><value>終端機</value></data>
   <data name="Launcher_Group_Web" xml:space="preserve"><value>網頁</value></data>
   <data name="Launcher_IndexFailed" xml:space="preserve"><value>應用程式清單更新失敗：{0}</value></data>
@@ -1005,7 +1037,7 @@
   <data name="Settings_Ai_DefaultReasoningDescription" xml:space="preserve"><value>使用服務的預設設定；僅對支援思考的模型有效，不支援時自動忽略</value></data>
   <data name="Settings_Ai_DeleteAction" xml:space="preserve"><value>刪除此動作</value></data>
   <data name="Settings_Ai_DeleteKey" xml:space="preserve"><value>刪除已儲存的 Key</value></data>
-  <data name="Settings_Ai_Description" xml:space="preserve"><value>用於翻譯、提問和快速動作的 AI 服務</value></data>
+  <data name="Settings_Ai_Description" xml:space="preserve"><value>用於提問、識圖和快速動作的 AI 服務，也可用於翻譯</value></data>
   <data name="Settings_Ai_Direct" xml:space="preserve"><value>不使用代理</value></data>
   <data name="Settings_Ai_DirectDescription" xml:space="preserve"><value>直接連線，忽略系統代理設定</value></data>
   <data name="Settings_Ai_Disabled" xml:space="preserve"><value>已關閉：啟動器和超級面板中不再顯示翻譯、問 AI 等 AI 動作；下方設定仍會保留</value></data>
@@ -1101,8 +1133,10 @@
   <data name="Settings_Clipboard_ClearWarning" xml:space="preserve"><value>未固定、也沒有標籤的記錄會全部刪除，不能復原</value></data>
   <data name="Settings_Clipboard_ConfirmClear" xml:space="preserve"><value>再點一次清空</value></data>
   <data name="Settings_Clipboard_Data" xml:space="preserve"><value>資料</value></data>
-  <data name="Settings_Clipboard_Deduplicate" xml:space="preserve"><value>連續重複時只保留一條</value></data>
-  <data name="Settings_Clipboard_DeduplicateDescription" xml:space="preserve"><value>再次複製相同內容時，只更新原有記錄的時間</value></data>
+  <data name="Settings_Clipboard_Deduplicate" xml:space="preserve"><value>合併重複內容</value></data>
+  <data name="Settings_Clipboard_DeduplicateDescription" xml:space="preserve"><value>再次複製時，將範圍內的相同項目移至所在群組最前，保留固定狀態和標籤</value></data>
+  <data name="Settings_Clipboard_DedupeConsecutive" xml:space="preserve"><value>僅連續重複</value></data>
+  <data name="Settings_Clipboard_DedupeHistory" xml:space="preserve"><value>全部記錄</value></data>
   <data name="Settings_Clipboard_Description" xml:space="preserve"><value>記錄內容、保留數量和隱私保護</value></data>
   <data name="Settings_Clipboard_Disabled" xml:space="preserve"><value>已關閉：不監聽複製、不記錄，也不佔用叫出熱鍵；已有記錄仍會保留</value></data>
   <data name="Settings_Clipboard_DisabledNotice" xml:space="preserve"><value>剪貼簿已關閉，可在 設定 → 剪貼簿 中開啟</value></data>
@@ -1342,6 +1376,19 @@
   <data name="Settings_Hotkey_ConflictDescription" xml:space="preserve"><value>請更換組合，或在佔用它的程式中修改</value></data>
   <data name="Settings_Hotkey_DevelopmentOverride" xml:space="preserve"><value>開發模式：實際註冊的是 {0}（PANE_DEV_HOTKEYS）</value></data>
   <data name="Settings_Hotkey_Duplicate" xml:space="preserve"><value>與另一個熱鍵重複</value></data>
+  <data name="Settings_Hotkey_MouseRisk" xml:space="preserve"><value>中鍵開啟或關閉分頁、自動捲動及側鍵上一頁或下一頁可能失效。全螢幕或停用的程式仍可使用原功能</value></data>
+  <data name="Settings_Hotkey_MouseMiddle" xml:space="preserve"><value>滑鼠中鍵</value></data>
+  <data name="Settings_Hotkey_MouseBack" xml:space="preserve"><value>滑鼠上一頁鍵</value></data>
+  <data name="Settings_Hotkey_MouseForward" xml:space="preserve"><value>滑鼠下一頁鍵</value></data>
+  <data name="Settings_Hotkey_Owner" xml:space="preserve"><value>「{0}」已佔用此鍵，請在設定 → {1} 中修改</value></data>
+  <data name="Settings_Hotkey_OwnerOff" xml:space="preserve"><value>「{0}」已停用並保留此鍵，請在設定 → {1} 中修改</value></data>
+  <data name="Settings_Hotkey_MouseUnavailable" xml:space="preserve"><value>WGestures 正在執行，結束後滑鼠熱鍵會自動恢復</value></data>
+  <data name="Settings_Hotkey_RestrictedHint" xml:space="preserve"><value>按組合鍵、F1–F11、F13–F24，或點選滑鼠中鍵、側鍵</value></data>
+  <data name="Settings_Hotkey_GlobalRisk" xml:space="preserve"><value>此鍵將被 Pane 全域佔用，原功能可能失效</value></data>
+  <data name="Settings_Hotkey_ReservedF12" xml:space="preserve"><value>F12 由系統偵錯工具保留</value></data>
+  <data name="Settings_Hotkey_Invalid" xml:space="preserve"><value>此按鍵無法用作全域快捷鍵</value></data>
+  <data name="Settings_Hotkey_Restore" xml:space="preserve"><value>還原原快捷鍵</value></data>
+  <data name="Settings_Hotkey_Taken" xml:space="preserve"><value>{0} 已被佔用</value></data>
   <data name="Settings_Hotkey_Occupied" xml:space="preserve"><value>{0} 被其他程式佔用</value></data>
   <data name="Settings_Hotkey_WinVOccupied" xml:space="preserve"><value>Win+V 被系統佔用，請更換組合</value></data>
   <data name="Settings_Hotkey_WinVReplacement" xml:space="preserve"><value>Win+V 被系統佔用；如需用它開啟剪貼簿，請開啟下方的「用 Pane 替換 Win+V」</value></data>
@@ -1503,20 +1550,18 @@
   <data name="Settings_ShowTrayIcon_Description" xml:space="preserve"><value>關閉後可呼出啟動器，點右上角的「Pane」或搜尋「Pane 設定」開啟設定</value></data>
   <data name="Settings_Startup" xml:space="preserve"><value>啟動</value></data>
   <data name="Settings_Super_ActionHidden" xml:space="preserve"><value>不顯示</value></data>
-  <data name="Settings_Super_ActionPosition" xml:space="preserve"><value>第 {0} 個</value></data>
-  <data name="Settings_Super_Actions" xml:space="preserve"><value>選取文字時的動作</value></data>
-  <data name="Settings_Super_ActionsDescription" xml:space="preserve"><value>選取非中文文字且開啟自動翻譯時，面板顯示翻譯專用的動作，不受此處設定影響。AI 動作的名稱和提示詞在「AI」中修改</value></data>
-  <data name="Settings_Super_ActionsFull" xml:space="preserve"><value>最多 6 個，請先關閉一個</value></data>
+  <data name="Settings_Super_ActionPosition" xml:space="preserve"><value>第 {0} 個 · {1}</value></data>
+  <data name="Settings_Super_Actions" xml:space="preserve"><value>面板中的動作</value></data>
+  <data name="Settings_Super_ActionsDescription" xml:space="preserve"><value>選取文字最多 12 個，超過 6 個時折成兩排；選取檔案最多 8 個，一排 4 個。選取非中文文字且開啟自動翻譯時，面板顯示翻譯專用的動作，不受此處設定影響</value></data>
+  <data name="Settings_Super_ActionsFull" xml:space="preserve"><value>最多 {0} 個，請先關閉一個</value></data>
   <data name="Settings_Super_AddProgram" xml:space="preserve"><value>新增程式</value></data>
   <data name="Settings_Super_BackButton" xml:space="preserve"><value>長按後退鍵</value></data>
-  <data name="Settings_Super_Basic" xml:space="preserve"><value>基本</value></data>
+  <data name="Settings_Super_Basic" xml:space="preserve"><value>觸發方式</value></data>
   <data name="Settings_Super_BorrowClipboard" xml:space="preserve"><value>無法讀取選取內容時借用剪貼簿</value></data>
   <data name="Settings_Super_BorrowClipboardDescription" xml:space="preserve"><value>優先直接讀取選區，不使用剪貼簿；無法讀取時暫存剪貼簿內容並模擬複製，讀取後再恢復，此次複製不計入剪貼簿歷史</value></data>
   <data name="Settings_Super_DisableFullscreen" xml:space="preserve"><value>全螢幕程式中不觸發</value></data>
   <data name="Settings_Super_DisableFullscreenDescription" xml:space="preserve"><value>遊戲、影片全螢幕時，側鍵保持原有功能</value></data>
   <data name="Settings_Super_Enable" xml:space="preserve"><value>啟用超級面板</value></data>
-  <data name="Settings_Super_ExcludedPrograms" xml:space="preserve"><value>在以下程式中不觸發</value></data>
-  <data name="Settings_Super_ExcludedProgramsDescription" xml:space="preserve"><value>在這些程式中長按側鍵時，按鍵照常傳給程式；同一資料夾裡的其他程式也一樣</value></data>
   <data name="Settings_Super_ForwardButton" xml:space="preserve"><value>長按前進鍵</value></data>
   <data name="Settings_Super_HoldDuration" xml:space="preserve"><value>長按時長</value></data>
   <data name="Settings_Super_HoldDurationDescription" xml:space="preserve"><value>過短容易誤觸，過長回應遲緩；預設 0.4 秒</value></data>
@@ -1661,13 +1706,14 @@
   <data name="SuperPanel_FileSearch" xml:space="preserve"><value>檔案搜尋</value></data>
   <data name="Common_Add" xml:space="preserve"><value>新增</value></data>
   <data name="Settings_Super_Apps" xml:space="preserve"><value>常用應用程式</value></data>
-  <data name="Settings_Super_AppsDescription" xml:space="preserve"><value>沒有選取內容時，超級面板列出這些應用程式，按 1～8 直接開啟。最多 8 個，和啟動器首頁的釘選分開設定</value></data>
+  <data name="Settings_Super_AppsDescription" xml:space="preserve"><value>沒有選取內容時，超級面板列出這些應用程式，每頁 8 個，按 1～8 開啟目前頁面的應用程式。和啟動器首頁的釘選分開設定</value></data>
   <data name="Settings_Super_AddApp" xml:space="preserve"><value>新增應用程式</value></data>
   <data name="Settings_Super_AppSearchPlaceholder" xml:space="preserve"><value>搜尋應用程式</value></data>
   <data name="Settings_Super_FromHome" xml:space="preserve"><value>從啟動器新增</value></data>
   <data name="Settings_Super_FromHomeDescription" xml:space="preserve"><value>啟動器裡最近使用和首頁釘選的應用程式，點一下新增</value></data>
-  <data name="Settings_Super_AppsFull" xml:space="preserve"><value>已有 8 個，先移除一個再新增</value></data>
+  <data name="Settings_Super_AppsFull" xml:space="preserve"><value>已有 {0} 個，先移除一個再新增</value></data>
   <data name="Settings_Super_AppKey" xml:space="preserve"><value>按 {0} 開啟</value></data>
+  <data name="Settings_Super_AppPageKey" xml:space="preserve"><value>第 {0} 頁 · 按 {1} 開啟</value></data>
   <data name="SuperPanel_TranslateError" xml:space="preserve"><value>翻譯失敗：{0}</value></data>
   <data name="SuperPanel_TranslateWindow" xml:space="preserve"><value>翻譯視窗</value></data>
   <data name="SuperPanel_WebSearch" xml:space="preserve"><value>網頁搜尋</value></data>
@@ -1770,14 +1816,14 @@
   <data name="Module_Clipboard_Description" xml:space="preserve"><value>記錄複製過的文字、圖片和檔案，可隨時尋找並重新貼上</value></data>
   <data name="Module_Gestures_Description" xml:space="preserve"><value>按住右鍵畫方向，執行快速鍵、視窗操作等動作</value></data>
   <data name="Module_SuperPanel_Description" xml:space="preserve"><value>選取文字或檔案後長按滑鼠側鍵，就地處理；短按側鍵照常後退 / 前進</value></data>
-  <data name="Module_Ai_Description" xml:space="preserve"><value>翻譯、提問和對文字的快捷動作；使用前需在 AI 設定中設定服務</value></data>
+  <data name="Module_Ai_Description" xml:space="preserve"><value>提問、識圖和對文字的快捷動作；使用前需在 AI 設定中設定服務</value></data>
   <data name="Module_FolderJump_Description" xml:space="preserve"><value>在「開啟 / 另存為」對話方塊中一鍵跳轉到檔案總管中已開啟的資料夾</value></data>
   <data name="Module_Rename_Description" xml:space="preserve"><value>批次重新命名檔案：取代文字、加入編號、變更副檔名，先預覽再執行</value></data>
-  <data name="Module_Launcher_WithAi" xml:space="preserve"><value>與 AI 搭配使用：直接翻譯、問 AI</value></data>
+  <data name="Module_Launcher_WithAi" xml:space="preserve"><value>與 AI 搭配使用：問 AI 和快速動作</value></data>
   <data name="Module_Launcher_WithClipboard" xml:space="preserve"><value>與剪貼簿搭配使用：複製後叫出自動帶入</value></data>
-  <data name="Module_Clipboard_WithAi" xml:space="preserve"><value>與 AI 搭配使用：翻譯、摘要某一條</value></data>
+  <data name="Module_Clipboard_WithAi" xml:space="preserve"><value>與 AI 搭配使用：識別圖片、摘要某一條</value></data>
   <data name="Module_Clipboard_WithLauncher" xml:space="preserve"><value>與啟動器搭配使用：將一條記錄交給啟動器處理</value></data>
-  <data name="Module_Super_WithAi" xml:space="preserve"><value>與 AI 搭配使用：翻譯、摘要、潤飾選取的文字</value></data>
+  <data name="Module_Super_WithAi" xml:space="preserve"><value>與 AI 搭配使用：摘要、潤飾選取的文字</value></data>
   <data name="Module_Super_WithRename" xml:space="preserve"><value>與批次重新命名搭配使用：為選取的檔案重新命名</value></data>
   <data name="Module_Rename_FromLauncher" xml:space="preserve"><value>從啟動器開啟：輸入「重新命名」，或對檔案附件使用</value></data>
   <data name="Module_Rename_FromSuper" xml:space="preserve"><value>從超級面板開啟：選取檔案後長按側鍵</value></data>
@@ -1815,6 +1861,8 @@
   <data name="Module_PowerTimer_WithLauncher" xml:space="preserve"><value>與啟動器搭配使用：輸入「30 分鐘後關機」直接設定</value></data>
   <data name="Module_Words_Name" xml:space="preserve"><value>分詞</value></data>
   <data name="Memo_Title" xml:space="preserve"><value>備忘錄</value></data>
+  <data name="Memo_OpenTitle" xml:space="preserve"><value>開啟備忘錄</value></data>
+  <data name="Memo_NewTitle" xml:space="preserve"><value>新增備忘錄</value></data>
   <data name="Memo_NewHint" xml:space="preserve"><value>新增（Ctrl+N）</value></data>
   <data name="Memo_New" xml:space="preserve"><value>新增</value></data>
   <data name="Memo_PinHint" xml:space="preserve"><value>固定（Ctrl+P）</value></data>
@@ -1840,16 +1888,115 @@
   <data name="Module_Memo_Description" xml:space="preserve"><value>隨手記下文字，第一行就是標題；每則存成一個 .md 檔案，可以同步到其他電腦</value></data>
   <data name="Module_Memo_WithLauncher" xml:space="preserve"><value>在啟動器中輸入「bw 內容」直接存一則，也能搜尋到備忘錄</value></data>
   <data name="Module_Memo_WithClipboard" xml:space="preserve"><value>剪貼簿中的文字可以存為備忘錄</value></data>
-  <data name="Settings_Memo_Description" xml:space="preserve"><value>呼叫快速鍵、檔案位置</value></data>
-  <data name="Settings_Memo_HotkeyDescription" xml:space="preserve"><value>按下開啟備忘錄並新增一則</value></data>
+  <data name="Settings_Memo_Description" xml:space="preserve"><value>熱鍵、存放位置、標籤</value></data>
+  <data name="Settings_Memo_HotkeyDescription" xml:space="preserve"><value>開啟備忘錄視窗並新增一則；視窗在前景時再按一次收起</value></data>
+  <data name="Settings_Memo_OpenHotkeyDescription" xml:space="preserve"><value>開啟備忘錄視窗，顯示上次檢視的備忘錄；視窗在前景時再按一次收起</value></data>
   <data name="Settings_Memo_FromLauncher" xml:space="preserve"><value>從啟動器存入</value></data>
   <data name="Settings_Memo_FromLauncherDescription" xml:space="preserve"><value>輸入「{0} 內容」後按 Enter，直接存成一則新備忘錄；關鍵字在 啟動器 → 關鍵字直達 中修改</value></data>
   <data name="Settings_Memo_Files" xml:space="preserve"><value>檔案</value></data>
   <data name="Settings_Memo_Folder" xml:space="preserve"><value>存放位置</value></data>
   <data name="Settings_Memo_OpenFolder" xml:space="preserve"><value>開啟資料夾</value></data>
   <data name="Settings_Memo_FilesDescription" xml:space="preserve"><value>跟隨 資料 → 大型檔案位置。每則備忘錄是一個 .md 檔案，可以用其他編輯器開啟和修改，Pane 下次開啟時讀入</value></data>
+  <data name="Settings_Memo_FilesNote" xml:space="preserve"><value>每則備忘錄是一個 .md 檔案，可用其他編輯器開啟和修改，Pane 下次開啟時自動讀取。變更位置時先複製並逐一核對，全部完成後才刪除原檔案</value></data>
+  <data name="Settings_Memo_FolderConfirm" xml:space="preserve"><value>「{0}」中已有 {1} 個 .md 檔案，移動後也會顯示在備忘錄中</value></data>
+  <data name="Settings_Memo_Move" xml:space="preserve"><value>移動</value></data>
   <data name="Settings_Sync_Notes" xml:space="preserve"><value>備忘錄</value></data>
   <data name="Settings_Sync_NotesDescription" xml:space="preserve"><value>兩台電腦都改過同一則時兩份都保留</value></data>
+  <data name="Settings_Sync_Backend" xml:space="preserve"><value>同步方式</value></data>
+  <data name="Settings_Sync_BackendCloud" xml:space="preserve"><value>Pane 雲</value></data>
+  <data name="Settings_Sync_BackendFolder" xml:space="preserve"><value>雲端硬碟資料夾</value></data>
+  <data name="Settings_Sync_BackendWebDav" xml:space="preserve"><value>WebDAV</value></data>
+  <data name="Settings_Sync_BackendCloudDescription" xml:space="preserve"><value>使用 Pane 帳號同步，支援剪貼簿，需要會員</value></data>
+  <data name="Settings_Sync_BackendFolderDescription" xml:space="preserve"><value>免費，無需帳號。透過 OneDrive、堅果雲、阿里雲盤等雲端硬碟用戶端的本機資料夾同步</value></data>
+  <data name="Settings_Sync_BackendWebDavDescription" xml:space="preserve"><value>免費，無需帳號。直接連線堅果雲、Nextcloud、Alist 等 HTTPS WebDAV 服務</value></data>
+  <data name="Settings_Sync_BackendSwitching" xml:space="preserve"><value>目前正在使用「{0}」。連線新位置後自動切換，兩邊已同步的資料都保留</value></data>
+  <data name="Settings_Sync_CloudInactive" xml:space="preserve"><value>「Pane 雲」能力已停用，請在「能力」中啟用後再使用</value></data>
+  <data name="Settings_Sync_Folder" xml:space="preserve"><value>雲端硬碟資料夾同步</value></data>
+  <data name="Settings_Sync_WebDav" xml:space="preserve"><value>WebDAV 同步</value></data>
+  <data name="Settings_Sync_FreeOffDescription" xml:space="preserve"><value>未開啟。開啟後，內容在本機加密後才寫入，服務商無法讀取</value></data>
+  <data name="Settings_Sync_FreeNote" xml:space="preserve"><value>雲端硬碟資料夾和 WebDAV 只同步設定、使用記錄和備忘錄，不同步剪貼簿。同步不是備份：在一臺電腦上刪除的內容，其他電腦上也會刪除</value></data>
+  <data name="Settings_Sync_FolderPath" xml:space="preserve"><value>同步資料夾</value></data>
+  <data name="Settings_Sync_FolderPathNone" xml:space="preserve"><value>尚未選擇。請選擇雲端硬碟用戶端同步的本機資料夾，如 OneDrive 資料夾</value></data>
+  <data name="Settings_Sync_DavServer" xml:space="preserve"><value>WebDAV 伺服器</value></data>
+  <data name="Settings_Sync_DavUrl" xml:space="preserve"><value>伺服器位址</value></data>
+  <data name="Settings_Sync_DavUrlDescription" xml:space="preserve"><value>以 https:// 開頭，指向給 Pane 使用的資料夾</value></data>
+  <data name="Settings_Sync_DavUser" xml:space="preserve"><value>使用者名稱</value></data>
+  <data name="Settings_Sync_DavPassword" xml:space="preserve"><value>密碼</value></data>
+  <data name="Settings_Sync_DavPasswordDescription" xml:space="preserve"><value>堅果雲等服務請填寫第三方應用密碼。密碼只儲存在本機</value></data>
+  <data name="Settings_Sync_Connect" xml:space="preserve"><value>連線</value></data>
+  <data name="Settings_Sync_Checking" xml:space="preserve"><value>正在檢查…</value></data>
+  <data name="Settings_Sync_Recheck" xml:space="preserve"><value>重新檢查</value></data>
+  <data name="Settings_Sync_Reenter" xml:space="preserve"><value>重新輸入</value></data>
+  <data name="Settings_Sync_FillAll" xml:space="preserve"><value>請填寫伺服器位址、使用者名稱和密碼</value></data>
+  <data name="Settings_Sync_WeakTitle" xml:space="preserve"><value>無法可靠偵測寫入衝突</value></data>
+  <data name="Settings_Sync_WeakDescription" xml:space="preserve"><value>此服務不支援條件寫入。Pane 會在寫入前重新讀取比對，但多臺電腦同時同步時仍可能互相覆蓋</value></data>
+  <data name="Settings_Sync_WeakAccept" xml:space="preserve"><value>仍然使用</value></data>
+  <data name="Settings_Sync_WeakActive" xml:space="preserve"><value>此服務不支援可靠的條件寫入，多臺電腦同時同步時可能衝突</value></data>
+  <data name="Settings_Sync_CreateTitle" xml:space="preserve"><value>建立同步庫</value></data>
+  <data name="Settings_Sync_CreateDescription" xml:space="preserve"><value>此位置還沒有同步庫。設定一個主口令，同步內容用它加密；其他電腦接入時需要輸入</value></data>
+  <data name="Settings_Sync_CreateStart" xml:space="preserve"><value>建立並同步</value></data>
+  <data name="Settings_Sync_Passphrase" xml:space="preserve"><value>主口令</value></data>
+  <data name="Settings_Sync_PassphraseHint" xml:space="preserve"><value>無法找回，請妥善保管。建議使用較長且不與其他密碼重複的口令</value></data>
+  <data name="Settings_Sync_PassphrasePlaceholder" xml:space="preserve"><value>8～128 個字元</value></data>
+  <data name="Settings_Sync_PassphraseConfirm" xml:space="preserve"><value>確認主口令</value></data>
+  <data name="Settings_Sync_PassphraseLength" xml:space="preserve"><value>主口令須為 8～128 個字元</value></data>
+  <data name="Settings_Sync_PassphraseMismatch" xml:space="preserve"><value>兩次輸入的主口令不一致</value></data>
+  <data name="Settings_Sync_PassphraseRequired" xml:space="preserve"><value>請輸入主口令</value></data>
+  <data name="Settings_Sync_RememberKey" xml:space="preserve"><value>在本機記住主口令</value></data>
+  <data name="Settings_Sync_RememberKeyDescription" xml:space="preserve"><value>開啟後本機啟動時自動解鎖。關閉後每次啟動 Pane 都需要輸入</value></data>
+  <data name="Settings_Sync_JoinTitle" xml:space="preserve"><value>此位置已有同步庫</value></data>
+  <data name="Settings_Sync_JoinDescription" xml:space="preserve"><value>建立於 {0}，已有 {1} 臺電腦接入。輸入它的主口令，再選擇如何處理本機資料</value></data>
+  <data name="Settings_Sync_JoinDescriptionBy" xml:space="preserve"><value>由「{0}」建立於 {1}，已有 {2} 臺電腦接入。輸入它的主口令，再選擇如何處理本機資料</value></data>
+  <data name="Settings_Sync_JoinChoice" xml:space="preserve"><value>本機資料</value></data>
+  <data name="Settings_Sync_JoinChoiceDescription" xml:space="preserve"><value>拉取合併：兩邊的資料都保留。覆蓋遠端：用本機資料替換同步庫中的資料</value></data>
+  <data name="Settings_Sync_JoinOverwriteWarning" xml:space="preserve"><value>同步庫中其他電腦的設定、使用記錄和備忘錄將被本機資料替換，其他電腦下次同步時隨之改變</value></data>
+  <data name="Settings_Sync_JoinMerge" xml:space="preserve"><value>拉取合併</value></data>
+  <data name="Settings_Sync_JoinOverwrite" xml:space="preserve"><value>覆蓋遠端</value></data>
+  <data name="Settings_Sync_JoinOverwriteConfirm" xml:space="preserve"><value>確認覆蓋</value></data>
+  <data name="Settings_Sync_ForgotPassphrase" xml:space="preserve"><value>忘記主口令</value></data>
+  <data name="Settings_Sync_ForgotDescription" xml:space="preserve"><value>主口令無法找回。可在仍能同步的電腦上修改主口令；所有電腦都無法解鎖時，請選擇其他位置建立同步庫，原同步庫保留不動</value></data>
+  <data name="Settings_Sync_ManyLibraries" xml:space="preserve"><value>此位置有 {0} 個同步庫</value></data>
+  <data name="Settings_Sync_ManyLibrariesDescription" xml:space="preserve"><value>可能是多臺電腦同時建立的。請選擇要接入的一個，其餘的保留不動</value></data>
+  <data name="Settings_Sync_LibraryItem" xml:space="preserve"><value>建立於 {0} · {1} 臺電腦</value></data>
+  <data name="Settings_Sync_LibraryItemBy" xml:space="preserve"><value>由「{0}」建立於 {1} · {2} 臺電腦</value></data>
+  <data name="Settings_Sync_LibraryDate" xml:space="preserve"><value>{0:yyyy}年{0:%M}月{0:%d}日</value></data>
+  <data name="Settings_Sync_LibrarySelect" xml:space="preserve"><value>接入</value></data>
+  <data name="Settings_Sync_Unlock" xml:space="preserve"><value>解鎖</value></data>
+  <data name="Settings_Sync_PausedUnlock" xml:space="preserve"><value>需要輸入主口令，同步已暫停。本機未記住主口令，或其他電腦修改了主口令</value></data>
+  <data name="Settings_Sync_PausedFolderMissing" xml:space="preserve"><value>找不到同步資料夾，同步已暫停。雲端硬碟重新掛載後自動繼續</value></data>
+  <data name="Settings_Sync_PausedDavMissing" xml:space="preserve"><value>伺服器上找不到同步位置，同步已暫停</value></data>
+  <data name="Settings_Sync_PausedLibraryMissing" xml:space="preserve"><value>同步位置中找不到同步庫，同步已暫停。雲端硬碟可能尚未下載完成</value></data>
+  <data name="Settings_Sync_PausedCredentials" xml:space="preserve"><value>WebDAV 使用者名稱或密碼錯誤，同步已暫停</value></data>
+  <data name="Settings_Sync_OtherLibrary" xml:space="preserve"><value>此位置還有另一個同步庫</value></data>
+  <data name="Settings_Sync_OtherLibraryDescription" xml:space="preserve"><value>{0}。可能是兩臺電腦同時建立的，兩個庫互不影響</value></data>
+  <data name="Settings_Sync_OtherLibrarySwitch" xml:space="preserve"><value>改用此庫</value></data>
+  <data name="Settings_Sync_PassphraseRemembered" xml:space="preserve"><value>已在本機記住，啟動後自動解鎖</value></data>
+  <data name="Settings_Sync_PassphraseNotRemembered" xml:space="preserve"><value>未在本機記住，每次啟動 Pane 後需要輸入</value></data>
+  <data name="Settings_Sync_PassphraseCurrent" xml:space="preserve"><value>目前主口令</value></data>
+  <data name="Settings_Sync_PassphraseNew" xml:space="preserve"><value>新主口令</value></data>
+  <data name="Settings_Sync_PassphraseNewConfirm" xml:space="preserve"><value>確認新主口令</value></data>
+  <data name="Settings_Sync_ChangeDescription" xml:space="preserve"><value>只更換口令，資料不重新上傳。記住了主口令的電腦照常同步，未記住的需要輸入新主口令</value></data>
+  <data name="Settings_Sync_PassphraseChanged" xml:space="preserve"><value>主口令已修改</value></data>
+  <data name="Settings_Sync_Forget" xml:space="preserve"><value>移除同步位置</value></data>
+  <data name="Settings_Sync_ForgetDescription" xml:space="preserve"><value>停止同步，並刪除本機記住的主口令和密碼。同步庫和本機資料都保留</value></data>
+  <data name="Settings_Sync_ForgetWarning" xml:space="preserve"><value>再次點選確認移除。之後可重新接入此同步庫</value></data>
+  <data name="Settings_Sync_ForgetConfirm" xml:space="preserve"><value>確認移除</value></data>
+  <data name="Settings_Sync_Error_FolderMissing" xml:space="preserve"><value>資料夾不存在或無法存取</value></data>
+  <data name="Settings_Sync_Error_FolderDenied" xml:space="preserve"><value>無法寫入此資料夾，請檢查權限</value></data>
+  <data name="Settings_Sync_Error_FolderInvalid" xml:space="preserve"><value>不能使用此資料夾，請選擇雲端硬碟用戶端同步的資料夾</value></data>
+  <data name="Settings_Sync_Error_DavHttps" xml:space="preserve"><value>伺服器位址須以 https:// 開頭</value></data>
+  <data name="Settings_Sync_Error_DavAuth" xml:space="preserve"><value>使用者名稱或密碼錯誤</value></data>
+  <data name="Settings_Sync_Error_DavNotFound" xml:space="preserve"><value>伺服器上找不到此位址，請檢查路徑</value></data>
+  <data name="Settings_Sync_Error_DavUnsupported" xml:space="preserve"><value>此伺服器不支援同步所需的 WebDAV 操作</value></data>
+  <data name="Settings_Sync_Error_DavCertificate" xml:space="preserve"><value>伺服器證書無效，無法安全連線</value></data>
+  <data name="Settings_Sync_Error_DavRedirect" xml:space="preserve"><value>伺服器要求跳轉到其他位址，請填寫跳轉後的位址</value></data>
+  <data name="Settings_Sync_Error_DavLocked" xml:space="preserve"><value>同步庫被其他程式鎖定</value></data>
+  <data name="Settings_Sync_Error_StorageFull" xml:space="preserve"><value>儲存空間不足</value></data>
+  <data name="Settings_Sync_Error_BadPassphrase" xml:space="preserve"><value>主口令不正確</value></data>
+  <data name="Settings_Sync_Error_LibraryDamaged" xml:space="preserve"><value>同步庫已損壞，或由更新版本的 Pane 建立</value></data>
+  <data name="Settings_Sync_Error_LibraryExists" xml:space="preserve"><value>此位置剛剛建立了同步庫，請重新檢查</value></data>
+  <data name="Settings_Sync_Error_LibraryMismatch" xml:space="preserve"><value>新位置中不是同一個同步庫</value></data>
+  <data name="Settings_Sync_Error_NotSupported" xml:space="preserve"><value>目前版本不支援此同步方式</value></data>
   <data name="Settings_Data_CategoryMemo" xml:space="preserve"><value>備忘錄</value></data>
   <data name="Module_Words_Description" xml:space="preserve"><value>把一段文字拆成詞塊，點選或拖選其中幾塊後複製</value></data>
   <data name="Module_Words_WithClipboard" xml:space="preserve"><value>與剪貼簿搭配使用：文字項目上按 Ctrl+B 拆開</value></data>
@@ -2030,6 +2177,7 @@
   <data name="Clipboard_SaveAndPaste" xml:space="preserve"><value>儲存並貼上</value></data>
   <data name="Clipboard_Discard" xml:space="preserve"><value>放棄</value></data>
   <data name="Clipboard_ResizeHint" xml:space="preserve"><value>拖曳調整高度，按兩下恢復預設</value></data>
+  <data name="Clipboard_ResizeWidthHint" xml:space="preserve"><value>拖曳調整寬度，按兩下恢復所選檔位</value></data>
   <data name="Clipboard_PinPanel" xml:space="preserve"><value>釘住面板</value></data>
   <data name="Clipboard_PinPanelHint" xml:space="preserve"><value>釘住面板：貼上後不收起（Ctrl+Shift+P）</value></data>
   <data name="Clipboard_UnpinPanelHint" xml:space="preserve"><value>取消釘住（Ctrl+Shift+P）</value></data>
@@ -2044,11 +2192,10 @@
   <data name="Settings_Clipboard_PanelHeightDefault" xml:space="preserve"><value>拖曳面板上下邊緣調整；目前為預設高度 640</value></data>
   <data name="Settings_Clipboard_Tags" xml:space="preserve"><value>標籤</value></data>
   <data name="Settings_Clipboard_TagsNote" xml:space="preserve"><value>在剪貼簿中按 Ctrl+T 為項目新增標籤。刪除標籤只會移除標籤，不會刪除內容</value></data>
-  <data name="Settings_Clipboard_TagsEmpty" xml:space="preserve"><value>尚無標籤</value></data>
   <data name="Settings_Clipboard_TagColor" xml:space="preserve"><value>色點</value></data>
   <data name="Settings_Clipboard_TagNoColor" xml:space="preserve"><value>無</value></data>
   <data name="Settings_Clipboard_TagRenameFailed" xml:space="preserve"><value>已有同名標籤</value></data>
-  <data name="Settings_Clipboard_TagInvalid" xml:space="preserve"><value>標籤名稱不能為空</value></data>
+  <data name="Settings_Clipboard_TagInvalid" xml:space="preserve"><value>請輸入標籤名稱</value></data>
   <data name="DialogSearch_Title" xml:space="preserve"><value>對話方塊搜尋</value></data>
   <data name="DialogSearch_Placeholder" xml:space="preserve"><value>搜尋檔案和資料夾</value></data>
   <data name="DialogSearch_ExplorerHint" xml:space="preserve"><value>跳到檔案總管目前的資料夾（Ctrl+G）</value></data>
@@ -2083,6 +2230,36 @@
   <data name="Clipboard_OriginalExpired" xml:space="preserve"><value>原圖已過期，只剩縮圖</value></data>
   <data name="Clipboard_OriginalNotSynced" xml:space="preserve"><value>原圖未同步，只能在{0}上貼上</value></data>
   <data name="Clipboard_OriginalQuota" xml:space="preserve"><value>本月流量已用完，下月1日後可下載原圖</value></data>
+  <data name="Clipboard_FileLan" xml:space="preserve"><value>區域網路直傳</value></data>
+  <data name="Clipboard_FileRelay" xml:space="preserve"><value>經 Pane 雲中轉</value></data>
+  <data name="Clipboard_FilesAvailableLan" xml:space="preserve"><value>{0} · 可從區域網路直傳，貼上時獲取</value></data>
+  <data name="Clipboard_FilesAvailableRelay" xml:space="preserve"><value>{0} · 可經 Pane 雲獲取，計入流量</value></data>
+  <data name="Clipboard_FilesReceiving" xml:space="preserve"><value>正在接收 {0} · {1}</value></data>
+  <data name="Clipboard_FilesVerifying" xml:space="preserve"><value>正在校驗檔案…</value></data>
+  <data name="Clipboard_FilesPartial" xml:space="preserve"><value>已收到 {0}/{1} 個檔案，可先貼上已完成的</value></data>
+  <data name="Clipboard_FileQueued" xml:space="preserve"><value>等待中</value></data>
+  <data name="Clipboard_FileVerifyingShort" xml:space="preserve"><value>校驗中</value></data>
+  <data name="Clipboard_FileFailed" xml:space="preserve"><value>失敗</value></data>
+  <data name="Clipboard_FileCanceled" xml:space="preserve"><value>已取消</value></data>
+  <data name="Clipboard_FileLanOnly" xml:space="preserve"><value>僅區域網路</value></data>
+  <data name="Clipboard_FileEvicted" xml:space="preserve"><value>本機快取已清理，可重新獲取</value></data>
+  <data name="Clipboard_FileFetch" xml:space="preserve"><value>立即獲取</value></data>
+  <data name="Clipboard_FileCancel" xml:space="preserve"><value>取消獲取</value></data>
+  <data name="Clipboard_FileError_LanOnly" xml:space="preserve"><value>僅區域網路同裝置上線時可直傳，超過 20 MB 不走雲中轉</value></data>
+  <data name="Clipboard_FileError_SourceOffline" xml:space="preserve"><value>{0}不在線，上線後可獲取</value></data>
+  <data name="Clipboard_FileError_RelayDisabled" xml:space="preserve"><value>已關閉雲中轉，在同一區域網路時才能獲取</value></data>
+  <data name="Clipboard_FileError_RelayExpired" xml:space="preserve"><value>雲端暫存已過期，{0}上線後可從區域網路獲取</value></data>
+  <data name="Clipboard_FileError_RelayPending" xml:space="preserve"><value>{0}正在上傳，稍後可獲取</value></data>
+  <data name="Clipboard_FileError_Quota" xml:space="preserve"><value>本月流量和流量包已用完，在同一區域網路時仍可直傳</value></data>
+  <data name="Clipboard_FileError_Subscription" xml:space="preserve"><value>Pane 雲已到期，續費後可獲取</value></data>
+  <data name="Clipboard_FileError_TooLarge" xml:space="preserve"><value>超過 4 GB，無法傳輸</value></data>
+  <data name="Clipboard_FileError_SourceChanged" xml:space="preserve"><value>來源檔案已變更或刪除，無法獲取</value></data>
+  <data name="Clipboard_FileError_DiskFull" xml:space="preserve"><value>本機磁碟空間不足，請清理後重試</value></data>
+  <data name="Clipboard_FileError_Verify" xml:space="preserve"><value>檔案校驗失敗，請重試</value></data>
+  <data name="Clipboard_FileError_Denied" xml:space="preserve"><value>無法驗證對方電腦，請確認登入的是同一個帳號</value></data>
+  <data name="Clipboard_FileError_Blocked" xml:space="preserve"><value>已找到{0}但無法連線，可能被防火牆攔截</value></data>
+  <data name="Clipboard_FileError_Disabled" xml:space="preserve"><value>未開啟圖片與檔案傳輸</value></data>
+  <data name="Clipboard_FileError_Failed" xml:space="preserve"><value>獲取失敗，請重試</value></data>
   <data name="Clipboard_OtherDevice" xml:space="preserve"><value>其他裝置</value></data>
   <data name="Image_Title" xml:space="preserve"><value>識別圖片</value></data>
   <data name="Image_OpenHint" xml:space="preserve"><value>識別圖片（Ctrl+B）</value></data>
@@ -2125,6 +2302,8 @@
   <data name="Screenshot_HintCopy" xml:space="preserve"><value>直接複製</value></data>
   <data name="Screenshot_HintColor" xml:space="preserve"><value>複製顏色</value></data>
   <data name="Screenshot_HintExit" xml:space="preserve"><value>結束</value></data>
+  <data name="Screenshot_MiddleClick" xml:space="preserve"><value>中鍵</value></data>
+  <data name="Screenshot_HintPin" xml:space="preserve"><value>直接貼圖</value></data>
   <data name="Screenshot_Rect" xml:space="preserve"><value>矩形（R）</value></data>
   <data name="Screenshot_Ellipse" xml:space="preserve"><value>橢圓（E）</value></data>
   <data name="Screenshot_Arrow" xml:space="preserve"><value>箭頭（A）</value></data>
@@ -2136,6 +2315,7 @@
   <data name="Screenshot_UndoHint" xml:space="preserve"><value>復原（Ctrl+Z）</value></data>
   <data name="Screenshot_RedoHint" xml:space="preserve"><value>重做（Ctrl+Y）</value></data>
   <data name="Screenshot_PinHint" xml:space="preserve"><value>貼圖（F3）</value></data>
+  <data name="Screenshot_PinHintMiddle" xml:space="preserve"><value>貼圖（F3 或中鍵）</value></data>
   <data name="Screenshot_SaveHint" xml:space="preserve"><value>儲存（Ctrl+S）</value></data>
   <data name="Screenshot_ExitHint" xml:space="preserve"><value>結束（Esc）</value></data>
   <data name="Screenshot_Thin" xml:space="preserve"><value>細</value></data>
@@ -2178,7 +2358,7 @@
   <data name="Clipboard_NextFilter" xml:space="preserve"><value>下一個篩選</value></data>
   <data name="Clipboard_PrevFilter" xml:space="preserve"><value>上一個篩選</value></data>
   <data name="Settings_Clipboard_Width" xml:space="preserve"><value>面板寬度</value></data>
-  <data name="Settings_Clipboard_WidthDescription" xml:space="preserve"><value>目前為 {0}</value></data>
+  <data name="Settings_Clipboard_WidthDescription" xml:space="preserve"><value>目前為 {0}；拖曳面板左右邊緣調整，按兩下邊緣恢復所選檔位</value></data>
   <data name="Settings_Clipboard_HeightFit" xml:space="preserve"><value>隨內容</value></data>
   <data name="Settings_Clipboard_HeightFixed" xml:space="preserve"><value>固定</value></data>
   <data name="Settings_Clipboard_HeightFitDescription" xml:space="preserve"><value>項目少時變矮，最高 {0}；拖曳面板上下邊緣調整最高高度</value></data>
@@ -2186,6 +2366,7 @@
   <data name="Settings_ClipKey_Group" xml:space="preserve"><value>面板快速鍵</value></data>
   <data name="Settings_ClipKey_GroupNote" xml:space="preserve"><value>只在剪貼簿面板中生效。↑↓、Enter、Esc、Alt+1～9 固定不變；清除後該操作只能從操作清單或按鈕執行</value></data>
   <data name="Settings_ClipKey_PlainPaste" xml:space="preserve"><value>貼上為純文字或路徑</value></data>
+  <data name="Settings_ClipKey_Copy" xml:space="preserve"><value>複製到剪貼簿</value></data>
   <data name="Settings_ClipKey_Pin" xml:space="preserve"><value>固定或取消固定</value></data>
   <data name="Settings_ClipKey_ResetAll" xml:space="preserve"><value>全部快速鍵</value></data>
   <data name="Settings_ClipKey_NoWin" xml:space="preserve"><value>Win 組合鍵由系統使用，請換一個組合</value></data>
@@ -2195,6 +2376,8 @@
   <data name="Settings_ClipKey_NeedsModifier" xml:space="preserve"><value>會影響打字搜尋，請加上 Ctrl 或 Alt</value></data>
   <data name="Settings_ClipKey_Duplicate" xml:space="preserve"><value>已用於「{0}」</value></data>
   <data name="Settings_Screenshot_PinHotkey" xml:space="preserve"><value>貼圖熱鍵</value></data>
+  <data name="Settings_Screenshot_MiddlePin" xml:space="preserve"><value>選區內中鍵貼圖</value></data>
+  <data name="Settings_Screenshot_MiddlePinDescription" xml:space="preserve"><value>框選後在選區內點選滑鼠中鍵，直接貼到螢幕；未框選時貼出滑鼠下的視窗</value></data>
   <data name="Settings_Screenshot_PinHotkeyUnset" xml:space="preserve"><value>未設定；設定後可將剪貼簿中的圖片貼到螢幕</value></data>
   <data name="Settings_Screenshot_PinHotkeyDescription" xml:space="preserve"><value>將剪貼簿中的圖片貼到螢幕；截圖時按下等同於「貼圖」</value></data>
   <data name="Screenshot_PinNothing" xml:space="preserve"><value>剪貼簿中沒有可貼的內容</value></data>
@@ -2223,10 +2406,71 @@
   <data name="Screenshot_RestorePins" xml:space="preserve"><value>恢復關閉的貼圖</value></data>
   <data name="Screenshot_TextUnavailable" xml:space="preserve"><value>無法辨識文字，請改用「識別圖片」</value></data>
   <data name="Screenshot_NoText" xml:space="preserve"><value>未辨識到文字</value></data>
+  <data name="Screenshot_ExtractText" xml:space="preserve"><value>擷取文字</value></data>
+  <data name="Screenshot_AiImage" xml:space="preserve"><value>AI 識圖</value></data>
+  <data name="Ocr_Recognizing" xml:space="preserve"><value>正在辨識文字…</value></data>
+  <data name="Ocr_EngineOffline" xml:space="preserve"><value>離線增強模型 · {0}</value></data>
+  <data name="Ocr_EngineSystem" xml:space="preserve"><value>系統內建辨識</value></data>
+  <data name="Ocr_LocalOnly" xml:space="preserve"><value>在本機辨識，不上傳圖片</value></data>
+  <data name="Ocr_FallbackDamaged" xml:space="preserve"><value>離線模型不完整，本次使用系統內建辨識</value></data>
+  <data name="Ocr_FallbackMissing" xml:space="preserve"><value>找不到離線模型資料夾，本次使用系統內建辨識</value></data>
+  <data name="Ocr_FallbackBusy" xml:space="preserve"><value>離線模型正在下載或移動，本次使用系統內建辨識</value></data>
+  <data name="Ocr_FallbackFailed" xml:space="preserve"><value>離線辨識失敗，本次使用系統內建辨識</value></data>
+  <data name="Ocr_FallbackFailedReason" xml:space="preserve"><value>離線辨識失敗（{0}），本次使用系統內建辨識</value></data>
+  <data name="Ocr_DownloadModel" xml:space="preserve"><value>下載增強模型</value></data>
+  <data name="Ocr_Unavailable" xml:space="preserve"><value>無法辨識文字</value></data>
+  <data name="Ocr_UnavailableDownload" xml:space="preserve"><value>無法辨識文字，請下載離線增強模型後重試</value></data>
+  <data name="Ocr_EngineCrashed" xml:space="preserve"><value>辨識程式意外結束</value></data>
+  <data name="Ocr_EngineTimeout" xml:space="preserve"><value>辨識逾時</value></data>
+  <data name="Ocr_CpuUnsupported" xml:space="preserve"><value>此電腦的處理器不支援離線增強模型</value></data>
+  <data name="Settings_Ocr_Group" xml:space="preserve"><value>文字辨識（離線 OCR）</value></data>
+  <data name="Settings_Ocr_Note" xml:space="preserve"><value>擷取文字和截圖翻譯都在本機辨識，不上傳圖片。離線增強模型無法使用時自動使用系統內建辨識；辨識程式（約 {0}）放在 Pane 安裝目錄，不隨儲存位置移動</value></data>
+  <data name="Settings_Ocr_Engine" xml:space="preserve"><value>辨識引擎</value></data>
+  <data name="Settings_Ocr_EngineDescription" xml:space="preserve"><value>擷取文字和截圖翻譯使用的引擎</value></data>
+  <data name="Settings_Ocr_EngineOffline" xml:space="preserve"><value>離線增強</value></data>
+  <data name="Settings_Ocr_EngineSystem" xml:space="preserve"><value>系統內建</value></data>
+  <data name="Settings_Ocr_EngineFallback" xml:space="preserve"><value>離線增強模型暫時無法使用，目前使用系統內建辨識</value></data>
+  <data name="Settings_Ocr_Model" xml:space="preserve"><value>離線增強模型</value></data>
+  <data name="Settings_Ocr_ModelDescription" xml:space="preserve"><value>支援簡體中文、繁體中文、英文、日文。下載約 {0}，安裝後佔用約 {1}</value></data>
+  <data name="Settings_Ocr_Download" xml:space="preserve"><value>下載</value></data>
+  <data name="Settings_Ocr_Downloading" xml:space="preserve"><value>正在下載 {0} / {1}</value></data>
+  <data name="Settings_Ocr_Verifying" xml:space="preserve"><value>正在驗證並安裝…</value></data>
+  <data name="Settings_Ocr_Moving" xml:space="preserve"><value>正在移動到新位置 {0} / {1}</value></data>
+  <data name="Settings_Ocr_Ready" xml:space="preserve"><value>{0} · 佔用 {1}</value></data>
+  <data name="Settings_Ocr_Damaged" xml:space="preserve"><value>模型檔案不完整，修復後才能使用</value></data>
+  <data name="Settings_Ocr_Missing" xml:space="preserve"><value>找不到模型資料夾，請重新下載或變更儲存位置</value></data>
+  <data name="Settings_Ocr_Failed" xml:space="preserve"><value>下載失敗：{0}</value></data>
+  <data name="Settings_Ocr_Repair" xml:space="preserve"><value>修復</value></data>
+  <data name="Settings_Ocr_Redownload" xml:space="preserve"><value>重新下載</value></data>
+  <data name="Settings_Ocr_ConfirmDelete" xml:space="preserve"><value>確認刪除</value></data>
+  <data name="Settings_Ocr_Deleted" xml:space="preserve"><value>已刪除離線增強模型，釋放 {0}</value></data>
+  <data name="Settings_Ocr_Location" xml:space="preserve"><value>儲存位置</value></data>
+  <data name="Settings_Ocr_ReuseFound" xml:space="preserve"><value>該位置已有離線增強模型（{0}），可直接使用，無需下載</value></data>
+  <data name="Settings_Ocr_Use" xml:space="preserve"><value>直接使用</value></data>
+  <data name="Settings_Ocr_MoveConfirm" xml:space="preserve"><value>將離線增強模型（{0}）移動到「{1}」</value></data>
+  <data name="Settings_Ocr_Move" xml:space="preserve"><value>移動</value></data>
+  <data name="Settings_Ocr_Moved" xml:space="preserve"><value>已移動到「{0}」</value></data>
+  <data name="Settings_Ocr_Switched" xml:space="preserve"><value>已變更儲存位置，之後下載到「{0}」</value></data>
+  <data name="Settings_Ocr_Reused" xml:space="preserve"><value>已使用「{0}」中的離線增強模型</value></data>
+  <data name="Settings_Ocr_FolderSystem" xml:space="preserve"><value>不能儲存在系統或 Pane 安裝目錄，請換一個位置</value></data>
+  <data name="Settings_Ocr_FolderNested" xml:space="preserve"><value>新位置不能和目前位置互相包含，請換一個位置</value></data>
+  <data name="Settings_Ocr_FolderNetwork" xml:space="preserve"><value>不支援網路位置，請選擇本機磁碟</value></data>
+  <data name="Settings_Ocr_FolderLink" xml:space="preserve"><value>不支援連結資料夾，請選擇一般資料夾</value></data>
+  <data name="Settings_Ocr_FolderNoAccess" xml:space="preserve"><value>無法寫入該資料夾，請換一個位置</value></data>
+  <data name="Settings_Ocr_ErrorNoSpace" xml:space="preserve"><value>磁碟空間不足，需要約 {0} 可用空間</value></data>
+  <data name="Settings_Ocr_ErrorNetwork" xml:space="preserve"><value>無法連線到下載伺服器，請檢查網路後重試</value></data>
+  <data name="Settings_Ocr_ErrorVerify" xml:space="preserve"><value>檔案驗證未通過，已捨棄，請重試</value></data>
   <data name="Screenshot_LivePin" xml:space="preserve"><value>即時貼圖</value></data>
   <data name="Screenshot_LiveUnavailable" xml:space="preserve"><value>無法即時貼圖此視窗</value></data>
   <data name="Screenshot_Countdown" xml:space="preserve"><value>{0} 秒後截圖，按 Esc 取消</value></data>
   <data name="Screenshot_DelayCancelled" xml:space="preserve"><value>已取消延遲截圖</value></data>
+  <data name="Screenshot_DelayDisabled" xml:space="preserve"><value>延遲截圖（有標註時無法使用）</value></data>
+  <data name="Screenshot_DelaySecondsHint" xml:space="preserve"><value>倒數計時時長</value></data>
+  <data name="Screenshot_DelayStart" xml:space="preserve"><value>開始倒數計時</value></data>
+  <data name="Screenshot_DelayCountdown" xml:space="preserve"><value>秒後截圖</value></data>
+  <data name="Screenshot_DelayCancelHint" xml:space="preserve"><value>取消延遲截圖（Esc）</value></data>
+  <data name="Screenshot_HintDelaySelect" xml:space="preserve"><value>框選截圖區域</value></data>
+  <data name="Screenshot_HintDelayStart" xml:space="preserve"><value>直接開始倒數計時</value></data>
   <data name="Screenshot_Beautify" xml:space="preserve"><value>美化</value></data>
   <data name="Screenshot_Rounded" xml:space="preserve"><value>圓角</value></data>
   <data name="Screenshot_Shadow" xml:space="preserve"><value>陰影</value></data>
@@ -2260,9 +2504,9 @@
   <data name="Tray_PinGroupTip" xml:space="preserve"><value>顯示或隱藏分組 {0}</value></data>
   <data name="Settings_Screenshot_DelayHotkey" xml:space="preserve"><value>延遲截圖熱鍵</value></data>
   <data name="Settings_Screenshot_DelayHotkeyUnset" xml:space="preserve"><value>未設定；也可從系統匣選單或啟動器使用延遲截圖</value></data>
-  <data name="Settings_Screenshot_DelayHotkeyDescription" xml:space="preserve"><value>倒數計時結束後開始截圖；倒數計時中再按一次取消，按截圖熱鍵立即截圖</value></data>
+  <data name="Settings_Screenshot_DelayHotkeyDescription" xml:space="preserve"><value>先框選區域，再倒數計時截圖；倒數計時中再按一次取消，按截圖熱鍵立即截圖</value></data>
   <data name="Settings_Screenshot_Delay" xml:space="preserve"><value>倒數計時</value></data>
-  <data name="Settings_Screenshot_DelayDescription" xml:space="preserve"><value>延遲截圖等待的時間，便於擷取選單或懸停提示</value></data>
+  <data name="Settings_Screenshot_DelayDescription" xml:space="preserve"><value>延遲截圖開始倒數計時後等待的時間，便於擷取選單或懸停提示</value></data>
   <data name="Settings_Screenshot_Seconds" xml:space="preserve"><value>{0} 秒</value></data>
   <data name="Settings_Screenshot_Recognize" xml:space="preserve"><value>辨識與取色</value></data>
   <data name="Settings_Screenshot_DetectQr" xml:space="preserve"><value>自動辨識 QR Code</value></data>
@@ -2318,7 +2562,7 @@
   <data name="Screenshot_LongShotAutoPaused" xml:space="preserve"><value>已暫停自動捲動</value></data>
   <data name="Screenshot_LongShotMismatch" xml:space="preserve"><value>無法拼接，請往回捲動</value></data>
   <data name="Screenshot_LongShotTooFast" xml:space="preserve"><value>捲動過快，請往回捲動後放慢</value></data>
-  <data name="Screenshot_LongShotBottom" xml:space="preserve"><value>已到底部</value></data>
+  <data name="Screenshot_LongShotBottom" xml:space="preserve"><value>已到達邊界</value></data>
   <data name="Screenshot_LongShotLimit" xml:space="preserve"><value>已達到長度上限，已停止拼接</value></data>
   <data name="Screenshot_LongShotSourceLost" xml:space="preserve"><value>無法繼續擷取，已停止拼接</value></data>
   <data name="Screenshot_LongShotAutoBlocked" xml:space="preserve"><value>無法自動捲動此視窗，請手動捲動</value></data>
@@ -2386,4 +2630,319 @@
   <data name="Settings_Screenshot_LongShotTrimDescription" xml:space="preserve"><value>去除兩側的空白和捲軸</value></data>
   <data name="Settings_Screenshot_RecordFolder" xml:space="preserve"><value>錄屏儲存到</value></data>
   <data name="Settings_Screenshot_DefaultRecordFolder" xml:space="preserve"><value>影片\Pane 錄屏</value></data>
+  <data name="Settings_Ai_Access" xml:space="preserve"><value>接入方式</value></data>
+  <data name="Settings_Ai_CloudSource" xml:space="preserve"><value>Pane 雲 AI</value></data>
+  <data name="Settings_Ai_CustomSource" xml:space="preserve"><value>自訂介面</value></data>
+  <data name="Settings_Ai_CloudSourceDescription" xml:space="preserve"><value>免設定，依實際用量消耗 Pane 雲點數</value></data>
+  <data name="Settings_Ai_CustomSourceDescription" xml:space="preserve"><value>使用自己的 API Key 或 ChatGPT 帳號，也可填寫 Pane 雲的外部 API Key</value></data>
+  <data name="Settings_Ai_CloudOff" xml:space="preserve"><value>Pane 雲已停用</value></data>
+  <data name="Settings_Ai_CloudOffDescription" xml:space="preserve"><value>已選擇 Pane 雲 AI，但「Pane 雲」能力已停用。可重新啟用，或改用自訂介面，填寫自己的 API Key 或 Pane 雲的外部 API Key</value></data>
+  <data name="Settings_Ai_EnableCloud" xml:space="preserve"><value>啟用 Pane 雲</value></data>
+  <data name="Settings_Ai_UseCustom" xml:space="preserve"><value>改用自訂介面</value></data>
+  <data name="Settings_Ai_CloudSignIn" xml:space="preserve"><value>尚未登入 Pane 雲</value></data>
+  <data name="Settings_Ai_CloudSignInDescription" xml:space="preserve"><value>登入 Pane 雲帳號後即可使用，無須填寫 API Key</value></data>
+  <data name="Settings_Ai_GoToSignIn" xml:space="preserve"><value>前往登入</value></data>
+  <data name="Settings_Ai_Points" xml:space="preserve"><value>可用 {0} 點</value></data>
+  <data name="Settings_Ai_PointsPurchased" xml:space="preserve"><value>點卡 {0} 點</value></data>
+  <data name="Settings_Ai_PointsBonus" xml:space="preserve"><value>永久贈送 {0} 點</value></data>
+  <data name="Settings_Ai_PointsGrant" xml:space="preserve"><value>本月會員贈額 {0} 點，僅限 Pane 內使用，{1}清零</value></data>
+  <data name="Settings_Ai_PointsEmpty" xml:space="preserve"><value>點數已用完，請儲值或改用自訂介面</value></data>
+  <data name="Settings_Ai_PointsNone" xml:space="preserve"><value>尚無點數。購買點數包後即可使用，月卡、年卡會員每月另有贈額</value></data>
+  <data name="Settings_Ai_PointsEmptyNoRecharge" xml:space="preserve"><value>點數已用完，請改用自訂介面</value></data>
+  <data name="Settings_Ai_PointsNoneNoRecharge" xml:space="preserve"><value>尚無點數。月卡、年卡會員每月有贈額</value></data>
+  <data name="Settings_Ai_Recharge" xml:space="preserve"><value>儲值點數</value></data>
+  <data name="Settings_Ai_Usage" xml:space="preserve"><value>消耗明細</value></data>
+  <data name="Settings_Ai_RefreshCloud" xml:space="preserve"><value>重新整理餘額和模型</value></data>
+  <data name="Settings_Ai_CloudModels" xml:space="preserve"><value>Pane 雲模型</value></data>
+  <data name="Settings_Ai_CloudModelsNote" xml:space="preserve"><value>點數為每百萬 token 的參考消耗，依實際用量結算。以上為目前算力消耗標準，可能隨服務調整</value></data>
+  <data name="Settings_Ai_CloudModelPrice" xml:space="preserve"><value>輸入 {0} 點 · 輸出 {1} 點 / 百萬 token</value></data>
+  <data name="Settings_Ai_CloudModelInUse" xml:space="preserve"><value>使用中</value></data>
+  <data name="Settings_Ai_CloudModelUse" xml:space="preserve"><value>使用</value></data>
+  <data name="Settings_Ai_CloudModelsLoading" xml:space="preserve"><value>正在取得模型清單…</value></data>
+  <data name="Settings_Ai_CapImage" xml:space="preserve"><value>識圖</value></data>
+  <data name="Settings_Ai_CapFile" xml:space="preserve"><value>檔案</value></data>
+  <data name="Settings_Ai_CapThinking" xml:space="preserve"><value>思考</value></data>
+  <data name="Settings_Ai_CapTools" xml:space="preserve"><value>工具</value></data>
+  <data name="Settings_Ai_GrantEligible" xml:space="preserve"><value>會員贈額可用</value></data>
+  <data name="Settings_Ai_NeedsPack" xml:space="preserve"><value>需點數包</value></data>
+  <data name="Settings_Ai_GrantIneligible" xml:space="preserve"><value>會員贈額不可用</value></data>
+  <data name="Settings_Ai_SpeedFast" xml:space="preserve"><value>日常快速回應</value></data>
+  <data name="Settings_Ai_SpeedBalanced" xml:space="preserve"><value>均衡主力</value></data>
+  <data name="Settings_Ai_SpeedDeep" xml:space="preserve"><value>深度推理，首字較慢</value></data>
+  <data name="Settings_Ai_CloudTranslationModelDescription" xml:space="preserve"><value>翻譯建議選用回應快的模型</value></data>
+  <data name="Settings_Ai_CloudPrivacyDescription" xml:space="preserve"><value>僅在你主動觸發時，將相應文字和圖片傳送給 Pane 雲 AI；伺服器只記錄用量和計費資訊，不儲存提問和回答內容</value></data>
+  <data name="Settings_Ai_RechargeNote" xml:space="preserve"><value>點數用於 Pane 雲 AI 的算力消耗，不支援退款和轉讓。付款後自動入帳</value></data>
+  <data name="Settings_Ai_PackTitle" xml:space="preserve"><value>{0} 點</value></data>
+  <data name="Settings_Ai_PackValidYears" xml:space="preserve"><value>購買後 {0} 年內有效</value></data>
+  <data name="Settings_Ai_PackValidDays" xml:space="preserve"><value>購買後 {0} 天內有效</value></data>
+  <data name="Settings_Ai_PackBonus" xml:space="preserve"><value>含贈送 {0} 點</value></data>
+  <data name="Settings_Ai_PackDiscount" xml:space="preserve"><value>永久會員 {0} 折，原價 ¥{1}</value></data>
+  <data name="Settings_Ai_PackUnlocksKeys" xml:space="preserve"><value>可建立外部 API Key</value></data>
+  <data name="Settings_Ai_RechargeDone" xml:space="preserve"><value>已入帳 {0} 點</value></data>
+  <data name="Settings_Ai_ExternalKeys" xml:space="preserve"><value>外部 API Key</value></data>
+  <data name="Settings_Ai_ExternalKeysLocked" xml:space="preserve"><value>購買任意點數包後可建立，在 Cursor、翻譯外掛等工具中使用 Pane 雲 AI</value></data>
+  <data name="Settings_Ai_ExternalKeysCount" xml:space="preserve"><value>已建立 {0} 個</value></data>
+  <data name="Settings_Ai_ExternalKeysEmpty" xml:space="preserve"><value>尚未建立</value></data>
+  <data name="Settings_Ai_Manage" xml:space="preserve"><value>管理</value></data>
+  <data name="Settings_Ai_GatewayDescription" xml:space="preserve"><value>OpenAI 相容和 Anthropic 相容的工具都填寫這個位址</value></data>
+  <data name="Settings_Ai_CopyUrl" xml:space="preserve"><value>複製服務位址</value></data>
+  <data name="Settings_Ai_KeyDisabled" xml:space="preserve"><value>已停用</value></data>
+  <data name="Settings_Ai_KeyUsed" xml:space="preserve"><value>已用 {0} 點</value></data>
+  <data name="Settings_Ai_KeyQuota" xml:space="preserve"><value>上限 {0} 點</value></data>
+  <data name="Settings_Ai_KeyNoQuota" xml:space="preserve"><value>不限額度</value></data>
+  <data name="Settings_Ai_KeyLastUsed" xml:space="preserve"><value>最近使用 {0}</value></data>
+  <data name="Settings_Ai_KeyNeverUsed" xml:space="preserve"><value>尚未使用</value></data>
+  <data name="Settings_Ai_ShowKey" xml:space="preserve"><value>顯示完整 API Key</value></data>
+  <data name="Settings_Ai_HideKey" xml:space="preserve"><value>隱藏 API Key</value></data>
+  <data name="Settings_Ai_CopyKey" xml:space="preserve"><value>複製 API Key</value></data>
+  <data name="Settings_Ai_EditKey" xml:space="preserve"><value>修改名稱和額度</value></data>
+  <data name="Settings_Ai_KeyEnabled" xml:space="preserve"><value>啟用此 API Key</value></data>
+  <data name="Settings_Ai_DeleteExternalKey" xml:space="preserve"><value>刪除此 API Key</value></data>
+  <data name="Settings_Ai_DeleteExternalKeyDescription" xml:space="preserve"><value>立即失效，使用它的工具將無法繼續呼叫；已有的消耗紀錄保留</value></data>
+  <data name="Settings_Ai_KeyNameDescription" xml:space="preserve"><value>用於區分在哪個工具中使用，1～40 個字</value></data>
+  <data name="Settings_Ai_KeyLimit" xml:space="preserve"><value>額度上限</value></data>
+  <data name="Settings_Ai_KeyLimitDescription" xml:space="preserve"><value>此 API Key 最多可消耗的點數，0 表示不單獨限制</value></data>
+  <data name="Settings_Ai_KeyLimitInvalid" xml:space="preserve"><value>請輸入 0 或正整數</value></data>
+  <data name="Settings_Ai_KeyNameInvalid" xml:space="preserve"><value>名稱須為 1～40 個字</value></data>
+  <data name="Settings_Ai_NewKey" xml:space="preserve"><value>新增 API Key</value></data>
+  <data name="Settings_Ai_CreateKey" xml:space="preserve"><value>建立</value></data>
+  <data name="Settings_Ai_KeyCreated" xml:space="preserve"><value>已建立，可隨時顯示和複製完整 API Key</value></data>
+  <data name="Settings_Ai_KeysFull" xml:space="preserve"><value>最多建立 20 個</value></data>
+  <data name="Settings_Ai_ExternalKeysNote" xml:space="preserve"><value>完整 API Key 加密儲存在 Pane 雲，登入後可隨時顯示；懷疑外洩時請停用或刪除後重新建立。外部 API Key 只消耗點卡和永久贈送的點數，不使用會員每月贈額；停用「Pane 雲」能力不影響使用</value></data>
+  <data name="Cloud_Error_InsufficientPoints" xml:space="preserve"><value>點數不足，請儲值</value></data>
+  <data name="Cloud_Error_ExternalKeyLocked" xml:space="preserve"><value>購買任意點數包後才能建立外部 API Key</value></data>
+  <data name="Cloud_Error_KeyLimit" xml:space="preserve"><value>最多建立 20 個外部 API Key，請刪除不用的後重試</value></data>
+  <data name="Cloud_Error_KeyNotFound" xml:space="preserve"><value>此 API Key 已刪除</value></data>
+  <data name="Ai_Cloud_InsufficientPoints" xml:space="preserve"><value>Pane 雲點數已用完，請儲值或改用自訂介面</value></data>
+  <data name="Ai_Cloud_KeyInsufficientPoints" xml:space="preserve"><value>此 API Key 的點數已用完，請儲值或提高額度上限</value></data>
+  <data name="Ai_Cloud_ModelNotAllowed" xml:space="preserve"><value>目前模型需要點數包，請儲值或在設定中換用會員贈額可用的模型</value></data>
+  <data name="Ai_Cloud_Off" xml:space="preserve"><value>Pane 雲已停用，請重新啟用或改用自訂介面</value></data>
+  <data name="Ai_Cloud_SignIn" xml:space="preserve"><value>尚未登入 Pane 雲，請先登入或改用自訂介面</value></data>
+  <data name="Ai_Cloud_Recharge" xml:space="preserve"><value>前往儲值</value></data>
+  <data name="Ai_Cloud_InsufficientPointsNoRecharge" xml:space="preserve"><value>Pane 雲點數已用完，請改用自訂介面</value></data>
+  <data name="Ai_Cloud_KeyInsufficientPointsNoRecharge" xml:space="preserve"><value>此 API Key 的點數已用完，請提高額度上限或改用其他介面</value></data>
+  <data name="Ai_Cloud_ModelNotAllowedNoRecharge" xml:space="preserve"><value>目前模型需要點數包，請在設定中換用會員贈額可用的模型</value></data>
+  <data name="Cloud_Error_InsufficientPointsNoRecharge" xml:space="preserve"><value>點數不足</value></data>
+  <data name="Settings_Ai_ExternalKeysUsage" xml:space="preserve"><value>在 Cursor、翻譯外掛等工具中填寫服務位址和 API Key，即可使用本帳號的點數</value></data>
+  <data name="Settings_Super_Scene" xml:space="preserve"><value>情境</value></data>
+  <data name="Settings_Super_SceneText" xml:space="preserve"><value>選取文字</value></data>
+  <data name="Settings_Super_SceneFile" xml:space="preserve"><value>選取檔案</value></data>
+  <data name="Settings_Super_SceneHome" xml:space="preserve"><value>常用面板</value></data>
+  <data name="Settings_Super_SceneTextDescription" xml:space="preserve"><value>選取文字後長按側鍵時顯示，按 1～9 直接執行</value></data>
+  <data name="Settings_Super_SceneFileDescription" xml:space="preserve"><value>在檔案總管或桌面選取檔案後長按側鍵時顯示</value></data>
+  <data name="Settings_Super_ModuleOff" xml:space="preserve"><value>所屬能力已停用，面板中不顯示</value></data>
+  <data name="Settings_Super_AiActionDetail" xml:space="preserve"><value>AI 預設動作，與「AI」中的預設動作共用</value></data>
+  <data name="Settings_Super_BuiltinSearch" xml:space="preserve"><value>使用預設搜尋網站搜尋；選取網址或路徑時改為開啟</value></data>
+  <data name="Settings_Super_BuiltinCopy" xml:space="preserve"><value>複製選取的文字</value></data>
+  <data name="Settings_Super_BuiltinTranslateWindow" xml:space="preserve"><value>在翻譯視窗中翻譯選取的文字</value></data>
+  <data name="Settings_Super_BuiltinAsk" xml:space="preserve"><value>開啟對話視窗，帶上選取的文字</value></data>
+  <data name="Settings_Super_BuiltinWords" xml:space="preserve"><value>在分詞視窗中拆分選取的文字</value></data>
+  <data name="Settings_Super_BuiltinMemoText" xml:space="preserve"><value>用選取的文字新增一則備忘錄</value></data>
+  <data name="Settings_Super_BuiltinMemo" xml:space="preserve"><value>新增一則備忘錄</value></data>
+  <data name="Settings_Super_BuiltinMemoOpen" xml:space="preserve"><value>開啟備忘錄視窗，顯示上次檢視的備忘錄</value></data>
+  <data name="Settings_Super_BuiltinRename" xml:space="preserve"><value>在批次重新命名視窗中開啟選取的檔案</value></data>
+  <data name="Settings_Super_BuiltinCopyFiles" xml:space="preserve"><value>同在檔案總管中按 Ctrl+C，可貼上到聊天視窗或資料夾</value></data>
+  <data name="Settings_Super_BuiltinCopyPath" xml:space="preserve"><value>複製完整路徑，每行一個</value></data>
+  <data name="Settings_Super_BuiltinCopyName" xml:space="preserve"><value>複製檔名，每行一個</value></data>
+  <data name="Settings_Super_BuiltinTool" xml:space="preserve"><value>開啟對應的面板或視窗</value></data>
+  <data name="Settings_Super_NewAiAction" xml:space="preserve"><value>新增 AI 動作</value></data>
+  <data name="Settings_Super_ManageAi" xml:space="preserve"><value>管理 AI 動作</value></data>
+  <data name="Settings_Super_AiNamePlaceholder" xml:space="preserve"><value>面板中顯示的名稱</value></data>
+  <data name="Settings_Super_AiPromptDescription" xml:space="preserve"><value>用 {text} 代表選取的文字，未填寫時附在末尾。儲存後也出現在「AI」的預設動作中</value></data>
+  <data name="Settings_Super_NewCustom" xml:space="preserve"><value>新增快速動作</value></data>
+  <data name="Settings_Super_Tools" xml:space="preserve"><value>小工具與快速入口</value></data>
+  <data name="Settings_Super_ToolsDescription" xml:space="preserve"><value>在此新增指令碼或程式。於桌面或未選取內容時叫出常用面板，點擊即可執行。數字鍵 1～8 依序對應常用應用程式和下方工具</value></data>
+  <data name="Settings_Super_Custom" xml:space="preserve"><value>快速動作</value></data>
+  <data name="Settings_Super_CustomDescription" xml:space="preserve"><value>傳送快速鍵，或開啟程式、檔案、資料夾、網址。建立後在上方各情境中開啟顯示，也可用於按程式規則</value></data>
+  <data name="Settings_Super_CustomRow" xml:space="preserve"><value>{0} · {1}</value></data>
+  <data name="Settings_Super_CustomKeysDetail" xml:space="preserve"><value>傳送 {0}</value></data>
+  <data name="Settings_Super_CustomOpenDetail" xml:space="preserve"><value>開啟 {0}</value></data>
+  <data name="Settings_Super_CustomFull" xml:space="preserve"><value>最多 30 個快速動作，請先刪除一個</value></data>
+  <data name="Settings_Super_DeleteCustom" xml:space="preserve"><value>刪除快速動作</value></data>
+  <data name="Settings_Super_CustomKind" xml:space="preserve"><value>動作</value></data>
+  <data name="Settings_Super_KindKeys" xml:space="preserve"><value>傳送快速鍵</value></data>
+  <data name="Settings_Super_KindOpen" xml:space="preserve"><value>開啟</value></data>
+  <data name="Settings_Super_CustomKeys" xml:space="preserve"><value>快速鍵</value></data>
+  <data name="Settings_Super_KeysDescription" xml:space="preserve"><value>依序按下，最多 4 個；執行前自動切回原視窗</value></data>
+  <data name="Settings_Super_CustomTarget" xml:space="preserve"><value>目標</value></data>
+  <data name="Settings_Super_CustomArguments" xml:space="preserve"><value>參數</value></data>
+  <data name="Settings_Super_ArgumentsPlaceholder" xml:space="preserve"><value>開啟程式時的參數（選填），例如 --goto {path}</value></data>
+  <data name="Settings_Super_VariablesDescription" xml:space="preserve"><value>{text} 為選取的文字，{url_text} 為網址編碼後的文字，{path} 為第一個檔案。{paths} 須獨立作為一個參數，會逐一傳入所有選取的檔案</value></data>
+  <data name="Settings_Super_CustomNamePlaceholder" xml:space="preserve"><value>面板中顯示的名稱，最多 12 個字</value></data>
+  <data name="Settings_Super_ExternalIcon" xml:space="preserve"><value>外部圖示</value></data>
+  <data name="Settings_Super_PickIcon" xml:space="preserve"><value>選擇外部圖示</value></data>
+  <data name="Settings_Super_ClearIcon" xml:space="preserve"><value>清除外部圖示</value></data>
+  <data name="Settings_Super_IconInvalid" xml:space="preserve"><value>請選擇不超過 4 MB 的 PNG、JPEG、BMP 或 ICO 檔案</value></data>
+  <data name="Settings_Super_ScriptDirectory" xml:space="preserve"><value>指令碼和程式會在其所在資料夾中執行</value></data>
+  <data name="SuperPanel_HomeSetup" xml:space="preserve"><value>可在設定中新增常用應用程式或指令碼</value></data>
+  <data name="SuperPanel_HomeNumber" xml:space="preserve"><value>{0}（按 {1} 執行）</value></data>
+  <data name="SuperPanel_Page" xml:space="preserve"><value>第 {0} 頁</value></data>
+  <data name="SuperPanel_SelectionRequired" xml:space="preserve"><value>此動作需要選取內容，請先選取對應的文字或檔案</value></data>
+  <data name="SuperPanel_BatchQuotes" xml:space="preserve"><value>批次檔參數無法包含雙引號或換行，請調整參數或選取的內容</value></data>
+  <data name="SuperPanel_BatchTooLong" xml:space="preserve"><value>批次檔參數過長，請縮短參數或減少選取的檔案</value></data>
+  <data name="SuperPanel_ScriptExit" xml:space="preserve"><value>指令碼執行失敗（結束代碼 {0}）</value></data>
+  <data name="Settings_Super_CustomIcon" xml:space="preserve"><value>圖示</value></data>
+  <data name="Settings_Super_CustomScenes" xml:space="preserve"><value>出現在</value></data>
+  <data name="Settings_Super_NameRequired" xml:space="preserve"><value>尚未填寫名稱</value></data>
+  <data name="Settings_Super_KeysRequired" xml:space="preserve"><value>尚未錄製快速鍵</value></data>
+  <data name="Settings_Super_TargetRequired" xml:space="preserve"><value>尚未填寫要開啟的目標</value></data>
+  <data name="Settings_Super_TargetVariables" xml:space="preserve"><value>只有網址可以使用變數，程式請將變數寫在參數中</value></data>
+  <data name="Settings_Super_Rules" xml:space="preserve"><value>按程式規則</value></data>
+  <data name="Settings_Super_RulesDescription" xml:space="preserve"><value>「停用」：在該程式中長按側鍵時，按鍵照常傳給程式；「追加動作」：照常彈出，並把至多 4 個專屬動作排在最前面。同一資料夾中的其他程式也按這一項處理</value></data>
+  <data name="Settings_Super_RuleDisabled" xml:space="preserve"><value>在該程式中不觸發超級面板</value></data>
+  <data name="Settings_Super_RulePrepend" xml:space="preserve"><value>追加動作</value></data>
+  <data name="Settings_Super_RuleNoActions" xml:space="preserve"><value>尚未新增專屬動作，照常顯示</value></data>
+  <data name="Settings_Super_RuleActions" xml:space="preserve"><value>最前面追加：{0}</value></data>
+  <data name="Settings_Super_RuleEdit" xml:space="preserve"><value>專屬動作</value></data>
+  <data name="Settings_Super_RuleAdded" xml:space="preserve"><value>已新增</value></data>
+  <data name="Settings_Super_RuleEmpty" xml:space="preserve"><value>尚未新增，點擊下方的動作新增</value></data>
+  <data name="Settings_Super_RuleAvailable" xml:space="preserve"><value>可新增</value></data>
+  <data name="Settings_Super_RuleAvailableDescription" xml:space="preserve"><value>按動作所屬的情境排在最前面，放不進目前情境的不顯示</value></data>
+  <data name="Settings_Super_RuleFull" xml:space="preserve"><value>最多 4 個專屬動作，請先移除一個</value></data>
+  <data name="SuperPanel_ActionNotReady" xml:space="preserve"><value>目前版本暫不支援該動作</value></data>
+  <data name="SuperPanel_KeysElevated" xml:space="preserve"><value>該視窗以管理員權限執行，無法傳送快速鍵</value></data>
+  <data name="SuperPanel_OpenTargetInvalid" xml:space="preserve"><value>目標或參數無效，請檢查快速動作設定</value></data>
+  <data name="SuperPanel_OpenTargetMissing" xml:space="preserve"><value>找不到要開啟的程式或檔案，請檢查快速動作設定</value></data>
+  <data name="Pin_TranslateFallback" xml:space="preserve"><value>無法在原位顯示譯文，已在翻譯視窗中開啟</value></data>
+  <data name="Pin_TranslateVertical" xml:space="preserve"><value>直排文字暫不支援原位顯示，請使用對照閱讀</value></data>
+  <data name="Pin_TranslateBlockFailed" xml:space="preserve"><value>此處未翻譯：{0}</value></data>
+  <data name="Pin_TranslateFullTip" xml:space="preserve"><value>{0}&#10;&#10;原文：{1}</value></data>
+  <data name="Pin_TranslateOriginalTip" xml:space="preserve"><value>原文：{0}</value></data>
+  <data name="Pin_TranslateShowTranslation" xml:space="preserve"><value>譯文</value></data>
+  <data name="Pin_TranslateShowOriginal" xml:space="preserve"><value>原圖</value></data>
+  <data name="Pin_TranslatePeekTip" xml:space="preserve"><value>按住空白鍵可暫時檢視原圖</value></data>
+  <data name="Pin_TranslateIncomplete" xml:space="preserve"><value>{0} 處未完整顯示</value></data>
+  <data name="Pin_TranslateCompare" xml:space="preserve"><value>對照閱讀</value></data>
+  <data name="Pin_TranslateCopy" xml:space="preserve"><value>複製譯文</value></data>
+  <data name="Pin_TranslateBy" xml:space="preserve"><value>由 {0} 提供翻譯</value></data>
+  <data name="Pin_TranslationCopied" xml:space="preserve"><value>已複製譯文</value></data>
+  <data name="Pin_ShowOriginal" xml:space="preserve"><value>顯示原圖</value></data>
+  <data name="Pin_ShowTranslation" xml:space="preserve"><value>顯示譯文</value></data>
+  <data name="Translation_NotConfigured" xml:space="preserve"><value>尚未設定線上翻譯服務</value></data>
+  <data name="Translation_Credential" xml:space="preserve"><value>API Key 無效或已停用，請檢查翻譯設定</value></data>
+  <data name="Translation_Quota" xml:space="preserve"><value>翻譯額度已用完，請在服務商主控台查看用量</value></data>
+  <data name="Translation_RateLimited" xml:space="preserve"><value>請求過於頻繁，請稍後重試</value></data>
+  <data name="Translation_Network" xml:space="preserve"><value>無法連線翻譯服務，請檢查網路和代理</value></data>
+  <data name="Translation_Unsupported" xml:space="preserve"><value>目前服務不支援此語言方向</value></data>
+  <data name="Translation_TooLong" xml:space="preserve"><value>文字超出服務的單次長度上限</value></data>
+  <data name="Translation_Mismatch" xml:space="preserve"><value>譯文無法與原文逐塊對應</value></data>
+  <data name="Translation_WithCode" xml:space="preserve"><value>{0}（{1}）</value></data>
+  <data name="Translate_ProviderHint" xml:space="preserve"><value>翻譯服務：{0}（可在 設定 → AI 中更換）</value></data>
+  <data name="Settings_Translation_Source" xml:space="preserve"><value>翻譯服務</value></data>
+  <data name="Settings_Translation_Online" xml:space="preserve"><value>線上翻譯</value></data>
+  <data name="Settings_Translation_AiDescription" xml:space="preserve"><value>使用「AI」設定中的服務，可單獨選擇翻譯模型</value></data>
+  <data name="Settings_Translation_OnlineDescription" xml:space="preserve"><value>使用所選服務商的機器翻譯，不需要 AI 服務，也不消耗點數</value></data>
+  <data name="Settings_Translation_Azure" xml:space="preserve"><value>Azure 翻譯</value></data>
+  <data name="Settings_Translation_Youdao" xml:space="preserve"><value>有道智雲</value></data>
+  <data name="Settings_Translation_AzureDescription" xml:space="preserve"><value>免費層每月 200 萬字元，需要 Azure 帳號；在 Azure 入口網站建立翻譯資源後複製 Key 和區域</value></data>
+  <data name="Settings_Translation_YoudaoDescription" xml:space="preserve"><value>新帳號贈送體驗金，用完後按量計費；建立應用並開通文字翻譯後填寫應用 ID 和應用密鑰</value></data>
+  <data name="Settings_Translation_DeepLDescription" xml:space="preserve"><value>需要 DeepL API 帳號（與網頁版會員不同）。免費方案條款允許 DeepL 保存提交的內容，不適合含個人資訊的文字</value></data>
+  <data name="Settings_Translation_LibreDescription" xml:space="preserve"><value>連線你自行部署或有權使用的 LibreTranslate 服務；部署在本機時文字不離開電腦</value></data>
+  <data name="Settings_Translation_Docs" xml:space="preserve"><value>檢視說明</value></data>
+  <data name="Settings_Translation_Region" xml:space="preserve"><value>區域</value></data>
+  <data name="Settings_Translation_RegionDescription" xml:space="preserve"><value>翻譯資源所在的區域，例如 eastasia；全域資源留空</value></data>
+  <data name="Settings_Translation_RegionInvalid" xml:space="preserve"><value>區域格式不正確，只能包含小寫字母和數字</value></data>
+  <data name="Settings_Translation_AppId" xml:space="preserve"><value>應用 ID</value></data>
+  <data name="Settings_Translation_AppIdPlaceholder" xml:space="preserve"><value>有道智雲主控台中的應用 ID</value></data>
+  <data name="Settings_Translation_AppSecret" xml:space="preserve"><value>應用密鑰</value></data>
+  <data name="Settings_Translation_DeepLKeyDescription" xml:space="preserve"><value>以 :fx 結尾的是免費方案 Key，會自動使用對應的服務位址</value></data>
+  <data name="Settings_Translation_Url" xml:space="preserve"><value>服務位址</value></data>
+  <data name="Settings_Translation_UrlDescription" xml:space="preserve"><value>須為 https 位址；部署在本機時可用 http://localhost</value></data>
+  <data name="Settings_Translation_UrlInvalid" xml:space="preserve"><value>服務位址格式不正確，須為 https 位址或本機 http 位址</value></data>
+  <data name="Settings_Translation_LibreKeyDescription" xml:space="preserve"><value>服務未要求時留空</value></data>
+  <data name="Settings_Translation_SecretPlaceholder" xml:space="preserve"><value>貼上 Key</value></data>
+  <data name="Settings_Translation_TestDescription" xml:space="preserve"><value>翻譯一句固定的英文短句，可能計入一次額度</value></data>
+  <data name="Settings_Translation_TestOk" xml:space="preserve"><value>連線正常：{0}</value></data>
+  <data name="Settings_Translation_ConfigureFirst" xml:space="preserve"><value>請先在上方設定線上翻譯服務</value></data>
+  <data name="Settings_Translation_AutoOnlineDescription" xml:space="preserve"><value>選取外文後自動傳送給所選服務商翻譯，計入其額度；超過約 2000 字時不自動翻譯</value></data>
+  <data name="Settings_Translation_PrivacyNote" xml:space="preserve"><value>線上翻譯只傳送要翻譯的文字，截圖和圖片先在本機辨識、不會上傳。文字由所選服務商處理，適用其條款和隱私權政策；譯文旁會標註服務商名稱</value></data>
+  <data name="Settings_Screenshot_Translate" xml:space="preserve"><value>截圖翻譯</value></data>
+  <data name="Settings_Screenshot_TranslateInPlace" xml:space="preserve"><value>原位譯文</value></data>
+  <data name="Settings_Screenshot_TranslateWindow" xml:space="preserve"><value>翻譯視窗</value></data>
+  <data name="Settings_Screenshot_TranslateInPlaceDescription" xml:space="preserve"><value>在貼圖上原位覆蓋譯文，可隨時切換回原圖；無法覆蓋的部分可對照閱讀</value></data>
+  <data name="Settings_Screenshot_TranslateWindowDescription" xml:space="preserve"><value>辨識文字後在翻譯視窗中顯示原文和譯文</value></data>
+  <data name="Translation_AiDisabled" xml:space="preserve"><value>AI 未啟用，無法使用 AI 翻譯。請啟用 AI，或改用線上翻譯</value></data>
+  <data name="Settings_Translate_Description" xml:space="preserve"><value>翻譯服務、目標語言和自動翻譯</value></data>
+  <data name="Settings_Translation_Preferences" xml:space="preserve"><value>語言與自動翻譯</value></data>
+  <data name="Settings_Translation_AiOff" xml:space="preserve"><value>AI 未啟用</value></data>
+  <data name="Settings_Translation_AiOffDescription" xml:space="preserve"><value>使用 AI 翻譯需要啟用 AI；也可以改用線上翻譯，不需要 AI</value></data>
+  <data name="Settings_Translation_AiOffOnlyDescription" xml:space="preserve"><value>使用 AI 翻譯需要啟用 AI</value></data>
+  <data name="Settings_Translation_EnableAi" xml:space="preserve"><value>啟用 AI</value></data>
+  <data name="Settings_Translation_AiNotConfigured" xml:space="preserve"><value>AI 服務未設定</value></data>
+  <data name="Settings_Translation_AiNotConfiguredDescription" xml:space="preserve"><value>請先在「AI」設定中設定 AI 服務</value></data>
+  <data name="Settings_Translation_GoToAi" xml:space="preserve"><value>前往 AI 設定</value></data>
+  <data name="Settings_Translation_AiFirst" xml:space="preserve"><value>請先啟用並設定 AI 服務</value></data>
+  <data name="Settings_Ai_TranslationUsesAi" xml:space="preserve"><value>翻譯視窗和各處的翻譯使用這裡的 AI 服務；翻譯模型等在「翻譯」中設定</value></data>
+  <data name="Settings_Ai_TranslationUsesOnline" xml:space="preserve"><value>翻譯使用線上翻譯（{0}），不經過 AI 服務</value></data>
+  <data name="Settings_Ai_OpenTranslation" xml:space="preserve"><value>前往翻譯設定</value></data>
+  <data name="Module_Translation_Description" xml:space="preserve"><value>翻譯視窗，以及啟動器、超級面板、截圖和貼圖中的翻譯；可使用 AI 或線上翻譯服務</value></data>
+  <data name="Module_Translation_WithAi" xml:space="preserve"><value>與 AI 搭配使用：用 AI 服務和翻譯模型翻譯</value></data>
+  <data name="Module_Translation_WithScreenshot" xml:space="preserve"><value>與截圖搭配使用：在截圖和貼圖上原位顯示譯文</value></data>
+  <data name="Module_AppLibrary_Name" xml:space="preserve"><value>應用庫</value></data>
+  <data name="Module_AppLibrary_Description" xml:space="preserve"><value>按字母瀏覽全部應用，可整理成資料夾</value></data>
+  <data name="AppLibrary_Search" xml:space="preserve"><value>搜尋應用</value></data>
+  <data name="AppLibrary_ByLetter" xml:space="preserve"><value>按字母</value></data>
+  <data name="AppLibrary_Custom" xml:space="preserve"><value>自訂</value></data>
+  <data name="AppLibrary_Count" xml:space="preserve"><value>{0} 個應用</value></data>
+  <data name="AppLibrary_Results" xml:space="preserve"><value>{0} 個結果</value></data>
+  <data name="AppLibrary_NoResults" xml:space="preserve"><value>沒有找到應用</value></data>
+  <data name="AppLibrary_Loading" xml:space="preserve"><value>正在讀取應用…</value></data>
+  <data name="AppLibrary_HiddenCount" xml:space="preserve"><value>已隱藏 {0} 個應用</value></data>
+  <data name="AppLibrary_ShowHidden" xml:space="preserve"><value>顯示</value></data>
+  <data name="AppLibrary_HideHidden" xml:space="preserve"><value>收起</value></data>
+  <data name="AppLibrary_NewFolder" xml:space="preserve"><value>新建資料夾</value></data>
+  <data name="AppLibrary_FolderNamePlaceholder" xml:space="preserve"><value>資料夾名稱</value></data>
+  <data name="AppLibrary_FolderHint" xml:space="preserve"><value>拖到卡片外即可移出資料夾</value></data>
+  <data name="AppLibrary_PinToLauncher" xml:space="preserve"><value>固定到啟動器首頁</value></data>
+  <data name="AppLibrary_UnpinFromLauncher" xml:space="preserve"><value>從啟動器首頁取消固定</value></data>
+  <data name="AppLibrary_MoveToFolder" xml:space="preserve"><value>移到資料夾</value></data>
+  <data name="AppLibrary_MoveOut" xml:space="preserve"><value>移出資料夾</value></data>
+  <data name="AppLibrary_RenameFolder" xml:space="preserve"><value>重新命名</value></data>
+  <data name="AppLibrary_Ungroup" xml:space="preserve"><value>解散資料夾</value></data>
+  <data name="AppLibrary_Hide" xml:space="preserve"><value>在應用庫中隱藏</value></data>
+  <data name="AppLibrary_Unhide" xml:space="preserve"><value>取消隱藏</value></data>
+  <data name="AppLibrary_ShowInTray" xml:space="preserve"><value>在系統匣選單中顯示</value></data>
+  <data name="AppLibrary_MoveHint" xml:space="preserve"><value>移動位置</value></data>
+  <data name="AppLibrary_DropMerge" xml:space="preserve"><value>鬆開以合成資料夾</value></data>
+  <data name="AppLibrary_DropInto" xml:space="preserve"><value>鬆開以放入「{0}」</value></data>
+  <data name="AppLibrary_DropOut" xml:space="preserve"><value>鬆開以移出「{0}」</value></data>
+  <data name="AppLibrary_DropReorder" xml:space="preserve"><value>鬆開以放到這裡</value></data>
+  <data name="AppLibrary_DragHint" xml:space="preserve"><value>拖到另一個應用上停一下，合成資料夾</value></data>
+  <data name="AppLibrary_ConfirmUninstall" xml:space="preserve"><value>再點一次確認解除安裝</value></data>
+  <data name="Module_AppLibrary_WithLauncher" xml:space="preserve"><value>與啟動器配合使用：共用應用索引，啟動器裡也能開啟應用庫</value></data>
+  <data name="Settings_AppLibrary_Description" xml:space="preserve"><value>叫出、排列方式、資料夾和已隱藏的應用</value></data>
+  <data name="Settings_AppLibrary_HotkeyDescription" xml:space="preserve"><value>按一次開啟，再按一次關閉</value></data>
+  <data name="Settings_AppLibrary_Arrange" xml:space="preserve"><value>排列方式</value></data>
+  <data name="Settings_AppLibrary_ArrangeDescription" xml:space="preserve"><value>也可在應用庫右上角切換，下次開啟沿用上次的方式</value></data>
+  <data name="Settings_AppLibrary_Folders" xml:space="preserve"><value>資料夾</value></data>
+  <data name="Settings_AppLibrary_AutoFolders" xml:space="preserve"><value>按開始選單整理</value></data>
+  <data name="Settings_AppLibrary_AutoFoldersDescription" xml:space="preserve"><value>新安裝的應用如果在開始選單裡有自己的資料夾，自動放進同名資料夾；動過的資料夾不再自動調整</value></data>
+  <data name="Settings_AppLibrary_ResetLayout" xml:space="preserve"><value>重置佈局</value></data>
+  <data name="Settings_AppLibrary_ResetLayoutDescription" xml:space="preserve"><value>清除自訂排序和資料夾，恢復為按開始選單整理的樣子</value></data>
+  <data name="Settings_AppLibrary_ResetWarning" xml:space="preserve"><value>自訂排序、資料夾和隱藏的應用都會清除，且無法復原</value></data>
+  <data name="Settings_AppLibrary_ResetConfirm" xml:space="preserve"><value>再點一次確認重置</value></data>
+  <data name="Settings_AppLibrary_ResetDone" xml:space="preserve"><value>已重置應用庫佈局</value></data>
+  <data name="Settings_AppLibrary_Hidden" xml:space="preserve"><value>已隱藏的應用</value></data>
+  <data name="Settings_AppLibrary_HiddenDescription" xml:space="preserve"><value>隱藏的應用不在應用庫中顯示，啟動器仍能搜到</value></data>
+  <data name="Settings_AppLibrary_HiddenEmpty" xml:space="preserve"><value>沒有隱藏的應用</value></data>
+  <data name="Settings_Hotkey_RestoreDefault" xml:space="preserve"><value>恢復預設（{0}）</value></data>
+  <data name="Settings_Hotkey_LauncherUnset" xml:space="preserve"><value>未設定；可從系統匣選單開啟啟動器</value></data>
+  <data name="Settings_Hotkey_LauncherUnsetStart" xml:space="preserve"><value>未設定；單按 Win 鍵開啟啟動器</value></data>
+  <data name="Settings_Hotkey_ClipboardUnset" xml:space="preserve"><value>未設定；可從系統匣選單或啟動器開啟剪貼簿</value></data>
+  <data name="Settings_Hotkey_ScreenshotUnset" xml:space="preserve"><value>未設定；可從系統匣選單或啟動器截圖</value></data>
+  <data name="Settings_Hotkey_AppLibraryUnset" xml:space="preserve"><value>未設定；可從系統匣選單或啟動器開啟應用庫</value></data>
+  <data name="Settings_Hotkeys_StartKeyPane" xml:space="preserve"><value>用 Pane 替換開始選單</value></data>
+  <data name="Settings_Hotkeys_StartKeyPaneDescription" xml:space="preserve"><value>單按 Win 鍵或點選開始按鈕時開啟 Pane，Win 組合鍵不受影響；以管理員身份執行的視窗位於前臺時，Win 鍵仍開啟開始選單</value></data>
+  <data name="Settings_Hotkeys_StartTarget" xml:space="preserve"><value>Win 鍵開啟</value></data>
+  <data name="Settings_Hotkeys_StartTargetDescription" xml:space="preserve"><value>啟動器適合搜尋，應用庫適合瀏覽全部應用</value></data>
+  <data name="Tray_OpenAppLibrary" xml:space="preserve"><value>開啟應用庫</value></data>
+  <data name="Launcher_ShowInTray" xml:space="preserve"><value>在系統匣選單中顯示</value></data>
+  <data name="Launcher_HideFromTray" xml:space="preserve"><value>不在系統匣選單中顯示</value></data>
+  <data name="Launcher_ShownInTray" xml:space="preserve"><value>已加入系統匣選單</value></data>
+  <data name="Launcher_HiddenFromTray" xml:space="preserve"><value>已從系統匣選單移除</value></data>
+  <data name="Tray_OpenMemo" xml:space="preserve"><value>開啟備忘錄</value></data>
+  <data name="Settings_Tray_Menu" xml:space="preserve"><value>系統匣選單</value></data>
+  <data name="Settings_Tray_MenuDescription" xml:space="preserve"><value>「設定」「結束」和進行中的狀態（錄製、定時、貼圖）總會顯示</value></data>
+  <data name="Settings_Tray_Position" xml:space="preserve"><value>第 {0} 項</value></data>
+  <data name="Settings_Tray_Hidden" xml:space="preserve"><value>不顯示</value></data>
 </root>

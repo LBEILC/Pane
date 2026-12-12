@@ -57,6 +57,6 @@ internal static class PortableTests
             Console.WriteLine($"PASS portable assertions={count}; simulatedRegistryWrites={registry.Writes}; externalDownloads=0");
             return count;
         }
-        finally { Directory.Delete(root,true); }
+        finally { TestTemp.Delete(root, "Pane-portable-"); }
     }
 }

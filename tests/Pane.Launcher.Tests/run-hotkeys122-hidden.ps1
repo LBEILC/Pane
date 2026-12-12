@@ -1,6 +1,7 @@
 param([switch]$SwitchWindow)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path "$PSScriptRoot/../..").Path
+. "$repo/scripts/remove-tree.ps1"
 $out=New-Item -Type Directory (Join-Path ([IO.Path]::GetTempPath()) ("PaneWindow-"+[guid]::NewGuid().ToString('N')))
 try {
 $probe=Join-Path $out ('Window'+[guid]::NewGuid().ToString('N')+'.exe')
@@ -37,8 +38,16 @@ $code=[HiddenDesktop027]::Run($runner,@($mode,$probe),$out.FullName,25000)
 Get-Content -LiteralPath "$probe.log" -Encoding utf8
 if($code){throw "隐藏桌面验收失败 $code"}
 } finally {
-    $temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
-    if($out.Parent.FullName -eq $temp -and $out.Name -match '^PaneWindow-[0-9a-f]{32}$'){
-        Remove-Item -LiteralPath $out.FullName -Recurse -Force
-    }
+    try{
+        # Shell 启动的窗口探针可能晚于测试宿主退出；只等待本轮随机路径对应的进程。
+        if($probe){
+            foreach($child in [Diagnostics.Process]::GetProcessesByName([IO.Path]::GetFileNameWithoutExtension($probe))){
+                try{
+                    if(!$child.HasExited -and $child.MainModule.FileName -eq $probe -and !$child.WaitForExit(2000)){
+                        Stop-PaneFixtureProcess $child
+                    }
+                }finally{$child.Dispose()}
+            }
+        }
+    }finally{Remove-PaneTemporaryItem $out.FullName 'PaneWindow-'}
 }

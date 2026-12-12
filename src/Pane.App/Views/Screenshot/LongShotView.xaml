@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   长截图面板（设计负责人，2026-12-02，PANE-29，docs/design.md「长截图与录屏」，原型 prototype/screenshot.html #ls-panel）。
-  玻璃，宽 220、内边距 10、行距 8；宿主（App.ScreenshotCapture.cs）放在选区右侧（放不下放左侧，都放不下放进选区里右上角），不激活、不进拼接画面。
-  从上到下：标题（图标 + 长截图 + 已拼好的尺寸）/ 预览（200 × 280，贴底，拼缝刻度、新写入的那一截闪一下主题色、顶上淡出）/
-  状态一行 / 自动滚动按钮 / 取消、保存、复制（主按钮；图太长时不可用，只能保存）。
+  玻璃，内边距 10、行距 8，不激活、不进拼接画面。同一张面板按拼接方向（LongShotProgress.Direction，任务 185 / PANE-42）切两种排版，都在 code-behind 的 ApplyLayout 里切：
+  - 纵向（Down / Up，Ready 也按 Down）：宽 220；宿主（App.ScreenshotCapture.cs）放在选区右侧（放不下放左侧，都放不下放进选区里右上角）。
+    预览 200 × 280：Down 贴底、顶上淡出、底部闪新；Up 贴顶、底下淡出、顶部闪新；右边缘拼缝刻度 8 × 2。
+  - 横向（Right / Left）：宽 360；宿主放在选区下方（近屏幕底边放上方），不挡横向滚动的内容。
+    预览转成 340 × 120 的横向长条：Right 贴右、左侧淡出、右侧闪新；Left 贴左、右侧淡出、左侧闪新；上下边缘拼缝刻度 2 × 8。
+    「自动滚动」和取消、保存、复制并到一行（各占一半）。
+  从上到下：标题（图标 + 长截图 + 已拼好的尺寸）/ 预览 / 状态一行 / 自动滚动按钮 / 取消、保存、复制（主按钮；图太长时不可用，只能保存）。
 -->
 <UserControl
     x:Class="Pane.Views.Screenshot.LongShotView"
@@ -36,12 +40,9 @@
                 <TextBlock x:Name="SizeText" Grid.Column="2" Style="{StaticResource SmallText}" Foreground="{ThemeResource PaneText3Brush}"/>
             </Grid>
 
-            <!-- 预览：拼好的图缩到预览宽度，贴底显示最底下那一截 -->
-            <Border Height="280" CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource PaneStrokeBrush}" Background="{ThemeResource PaneFillControlBrush}">
+            <!-- 预览：拼好的图缩到预览框，贴着最新的一端显示（纵向 200 × 280、横向 340 × 120；对齐、淡出、闪新、刻度由 ApplyLayout 按方向设） -->
+            <Border x:Name="PreviewFrame" Height="280" CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource PaneStrokeBrush}" Background="{ThemeResource PaneFillControlBrush}">
                 <Grid x:Name="PreviewHost">
-                    <Grid.Clip>
-                        <RectangleGeometry Rect="0,0,198,278"/>
-                    </Grid.Clip>
                     <Image x:Name="PreviewImage" Stretch="Fill" HorizontalAlignment="Left" VerticalAlignment="Bottom"/>
                     <Border x:Name="Flash" VerticalAlignment="Bottom" Background="{StaticResource PaneAccentBrush}" Opacity="0" IsHitTestVisible="False"/>
                     <Canvas x:Name="Seams" IsHitTestVisible="False"/>
@@ -58,36 +59,47 @@
                 <TextBlock x:Name="StatusText" Grid.Column="1" Style="{StaticResource SmallText}" TextWrapping="Wrap"/>
             </Grid>
 
-            <Button x:Name="AutoButton" Style="{StaticResource PaneTextButton}" Height="{StaticResource PaneControlMd}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="OnAuto">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <c:PaneIcon x:Name="AutoIcon" Glyph="auto-scroll" Width="16" Height="16" VerticalAlignment="Center" Foreground="{ThemeResource PaneText1Brush}"/>
-                    <TextBlock x:Name="AutoText" VerticalAlignment="Center"/>
-                </StackPanel>
-            </Button>
-
-            <Grid ColumnSpacing="2">
+            <!-- 纵向：自动滚动一行、取消 / 保存 / 复制一行；横向：两组并排各占一半（ApplyLayout 切） -->
+            <Grid x:Name="Controls">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <Button x:Name="CancelButton" Style="{StaticResource PaneIconButton}" Width="{StaticResource PaneControlMd}" Height="{StaticResource PaneControlMd}" CornerRadius="9" Click="OnCancel">
-                    <c:PaneIcon Glyph="close" Width="16" Height="16"/>
-                </Button>
-                <Button x:Name="SaveButton" Grid.Column="1" Style="{StaticResource PaneIconButton}" Width="{StaticResource PaneControlMd}" Height="{StaticResource PaneControlMd}" CornerRadius="9" Click="OnSave">
-                    <c:PaneIcon Glyph="save" Width="16" Height="16"/>
-                </Button>
-                <Button x:Name="CopyButton" Grid.Column="2" Style="{StaticResource PanePrimaryButton}" HorizontalAlignment="Stretch" Height="{StaticResource PaneControlMd}" MinHeight="{StaticResource PaneControlMd}"
-                        CornerRadius="9" Padding="12,0,12,0" FontSize="{StaticResource PaneTextSm}" Margin="2,0,0,0" Click="OnCopy">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Button x:Name="AutoButton" Grid.ColumnSpan="2" Style="{StaticResource PaneTextButton}" Height="{StaticResource PaneControlMd}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="OnAuto">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <c:PaneIcon Glyph="copy" Width="15" Height="15" Foreground="White" VerticalAlignment="Center"/>
-                        <TextBlock Text="{x:Bind loc:Strings.Common_Copy}" VerticalAlignment="Center"/>
+                        <c:PaneIcon x:Name="AutoIcon" Glyph="auto-scroll" Width="16" Height="16" VerticalAlignment="Center" Foreground="{ThemeResource PaneText1Brush}"/>
+                        <TextBlock x:Name="AutoText" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
+
+                <Grid x:Name="Actions" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,8,0,0" ColumnSpacing="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="CancelButton" Style="{StaticResource PaneIconButton}" Width="{StaticResource PaneControlMd}" Height="{StaticResource PaneControlMd}" CornerRadius="9" Click="OnCancel">
+                        <c:PaneIcon Glyph="close" Width="16" Height="16"/>
+                    </Button>
+                    <Button x:Name="SaveButton" Grid.Column="1" Style="{StaticResource PaneIconButton}" Width="{StaticResource PaneControlMd}" Height="{StaticResource PaneControlMd}" CornerRadius="9" Click="OnSave">
+                        <c:PaneIcon Glyph="save" Width="16" Height="16"/>
+                    </Button>
+                    <Button x:Name="CopyButton" Grid.Column="2" Style="{StaticResource PanePrimaryButton}" HorizontalAlignment="Stretch" Height="{StaticResource PaneControlMd}" MinHeight="{StaticResource PaneControlMd}"
+                            CornerRadius="9" Padding="12,0,12,0" FontSize="{StaticResource PaneTextSm}" Margin="2,0,0,0" Click="OnCopy">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <c:PaneIcon Glyph="copy" Width="15" Height="15" Foreground="White" VerticalAlignment="Center"/>
+                            <TextBlock Text="{x:Bind loc:Strings.Common_Copy}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </Grid>
             </Grid>
         </StackPanel>
 
-        <!-- 样板（不显示）：状态的三种颜色、预览底色（顶上淡出用） -->
+        <!-- 样板（不显示）：状态的三种颜色、预览底色（起始端淡出用） -->
         <StackPanel Visibility="Collapsed">
             <TextBlock x:Name="NormalProto" Foreground="{ThemeResource PaneText2Brush}"/>
             <TextBlock x:Name="WarnProto" Foreground="{ThemeResource PaneWarningBrush}"/>

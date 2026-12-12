@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using Pane.Contracts;
 using Pane.Services.Memo;
 using Pane.Localization;
@@ -6,7 +5,7 @@ using Pane.Settings;
 
 namespace Pane.Services.Clipboard;
 
-internal sealed partial class DataStorage : IDataStorage, IDataTransfer
+internal sealed partial class DataStorage : IDataStorage, IDataTransfer, IMemoLocation
 {
     readonly SettingsStore settings;
     readonly Func<ClipboardHistory?> history;
@@ -34,6 +33,7 @@ internal sealed partial class DataStorage : IDataStorage, IDataTransfer
         this.settings=settings;this.history=history;this.rebuild=rebuild;this.notify=notify;
         this.clearCache=clearCache??((clear,token)=>{token.ThrowIfCancellationRequested();clear();return Task.CompletedTask;});
         this.flushUsage=flushUsage??(()=>Task.CompletedTask);
+        memoLocation=StorageLocation.ResolveMemo(settings.DirectoryPath,settings.Current.Storage);
         location=StorageLocation.Resolve(settings);NotifyUnavailable();
     }
     internal void NotifyUnavailable()
@@ -42,21 +42,34 @@ internal sealed partial class DataStorage : IDataStorage, IDataTransfer
     }
     void OnChanged(){foreach(EventHandler handler in Changed?.GetInvocationList()??[])try{handler(this,EventArgs.Empty);}catch(Exception){ }}
     static readonly string[] CacheFiles=["launcher-index.json","launcher-index.json.tmp","launcher-index-request.json","launcher-index-candidate.json","launcher-index-candidate.json.tmp","launcher-index-candidate.json.raw","launcher-index-candidate.json.raw.tmp","catalog-evidence.json","icon-measurements.json"];
-    internal string CurrentMemoFolder=>NoteDisk.FolderFor(settings.DirectoryPath,LargeFiles);
+    internal string CurrentMemoFolder=>Memo.Path;
     IEnumerable<string> Files(StorageCategory category,CancellationToken token)
     {
         string data=settings.DirectoryPath;
+        if (category==StorageCategory.Memo)
+        {
+            string folder=CurrentMemoFolder;
+            foreach (var file in NoteDisk.Bodies(folder)) { token.ThrowIfCancellationRequested(); yield return file.FullName; }
+            string index=Path.Combine(folder,NoteDisk.Index);
+            if(File.Exists(index))yield return index;
+            yield break;
+        }
         IEnumerable<string> roots=category switch{
-            StorageCategory.Memo=>new[]{CurrentMemoFolder},
             StorageCategory.Settings=>new[]{"settings.json","gestures.json",Path.Combine("cloud","sync.json")}.Select(p=>Path.Combine(data,p)),
             StorageCategory.Usage=>new[]{"launcher-usage.json","terminal-history.json","web-search-history.json"}.Select(p=>Path.Combine(data,p)),
             StorageCategory.Clipboard=>new[]{Path.Combine(data,"clipboard")},
             StorageCategory.Cache=>CacheFiles.Concat(["launcher-icons","masked-icons","file-icons","engine-icons","updates"]).Select(p=>Path.Combine(data,p)),
             StorageCategory.Logs=>new[]{Path.Combine(data,"logs")},_=>[]};
+        string? exclude=category is StorageCategory.Clipboard or StorageCategory.Cache or StorageCategory.Logs ? CurrentMemoFolder : null;
         var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach(string root in roots)foreach(string path in Walk(root,token)){
-            if(category==StorageCategory.Clipboard && StorageLocation.Within(path,CurrentMemoFolder))continue;
-            if(seen.Add(path))yield return path;
+        foreach(string root in roots){
+            bool memoInsideClipboard=category==StorageCategory.Clipboard && exclude!=null && StorageLocation.Within(exclude,root);
+            foreach(string path in Walk(root,token)){
+                if(memoInsideClipboard && StorageLocation.Within(path,exclude!))continue;
+                if(string.Equals(Path.GetDirectoryName(path),exclude,StringComparison.OrdinalIgnoreCase) &&
+                    (NoteDisk.BodyName(Path.GetFileName(path)) || Path.GetFileName(path).Equals(NoteDisk.Index,StringComparison.OrdinalIgnoreCase)))continue;
+                if(seen.Add(path))yield return path;
+            }
         }
         if(category==StorageCategory.Clipboard){
             foreach(string root in new[]{LargeFiles.Path,LargeFiles.Configured}.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
@@ -150,37 +163,31 @@ internal sealed partial class DataStorage : IDataStorage, IDataTransfer
                     .Where(p=>Path.GetDirectoryName(p)!.Equals(Path.Combine(settings.DirectoryPath,"clipboard"),StringComparison.OrdinalIgnoreCase)||StorageLocation.IsGeneratedImage(p)||referenced.Contains(p))
                     .Where(p=>!Path.GetDirectoryName(p)!.Equals(target,StringComparison.OrdinalIgnoreCase)).ToArray();
                 var destination=new LargeFilesLocation(target,folder==null,folder==null?null:target,false);
-                string memoSource=CurrentMemoFolder;
-                string memoTarget=NoteDisk.FolderFor(settings.DirectoryPath,destination);
-                bool moveNotes=!memoSource.Equals(memoTarget,StringComparison.OrdinalIgnoreCase) && Directory.Exists(memoSource);
-                var sourceIndex=moveNotes?NoteDisk.ScanIndex(memoSource):new MemoIndex([],[]);
-                var targetIndex=moveNotes?NoteDisk.ScanIndex(memoTarget):new MemoIndex([],[]);
-                var moving=sourceIndex.Rows;
-                var existing=targetIndex.Rows;
-                if(existing.Select(r=>r.Id).Intersect(moving.Select(r=>r.Id)).Any())throw new IOException("目标目录含有相同 id 的备忘录");
-                var files=sources.Select(p=>new StorageMoveFile(p,Path.Combine(target,Path.GetFileName(p)))).Concat(moving.Select(r=>new StorageMoveFile(Path.Combine(memoSource,r.FileName),Path.Combine(memoTarget,r.FileName)))).ToArray();
+                var received = ClipboardFileCache.Moves(old, ClipboardFileCache.Root(settings.DirectoryPath, LargeFiles),
+                    ClipboardFileCache.Root(settings.DirectoryPath, destination));
+                var files=sources.Select(p=>new StorageMoveFile(p,Path.Combine(target,Path.GetFileName(p)))).Concat(received).ToArray();
                 if(files.Select(f=>f.Target).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=files.Length||files.Any(f=>File.Exists(f.Target)))throw new IOException();
                 long needed=files.Sum(f=>new FileInfo(f.Source).Length),available=FreeSpace(target);
                 if(needed>available){long missing=needed-available;string amount=missing>=1024L*1024*1024?$"{missing/(1024d*1024*1024):0.##} GB":$"{Math.Max(1,Math.Ceiling(missing/(1024d*1024))):0} MB";throw new DataStorageException(string.Format(Strings.Data_MoveNoSpace,amount));}
                 var map=files.ToDictionary(f=>f.Source,f=>f.Target,StringComparer.OrdinalIgnoreCase);
                 string? Remap(string? path)=>path!=null&&map.TryGetValue(path,out string? value)?value:path;
-                var moved=old.Select(c=>c with{Entry=c.Entry with{ContentPath=Remap(c.Entry.ContentPath),Thumbnail=c.Entry.Thumbnail is {} thumb?thumb with{Path=Remap(thumb.Path)}:null}}).ToArray();
+                var moved=old.Select(c=>c with{Entry=ClipboardFileCache.Remap(c.Entry, Remap)}).ToArray();
                 bool created=!Directory.Exists(target);
                 try{
-                    settings.CommitStorage(folder==null?null:target,saveSettings=>{
-                        StorageRecovery.Begin(settings.DirectoryPath,files,moveNotes?Path.Combine(memoSource,NoteDisk.Index):null,moveNotes?Path.Combine(memoTarget,NoteDisk.Index):null);
+                    settings.CommitStorage(s=>s with { LargeFilesDirectory=folder==null?null:target },saveSettings=>{
+                        StorageRecovery.Begin(settings.DirectoryPath,files);
                         try{
-                            Directory.CreateDirectory(target);if(moveNotes)Directory.CreateDirectory(memoTarget);progress?.Report(0);
+                            Directory.CreateDirectory(target);progress?.Report(0);
                             for(int i=0;i<files.Length;i++){
-                                token.ThrowIfCancellationRequested();var file=files[i];Copy(file.Source,file.Target);
-                                using var source=File.OpenRead(file.Source);using var destination=File.OpenRead(file.Target);
-                                if(source.Length!=destination.Length||!SHA256.HashData(source).SequenceEqual(SHA256.HashData(destination)))throw new IOException();
+                                token.ThrowIfCancellationRequested();var file=files[i];
+                                using var destGuard = received.Contains(file) ? ClipFilePaths.Lock(Path.GetDirectoryName(file.Target)!, true) : null;
+                                using var srcGuard = received.Contains(file) ? ClipFilePaths.Lock(Path.GetDirectoryName(file.Source)!) : null;
+                                using var srcHandle = received.Contains(file) ? ClipFilePaths.OpenSource(file.Source) : null;
+                                CopyVerified(file);
                                 progress?.Report((i+1d)/(files.Length+1));
                             }
-                            if(moveNotes)NoteDisk.SaveIndex(memoTarget,NoteDisk.MergeIndex(existing.Concat(moving),targetIndex,sourceIndex));
                             token.ThrowIfCancellationRequested();disk.SaveIndex(index,state with{Entries=moved},_=>{});saveSettings();
                             foreach(var file in files)File.Delete(file.Source);
-                            if(moveNotes)File.Delete(Path.Combine(memoSource,NoteDisk.Index));
                             StorageRecovery.Complete(settings.DirectoryPath);
                         }catch{StorageRecovery.Recover(settings.DirectoryPath);throw;}
                     });
@@ -196,7 +203,7 @@ internal sealed partial class DataStorage : IDataStorage, IDataTransfer
         catch(OperationCanceledException){throw;}
         catch(Exception e){string reason=e switch{UnauthorizedAccessException=>Strings.Common_InputPermissionDenied,FileNotFoundException or DirectoryNotFoundException=>Strings.Common_FileNotFound,TimeoutException=>Strings.Common_Timeout,_=>$"0x{e.HResult:X8}"};throw new DataStorageException(string.Format(Strings.Data_MoveFailed,reason),e);}
         finally{operation.Release();}
-        NotesMoved?.Invoke();active?.StorageNotify();settings.NotifyStorageChanged();OnChanged();
+        active?.StorageNotify();settings.NotifyStorageChanged();OnChanged();
         try{progress?.Report(1);}catch(Exception){ }
     },token);
 }

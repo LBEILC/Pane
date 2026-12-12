@@ -1,0 +1,353 @@
+/* Pane 风格原型：各页面自己的版式。通用组件在 components.css（组件库，目录见 components.html），这里不要再定义通用组件 */
+@import url("components.css");
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  color: var(--text-1);
+  background: #2a2a30;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+
+/* ---------- 壁纸 ---------- */
+
+#wallpaper {
+  position: fixed;
+  inset: 0;
+  background: center / cover no-repeat;
+  background-image: url("wallpapers/dusk.svg");
+}
+
+/* ---------- 启动器 ---------- */
+
+/* 启动器本身是组件 <pane-launcher>（ui/launcher.js、ui/launcher.css），这里只放首页上的位置 */
+#launcher {
+  top: 15vh;
+  left: 50%;
+  translate: -50% 0;
+  transform-origin: 50% 0;
+  z-index: 20;
+}
+
+.group-label {
+  position: relative;
+  z-index: 1;
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--text-3);
+  letter-spacing: 0.02em;
+}
+
+.app-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18), 0 1px 3px rgb(0 0 0 / 0.18);
+}
+.app-icon svg { width: 20px; height: 20px; stroke-width: 1.9; }
+.app-icon.plain {
+  background: var(--fill-control);
+  color: var(--text-2);
+  box-shadow: inset 0 0 0 1px var(--stroke);
+}
+
+.empty-hint {
+  position: relative;
+  z-index: 1;
+  padding: var(--space-6) var(--space-3);
+  text-align: center;
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}
+
+/* 空状态：最近使用 / 已固定 图块 */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
+  gap: 2px;
+}
+.tile {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 10px 4px 8px;
+  border-radius: var(--radius-item);
+  cursor: default;
+}
+.tile .app-icon { width: 40px; height: 40px; border-radius: 11px; }
+.tile .app-icon svg { width: 22px; height: 22px; }
+.tile span {
+  max-width: 100%;
+  font-size: var(--text-xs);
+  color: var(--text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 超级面板 ---------- */
+
+/* 超级面板本身是组件 <pane-super>（ui/super.js、ui/super.css），这里只放首页上的层级和挪位置的过渡 */
+#superpanel {
+  z-index: 35;
+  transition:
+    opacity var(--dur-fast) var(--ease-smooth),
+    transform var(--dur-normal) var(--ease-spring),
+    top var(--dur-normal) var(--ease-glide),
+    visibility 0s;
+}
+
+/* ---------- 剪贴板 ---------- */
+
+#clipboard {
+  top: 28px;
+  right: 28px;
+  width: 372px;
+  height: min(640px, calc(100vh - 130px));
+  display: flex;
+  flex-direction: column;
+  transform-origin: 100% 0;
+  z-index: 15;
+  overflow: hidden;
+}
+
+
+.chips {
+  position: relative;
+  display: flex;
+  gap: 2px;
+  padding: 0 var(--space-4) var(--space-2);
+}
+.chip {
+  position: relative;
+  z-index: 1;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  font-size: var(--text-sm);
+  color: var(--text-2);
+  transition: color var(--dur-fast) var(--ease-smooth);
+}
+.chip:hover { color: var(--text-1); }
+.chip[aria-selected="true"] { color: var(--text-1); font-weight: 600; }
+.chips .sel-hl { border-radius: var(--radius-chip); }
+
+
+/* ---------- 原型参数面板 ---------- */
+
+#settings {
+  top: 28px;
+  left: 28px;
+  width: 300px;
+  max-height: calc(100vh - 130px);
+  display: flex;
+  flex-direction: column;
+  transform-origin: 0 0;
+  z-index: 10;
+  overflow: hidden;
+}
+.settings-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: var(--space-4) var(--space-4) var(--space-3);
+}
+.settings-title { font-family: var(--font-display); font-size: 15px; font-weight: 600; }
+.settings-sub { margin-top: 2px; font-size: var(--text-xs); color: var(--text-3); }
+.settings-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--space-4) var(--space-4);
+  scrollbar-width: none;
+}
+.set-section {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-3);
+  letter-spacing: 0.04em;
+}
+.set-section:first-child { margin-top: 0; }
+.set-row { margin-bottom: var(--space-3); }
+.set-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 6px;
+  font-size: var(--text-sm);
+  color: var(--text-1);
+}
+.set-label .val { font-variant-numeric: tabular-nums; color: var(--text-2); font-size: var(--text-xs); }
+.set-note { margin-top: 4px; font-size: var(--text-xs); color: var(--text-3); line-height: 1.5; }
+
+
+
+.tokens-out {
+  width: 100%;
+  height: 0;
+  margin-top: var(--space-2);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--fill-control);
+  box-shadow: inset 0 0 0 1px var(--stroke);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-2);
+  resize: none;
+  outline: 0;
+  opacity: 0;
+  transition: height var(--dur-normal) var(--ease-glide), padding var(--dur-normal) var(--ease-glide), opacity var(--dur-fast);
+}
+.tokens-out.open { height: 220px; padding: 8px 10px; opacity: 1; }
+
+
+/* ---------- 底部坞 ---------- */
+
+#dock {
+  bottom: 22px;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px;
+  z-index: 30;
+}
+#dock button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  font-size: var(--text-sm);
+  color: var(--text-1);
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease-smooth), transform var(--dur-fast) var(--ease-spring);
+}
+#dock button:hover { background: var(--fill-hover); }
+#dock button:active { transform: scale(0.96); }
+#dock button[aria-pressed="true"] { background: var(--fill-selected); box-shadow: inset 0 0 0 1px var(--stroke); }
+#dock button svg { width: 18px; height: 18px; }
+#dock button kbd { margin-left: 2px; }
+.dock-sep { width: 1px; height: 22px; margin: 0 4px; background: var(--stroke); }
+
+/* ---------- 提示条 ---------- */
+
+#toast {
+  bottom: 92px;
+  left: 50%;
+  translate: -50% 0;
+  padding: 9px 16px;
+  border-radius: var(--radius-chip);
+  font-size: var(--text-sm);
+  z-index: 70;
+  transition: opacity var(--dur-normal) var(--ease-smooth), transform var(--dur-slow) var(--ease-spring);
+}
+#toast[data-open="false"] {
+  opacity: 0;
+  transform: translateY(8px) scale(0.96);
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-smooth), transform var(--dur-fast) var(--ease-smooth);
+}
+
+/* ---------- 手势 ---------- */
+
+#gesture-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 50;
+}
+
+#gesture-hint {
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  min-width: 200px;
+  padding: var(--space-5) var(--space-6) var(--space-4);
+  text-align: center;
+  pointer-events: none;
+  z-index: 60;
+  transition: opacity var(--dur-normal) var(--ease-smooth), transform var(--dur-slow) var(--ease-spring);
+}
+#gesture-hint[data-open="false"] {
+  opacity: 0;
+  transform: scale(var(--enter-scale));
+  transition: opacity var(--dur-normal) var(--ease-smooth), transform var(--dur-normal) var(--ease-smooth);
+}
+.gesture-arrows {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+}
+.gesture-arrows svg {
+  width: 40px;
+  height: 40px;
+  stroke-width: 2.2;
+  color: var(--text-1);
+  animation: arrow-in var(--dur-slow) var(--ease-spring) both;
+}
+@keyframes arrow-in {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: none; }
+}
+.gesture-label {
+  margin-top: var(--space-2);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--text-1);
+}
+#gesture-hint.is-unknown .gesture-label { color: var(--text-3); font-weight: 400; }
+#gesture-hint.is-done { animation: hint-done var(--dur-slow) var(--ease-spring); }
+@keyframes hint-done {
+  40% { transform: scale(1.04); }
+}
+
+/* ---------- 窄屏：参数面板改为覆盖 ---------- */
+
+@media (max-width: 1180px) {
+  #clipboard { top: auto; bottom: 90px; height: min(520px, calc(100vh - 220px)); }
+}
+@media (max-width: 760px) {
+  #settings { left: 16px; right: 16px; width: auto; top: 16px; z-index: 40; }
+  #clipboard { left: 16px; right: 16px; width: auto; }
+  #dock button span { display: none; }
+}
+
+/* 首页演示面板的壁纸选择（不是产品界面） */
+.walls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.wall {
+  aspect-ratio: 16 / 10;
+  border: 0;
+  border-radius: 8px;
+  background: center / cover no-repeat var(--fill-control);
+  box-shadow: inset 0 0 0 1px var(--stroke);
+  font-size: var(--text-xs);
+  color: var(--text-2);
+}
+.wall[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--accent); }

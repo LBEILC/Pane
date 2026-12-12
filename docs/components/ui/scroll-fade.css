@@ -1,0 +1,8 @@
+/* ---------- 滚动区边缘渐隐（2026-11-26 用户定，WinUI：Views/Controls/ScrollFade.cs） ----------
+ * 能滚动的区域不再在边上一刀切：哪一边还有内容没露出来，哪一边最后 24 px 渐隐成透明。
+ * 滚到顶就没有上渐隐、滚到底就没有下渐隐，内容不够长就都没有。
+ * 用法：给滚动元素加 .pane-scroll（二级窗口已有）或 data-fade；状态类由 scroll-fade.js 加。 */
+:root { --fade-edge: 24px; }
+.fade-top { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-edge)); mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-edge)); }
+.fade-bottom { -webkit-mask-image: linear-gradient(to top, transparent 0, #000 var(--fade-edge)); mask-image: linear-gradient(to top, transparent 0, #000 var(--fade-edge)); }
+.fade-top.fade-bottom { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-edge), #000 calc(100% - var(--fade-edge)), transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-edge), #000 calc(100% - var(--fade-edge)), transparent 100%); }

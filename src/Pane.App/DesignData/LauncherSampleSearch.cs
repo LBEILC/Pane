@@ -69,15 +69,17 @@ public sealed class LauncherSampleSearch : ILauncherSearch, ILauncherItemActions
     ];
     static readonly Entry[] Commands =
     [
-        new("锁屏", "suoping", "sp", "命令", "lock"),
-        new("睡眠", "shuimian", "sm", "命令", "moon"),
+        new("锁屏", "suoping", "sp", "命令", "lock", Id: "command:lock"),
+        new("睡眠", "shuimian", "sm", "命令", "moon", Id: "command:sleep"),
         new("重启", "chongqi", "cq", "命令", "restart", Id: "command:restart"),
         new("关机", "guanji", "gj", "命令", "power", Id: "command:shutdown"),
         new("清空回收站", "qingkonghuishouzhan", "qkhsz", "命令", "trash"),
         new("注销", "zhuxiao logoff sign out", "zx", "命令", "logout", Id: "command:logoff"),
-        new("休眠", "xiumian hibernate", "xm", "命令", "moon"),
+        new("休眠", "xiumian hibernate", "xm", "命令", "moon", Id: "command:hibernate"),
         new("打开剪贴板历史", "dakaijiantieban", "dkjtb", "Pane", "clipboard"),
         new("最近文件", "zuijinwenjian recent files", "zjwj", "Pane", "history", Id: "recent-files"),   // PANE-30
+        new("备忘录", "beiwanglu", "bwl", "Pane", "note", Id: "command:memo"),   // 198：只打开
+        new("新建备忘录", "xinjianbeiwanglu new memo", "xjbwl", "Pane", "note-new", Id: "command:memo-new"),   // 198：打开并新建一条
     ];
     // 首页「最近文件」（PANE-30）：演示 5 个，假装一共 12 个；界面按设置决定显示不显示
     static readonly string[] RecentFileNames = ["报价单-2026Q4.xlsx", "需求与范围.md", "报价截图.png", "报价模板", "简历-2026.pdf"];

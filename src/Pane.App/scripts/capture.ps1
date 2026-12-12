@@ -1,4 +1,4 @@
-﻿param([ValidateSet('jit','aot')][string]$Mode='aot',[ValidateSet('Light','Dark','System')][string]$Theme='Dark',[ValidateSet('launcher','clipboard','super','settings','glass','resize','cycle','positions','drag','pointer','gesture','window','all')][string]$Shot='all',[string]$Title='',[switch]$NoShot,[ValidateSet('gdi','dxgi','both','content')][string]$CaptureBackend='gdi')
+﻿param([ValidateSet('jit','aot')][string]$Mode='aot',[ValidateSet('Light','Dark','System')][string]$Theme='Dark',[ValidateSet('launcher','clipboard','super','settings','app-library','glass','resize','cycle','positions','drag','pointer','gesture','window','all')][string]$Shot='all',[string]$Title='',[switch]$NoShot,[ValidateSet('gdi','dxgi','both','content')][string]$CaptureBackend='gdi')
 . "$PSScriptRoot/common.ps1"
 . "$PSScriptRoot/capture-native.ps1"
 . "$PSScriptRoot/capture-functions.ps1"
@@ -16,8 +16,8 @@ $settings=@{PANE_THEME=$Theme;PANE_WALLPAPER=$(if($NoShot -or $contentOnly){''}e
 function Send-Demo([string]$command,[string]$ack,[string]$text=''){Send-Control $process $prefix $command $ack $text 90}
 function Panel-Window([string]$title) {
     $found=@([Observe009]::Windows($process.Id)|Where-Object {[Observe009]::Title($_)-eq $title -and [Observe009]::IsWindowVisible($_)})
-    # 双 HWND 宿主中，非分层窗口是内容边界；它与面板的可见圆角一致。
-    $found=@($found|Where-Object {([Observe009]::GetWindowLong($_,-20)-band 0x80000)-eq 0})
+    # 双 HWND 都可能分层，只有玻璃视觉窗带 WS_EX_TRANSPARENT，让输入穿透。
+    $found=@($found|Where-Object {([Observe009]::GetWindowLong($_,-20)-band 0x20)-eq 0})
     if($found.Count-ne 1){throw "无法按 PID 唯一找到 $title 内容窗口"}
     $found[0]
 }
@@ -25,17 +25,17 @@ function Panel-Window([string]$title) {
 # 0x213 = SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOOWNERZORDER。
 function Raise-All {
     $mine=@([Observe009]::Windows($process.Id)|Where-Object {$_-ne $back -and [Observe009]::IsWindowVisible($_)})
-    $layered=@($mine|Where-Object {([Observe009]::GetWindowLong($_,-20)-band 0x80000)-ne 0})
-    $plain=@($mine|Where-Object {([Observe009]::GetWindowLong($_,-20)-band 0x80000)-eq 0})
-    foreach($w in $layered+$plain){[void][Z]::SetWindowPos($w,[IntPtr](-1),0,0,0,0,0x13)}
-    foreach($w in $plain){
+    $visual=@($mine|Where-Object {([Observe009]::GetWindowLong($_,-20)-band 0x20)-ne 0})
+    $content=@($mine|Where-Object {([Observe009]::GetWindowLong($_,-20)-band 0x20)-eq 0})
+    foreach($w in $visual+$content){[void][Z]::SetWindowPos($w,[IntPtr](-1),0,0,0,0,0x13)}
+    foreach($w in $content){
         $owner=[Z]::GetWindow($w,4)
-        if($owner -in $layered){
+        if($owner -in $visual){
             if(![Z]::SetWindowPos($owner,$w,0,0,0,0,0x213)){throw '无法将视觉窗放到内容窗正下方'}
         }
     }
-    if($layered.Count){
-        if(![Z]::SetWindowPos($back,$layered[0],0,0,0,0,0x213)){throw '无法将背景放到视觉窗下方'}
+    if($visual.Count){
+        if(![Z]::SetWindowPos($back,$visual[0],0,0,0,0,0x213)){throw '无法将背景放到视觉窗下方'}
     }
 }
 function Capture-Panel([string]$title,[string]$suffix) {
@@ -71,7 +71,7 @@ try {
     $saved=Get-Content -LiteralPath "$prefix-data/settings.json" -Raw | ConvertFrom-Json
     $effectiveTheme=if(([IO.File]::ReadAllText("$prefix.ready"))-match 'theme=Dark'){'Dark'}else{'Light'}
     $defaults=if($effectiveTheme-eq 'Dark'){$saved.General.GlassDark}else{$saved.General.GlassLight}
-    $titles=@{launcher='启动器';clipboard='剪贴板';super='超级面板';settings='设置'}
+    $titles=@{launcher='启动器';clipboard='剪贴板';super='超级面板';settings='设置';'app-library'='应用库'}
     if($Shot-in @('all','drag')){
         Send-Demo 'show-launcher' 'shown-launcher'
         Send-Demo 'drag' 'dragged' '300,200'
@@ -118,7 +118,7 @@ try {
     }
     # 二级窗口（设计加，2026-11-09）：PANE_DESIGN_OPEN 打开的窗口，按标题拍，如 -Shot window -Title 分词
     if($Shot-eq 'window'){Start-Sleep -Milliseconds 1500;Capture-Panel $Title 'window'}
-    foreach($panel in @('launcher','clipboard','super','settings')){
+    foreach($panel in @('launcher','clipboard','super','settings','app-library')){
         if($Shot-in @('all',$panel)){$point=if($panel-eq 'super'){"$($bounds.Right-40),$($bounds.Bottom-40)"}else{''};Send-Demo "show-$panel" "shown-$panel" $point;Capture-Panel $titles[$panel] $panel;Send-Demo 'hide' 'hidden'}
     }
     if($Shot-in @('all','glass')){

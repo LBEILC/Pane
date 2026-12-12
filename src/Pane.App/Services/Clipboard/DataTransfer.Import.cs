@@ -39,7 +39,7 @@ internal sealed partial class DataStorage
             foreach(var item in files){
                 var row=item!.AsObject();string target=row["target"]!.GetValue<string>();
                 if(row["source"] is {} source){Directory.CreateDirectory(Path.GetDirectoryName(target)!);CopyDurable(source.GetValue<string>(),target+".import-tmp");
-                    if(Path.GetFileName(target)==Memo.NoteDisk.Index)File.SetAttributes(target+".import-tmp",FileAttributes.Hidden);
+                    if(Path.GetFileName(target)==Pane.Services.Memo.NoteDisk.Index)File.SetAttributes(target+".import-tmp",FileAttributes.Hidden);
                     File.Move(target+".import-tmp",target,true);}
                 else File.Delete(target);
                 ImportStep?.Invoke("applied-file");
@@ -89,7 +89,11 @@ internal sealed partial class DataStorage
             string target=LocalFile(data,name);JsonNode value=JsonNode.Parse(File.ReadAllText(source))??throw Invalid();
             if(name=="settings/settings.json"){
                 var imported=value.AsObject();LocalSettingsFields.Apply(imported,local);
-                var model=JsonSerializer.Deserialize(imported.ToJsonString(),SettingsJson.Default.PaneSettings)??throw Invalid();SettingsStore.Validate(model);finalSettings=imported;
+                var model=JsonSerializer.Deserialize(imported.ToJsonString(),SettingsJson.Default.PaneSettings)??throw Invalid();
+                var migrated=SettingsStore.MigrateIncomingTranslation(model, (bool?)local?["Modules"]?["translation"]);
+                if (!ReferenceEquals(model, migrated))
+                    imported["Modules"]=JsonSerializer.SerializeToNode(migrated.Modules!,SettingsJson.Default.DictionaryStringBoolean);
+                SettingsStore.Validate(migrated);finalSettings=imported;
             }else if(options["merge"]!.GetValue<bool>()&&name=="usage/launcher-usage.json"){
                 var current=File.Exists(target)?ReadObject(target):new JsonObject();
                 foreach(var pair in value.AsObject()){

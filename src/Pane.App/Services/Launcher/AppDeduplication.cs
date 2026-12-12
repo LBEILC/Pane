@@ -2,7 +2,10 @@ using System.Security.Cryptography;
 using System.Text;
 namespace Pane.Services.Launcher;
 
-internal sealed record CatalogEntry(string Name,string Id,string Target,string Args,string Parsing,int Source,string LegacyId,string IconResource,int IconIndex);
+internal sealed record CatalogEntry(string Name,string Id,string Target,string Args,string Parsing,int Source,string LegacyId,string IconResource,int IconIndex)
+{
+    internal string? StartMenuFolder { get; init; }
+}
 internal sealed record CatalogGroup(CatalogEntry[] Rows,string StableId,string[] MergedIds);
 internal sealed record CatalogEvidence(string Name,string Key,string[] Names,string Resource,int ResourceIndex,int Width,int Height,bool Direct);
 [System.Text.Json.Serialization.JsonSerializable(typeof(List<CatalogEvidence>))]

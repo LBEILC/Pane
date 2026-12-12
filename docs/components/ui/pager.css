@@ -1,0 +1,9 @@
+/* 页码点：每个点 14 × 16 的点击区、中间 6 的圆点（text-3 半透明）；当前页的点 text-1，滑过去。WinUI：Views/Controls/PanePager */
+.pager { display: flex; justify-content: center; height: 16px; }
+.pager-in { position: relative; display: flex; }
+.pager[hidden] { display: none; }
+.pager button { display: grid; place-items: center; width: 14px; height: 16px; padding: 0; border: 0; background: none; cursor: default; }
+.pager button i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); opacity: 0.5; transition: opacity var(--dur-fast) var(--ease-smooth); }
+.pager button:hover i { opacity: 0.9; }
+.pager-cur { position: absolute; top: 5px; left: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--text-1); pointer-events: none;
+  transition: transform var(--dur-normal) var(--ease-glide); }

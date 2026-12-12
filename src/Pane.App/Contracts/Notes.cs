@@ -29,7 +29,7 @@ public sealed record NoteTag(string Name, int? Color);
 public sealed record NoteMatch(Note Note, IReadOnlyList<TextSpan>? TitleHighlights, string Snippet, IReadOnlyList<TextSpan>? SnippetHighlights);
 
 /// <summary>
-/// 备忘录存储：每条一个 .md 文件（只有正文），放在「大文件位置」下的 备忘录 文件夹，固定、时间等记在同目录的隐藏索引里。
+/// 备忘录存储：每条一个 .md 文件（只有正文），放在备忘录文件夹（198 起单独选，见 IMemoLocation；默认 &lt;数据目录&gt;\备忘录），固定、时间等记在同目录的隐藏索引里。
 /// 方法都可以在界面线程调用：读的直接返回内存里的；写盘放后台、不阻塞。
 /// </summary>
 public interface INoteStore
@@ -66,7 +66,8 @@ public interface INoteStore
     void SetTags(string id, IReadOnlyList<string> tags) { }
 
     /// <summary>
-    /// 新建一个标签定义（选标签时「从剪贴板标签添加」：同名同色复制过来；「新建标签「xx」」：Color = null）。
+    /// 新建一个标签定义（选标签时「从剪贴板标签添加」：同名同色复制过来；「新建标签「xx」」：Color = null；
+    /// 设置 → 备忘录 →「标签」的「新建标签」也走这里，198）。
     /// 已有同名（不分大小写）时什么也不做、返回已有的那个；名字为空或超过 30 字抛 ArgumentException（Message 给用户看）。
     /// </summary>
     NoteTag CreateTag(string name, int? color) => new(name, color);
@@ -89,7 +90,7 @@ public interface INoteStore
     /// </summary>
     IReadOnlyList<NoteMatch> Search(string query, int max);
 
-    /// <summary>文件夹的完整路径（设置里显示、「打开文件夹」用）。</summary>
+    /// <summary>当前备忘录文件夹的完整路径（设置里显示、「打开文件夹」用）；搬迁后变成新文件夹（198）。</summary>
     string Folder { get; }
 
     /// <summary>重新扫描文件夹（打开窗口时调）：外部改过、新加、删掉的文件对上之后发 Changed。在后台做，不阻塞。</summary>

@@ -5,7 +5,10 @@ import http.client
 import json
 import os
 from pathlib import Path
+import queue
 import re
+import shutil
+import stat
 import socket
 import subprocess
 import tempfile
@@ -29,12 +32,50 @@ def process(args, **kwargs):
     try:
         yield child
     finally:
-        if child.poll() is None:
-            child.terminate()
-        child.wait(timeout=10)
-        for stream in (child.stdin, child.stdout):
-            if stream:
-                stream.close()
+        try:
+            if child.poll() is None:
+                # 浏览器的渲染进程也可能占用本次配置目录。
+                try:
+                    subprocess.run(["taskkill.exe", "/pid", str(child.pid), "/t", "/f"],
+                                   capture_output=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+                except subprocess.TimeoutExpired:
+                    pass
+                if child.poll() is None:
+                    child.kill()
+            child.wait(timeout=10)
+        finally:
+            for stream in (child.stdin, child.stdout):
+                if stream:
+                    stream.close()
+
+
+@contextlib.contextmanager
+def mobile_directory():
+    parent = Path(tempfile.gettempdir()).absolute()
+    folder = Path(tempfile.mkdtemp(prefix="pane-mobile-", dir=parent))
+    def remove_readonly(function, path, error):
+        attributes = os.lstat(path).st_file_attributes
+        if not attributes & stat.FILE_ATTRIBUTE_READONLY or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise error[1]
+        os.chmod(path, stat.S_IWRITE)
+        function(path)
+
+    try:
+        yield folder
+    finally:
+        if folder.parent != parent or not folder.name.startswith("pane-mobile-"):
+            raise ValueError("临时清理路径无效")
+        for attempt in range(13):
+            try:
+                for path in (folder, *folder.parents):
+                    if path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                        raise ValueError("临时路径包含重解析点")
+                shutil.rmtree(folder, onerror=remove_readonly)
+                break
+            except OSError:
+                if attempt == 12:
+                    raise
+                time.sleep(0.2)
 
 
 def run(opts, folder, stack):
@@ -81,8 +122,24 @@ def run(opts, folder, stack):
         [str(HERE/"bin/Debug/net10.0-windows/Pane.Cloud.Tests.exe"),"--mobile-peer",str(backend),
          str(folder/"pc"),str(ROOT/"tests/cloud-vectors"),opts.kind],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8"))
+    replies = queue.Queue()
+    def read_replies():
+        for value in client.stdout:
+            replies.put(value.strip())
+        replies.put(None)
+    threading.Thread(target=read_replies, daemon=True).start()
+
+    def peer_reply():
+        try:
+            value = replies.get(timeout=30)
+        except queue.Empty as error:
+            raise TimeoutError("Windows 对端响应超时") from error
+        if value is None:
+            raise RuntimeError("Windows 对端已退出")
+        return value
+
     def line(expected):
-        actual = client.stdout.readline().strip()
+        actual = peer_reply()
         if actual != expected:
             raise RuntimeError(f"Windows 夹具预期 {expected}，收到 {actual!r}")
     def send(value):
@@ -148,9 +205,7 @@ def run(opts, folder, stack):
                     if "receivedMs" in req:
                         print(f"电脑文字和图片到达用时 ≤ {req['receivedMs']}ms",flush=True)
                     send(json.dumps(req))
-                    answer = client.stdout.readline()
-                    if not answer:
-                        raise RuntimeError("Windows 对端已退出")
+                    answer = peer_reply()
                     if req["action"] == "conflict":
                         disconnected.clear()
                     self.respond(answer.encode())
@@ -221,7 +276,7 @@ def run(opts, folder, stack):
     if expected - seen:
         raise RuntimeError("缺少协议证据 " + str(expected - seen))
     send('{"action":"quit"}')
-    count = json.loads(client.stdout.readline())["checks"]
+    count = json.loads(peer_reply())["checks"]
     if client.wait(timeout=10):
         raise RuntimeError("Windows 对端未正常退出")
     print(f"PASS Windows assertions={count}, HTTP assertions={len(expected)}, elapsed={time.monotonic()-start:.2f}s")
@@ -239,6 +294,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.kind == "web" and not args.browser:
         parser.error("网页验收需要 --browser 指定 headless shell")
-    with tempfile.TemporaryDirectory(prefix="pane-mobile-") as temp, contextlib.ExitStack() as resources:
-        run(args,Path(temp),resources)
+    with mobile_directory() as folder, contextlib.ExitStack() as resources:
+        run(args,folder,resources)
     print("临时库、图片目录和测试进程已清理")

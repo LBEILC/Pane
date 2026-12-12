@@ -1,9 +1,24 @@
+#define NOMINMAX
+#include <windows.h>
+// 隐藏桌面也支持完全跳过系统注册；保留原来的真冲突测试供显式运行。
+namespace {
+bool skipGlobalKeys = false;
+BOOL TestRegisterHotKey(HWND hwnd, int id, UINT mods, UINT key) {
+    return skipGlobalKeys ? TRUE : RegisterHotKey(hwnd, id, mods, key);
+}
+BOOL TestUnregisterHotKey(HWND hwnd, int id) {
+    return skipGlobalKeys ? TRUE : UnregisterHotKey(hwnd, id);
+}
+}
+#define RegisterHotKey TestRegisterHotKey
+#define UnregisterHotKey TestUnregisterHotKey
 #include "../../src/Pane.Native/FolderJump.cpp"
 #include <commdlg.h>
 #include <fstream>
 #include <iostream>
 #include <atomic>
 #include <filesystem>
+#include "TestTempDirectory.h"
 
 namespace {
 int assertions=0,failures=0;
@@ -151,12 +166,28 @@ int autoRequests=0,autoJumps=0,menus=0;
 std::vector<Entry> fixtureExplorers;
 Service* automaticService=nullptr;
 bool changeBeforeJump=false;
+bool slowDialog=false;
+std::atomic<int> delayedReads=0;
+LRESULT CALLBACK SlowFilenameRead(int code,WPARAM w,LPARAM l){
+    if(code==HC_ACTION){
+        auto message=reinterpret_cast<const CWPSTRUCT*>(l);
+        if(message->message==WM_GETTEXT&&Class(message->hwnd)==L"Edit"){
+            ++delayedReads;
+            Sleep(120);
+        }
+    }
+    return CallNextHookEx(nullptr,code,w,l);
+}
 void __stdcall AutomaticTrigger(HWND window,int command,int,int){
     if(command==3){
         ++autoRequests;
         if(changeBeforeJump){DWORD_PTR result=0;Send(Filename(window),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"user-input.txt"),result);}
         auto entries=Select(fixtureExplorers,[](const auto& path){return PathIsDirectoryW(path.c_str())!=FALSE;});
+        // 只让本夹具对话框的 UI 线程慢读，覆盖 Shell 枚举目录时的短暂繁忙。
+        DWORD dialogThread=slowDialog?GetWindowThreadProcessId(window,nullptr):0;
+        HHOOK delay=dialogThread?SetWindowsHookExW(WH_CALLWNDPROC,SlowFilenameRead,nullptr,dialogThread):nullptr;
         if(!entries.empty()&&automaticService->AutomaticTo(window,entries.front().path.c_str()))++autoJumps;
+        if(delay)UnhookWindowsHookEx(delay);
     }else if(command==2)++menus;
 }
 void Lifecycle(){
@@ -182,9 +213,11 @@ void Lifecycle(){
     config.enabled=false;service.Apply(config);
     bool custom=RegisterKey(46,{MOD_ALT,'J'});Check(custom,"real Alt J registration");if(custom)UnregisterHotKey(nullptr,46);
 }
-void AutomaticDialog(int mode,const std::wstring& start,const std::wstring& target){
+void AutomaticDialog(int mode,const std::wstring& start,const std::wstring& target,bool slow=false){
     // 5/6 验证另存为预填与延迟出现；2/7 在捕获初始值后模拟用户修改。
     bool legacy=mode==9, early=mode>=8, save=mode>=5&&!early;changeBeforeJump=mode==2||mode==7;
+    slowDialog=slow;delayedReads=0;
+    {std::lock_guard<std::mutex> lock(folderMutex);observed.clear();}
     fileOk=0;overwrite=0;HRESULT shown=E_ABORT;
     autoRequests=autoJumps=menus=0;fixtureExplorers.clear();
     if(mode!=1){fixtureExplorers.push_back({H(1),start,L"",false,1});fixtureExplorers.push_back({H(2),target,L"",false,2});}
@@ -200,7 +233,16 @@ void AutomaticDialog(int mode,const std::wstring& start,const std::wstring& targ
         if(!early)Sleep(500);
         found=true;auto edit=Filename(window);DWORD_PTR result=0;
         if(!save&&!early)Send(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L""),result);
-        std::wstring initialText;Check(ReadFilename(edit,initialText),"fixture reads initial displayed filename");
+        // Shell 可能在 Show 初始化期间替换编辑框；取得可读的初值后再把窗口交给服务。
+        std::wstring initialText;
+        auto readDeadline=GetTickCount64()+2000;
+        bool readable=false;
+        do {
+            edit=Filename(window);
+            if(edit && ReadFilename(edit,initialText)){readable=true;break;}
+            Sleep(20);
+        } while(GetTickCount64()<readDeadline);
+        Check(readable,"fixture reads initial displayed filename");
         if(save)Check(!initialText.empty(),"save fixture starts with prefilled filename");
         Service service(AutomaticTrigger);service.foreground=FixtureForeground;fixtureForeground=window;
         automaticService=&service;
@@ -212,6 +254,19 @@ void AutomaticDialog(int mode,const std::wstring& start,const std::wstring& targ
             ShowWindow(edit,SW_SHOW);service.TryPending();
         }else service.Apply(config);
         while(service.pending){Sleep(40);service.TryPending();}
+        if(!legacy&&autoJumps==1){
+            // 新式对话框会异步切换 Shell 视图，等本次目标目录和控件到位后再模拟返回、改键。
+            auto deadline=GetTickCount64()+2000;
+            bool ready=false;
+            do{
+                bool atTarget;
+                {std::lock_guard<std::mutex> lock(folderMutex);atTarget=Key(observed)==Key(target);}
+                ready=atTarget&&Filename(window)==edit&&ViewReady(window);
+                if(ready)break;
+                Sleep(20);
+            }while(GetTickCount64()<deadline);
+            Check(ready,"target folder and its controls ready before foreground return");
+        }
         fixtureForeground=nullptr;service.Foreground(nullptr);fixtureForeground=window;service.Foreground(window);
         repeats=autoJumps;
         config.jump={MOD_ALT,'J'};service.Apply(config);
@@ -238,6 +293,8 @@ void AutomaticDialog(int mode,const std::wstring& start,const std::wstring& targ
         if(save&&SUCCEEDED(shown)){std::ofstream file(std::filesystem::path(target)/L"unexpected-auto-save.txt");file<<"unexpected";}}
     }
     driver.join();Check(found,"automatic real dialog recognized");
+    if(slow)Check(delayedReads>0,"automatic read encountered busy dialog thread");
+    slowDialog=false;
     Check(autoRequests==(mode==4?0:1),"automatic request reaches Explorer substitute when initial text captured");
     Check(autoJumps==(mode==1||mode==2||mode==4||mode==7?0:1)&&repeats==autoJumps,"new dialog jumps once and never on return");
     Check(navigated==(mode==0||mode==3||mode==5||mode==6||early),"automatic selects most recently activated fixture folder");
@@ -331,30 +388,37 @@ void Idle(){
 #include "DialogSearch107.h"
 }
 #include "../../src/Pane.Native/ProcessErrorMode.h"
-int wmain(int argc,wchar_t** argv){
+int wmain(int argc,wchar_t** argv) try {
     pane::diagnostics::Initialize();
+    if(argc>2 && wcscmp(argv[argc-1],L"--no-global-hotkeys")==0){skipGlobalKeys=true;--argc;}
 
     if(argc!=2&&argc!=3)return 2;wchar_t desktop[256]{};DWORD needed=0;
     if(!GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()),UOI_NAME,desktop,sizeof(desktop),&needed)||wcsncmp(desktop,L"Pane027-",8)!=0)return 2;
     logFile.open(argv[1]);Apartment apartment;
     if(argc==3&&std::wstring(argv[2])==L"--148"){
-        auto root=std::filesystem::temp_directory_path()/(L"Pane148-"+std::to_wstring(GetCurrentProcessId()));
+        TestTempDirectory fixture(L"Pane148-");
+        auto root=fixture.path();
         auto target=root/L"target";std::filesystem::create_directories(target);
         RealDialog(5,root.wstring(),target.wstring());
-        std::filesystem::remove(target);std::filesystem::remove(root);
+        fixture.Clean();
         logFile<<"assertions="<<assertions<<" failures="<<failures<<std::endl;return failures?1:0;
     }
     if(argc==3)return std::wstring(argv[2])==L"--107"?SearchSuite():std::wstring(argv[2])==L"--125"?MetadataSuite():2;
     Policy();
-    wchar_t temp[MAX_PATH]{};GetTempPathW(MAX_PATH,temp);auto root=std::wstring(temp)+L"Pane038-"+std::to_wstring(GetCurrentProcessId());auto target=root+L"\\目标目录";
-    CreateDirectoryW(root.c_str(),nullptr);CreateDirectoryW(target.c_str(),nullptr);
+    TestTempDirectory fixture(L"Pane038-");
+    auto root=fixture.path().wstring();auto target=root+L"\\目标目录";
+    CreateDirectoryW(target.c_str(),nullptr);
     for(int kind=0;kind<8;kind++)RealDialog(kind,root,target);
     Check(!PaneFolderJumpTo(nullptr,target.c_str()),"closed dialog ignored");
-    Lifecycle();for(int mode=0;mode<8;mode++)AutomaticDialog(mode,root,target);DelayedRecognition(root);Conflict(root);Idle();
+    Lifecycle();for(int mode=0;mode<8;mode++)AutomaticDialog(mode,root,target);DelayedRecognition(root);if(!skipGlobalKeys)Conflict(root);Idle();
     auto busy=std::filesystem::path(root)/L"busy";std::filesystem::create_directory(busy);
     for(int i=0;i<1200;++i)std::ofstream(busy/std::to_wstring(i));
     for(auto& start:std::vector<std::wstring>{root,busy.wstring()})
         for(int i=0;i<20;++i){AutomaticDialog(8,start,target);AutomaticDialog(9,start,target);}
-    std::filesystem::remove_all(busy);RemoveDirectoryW(target.c_str());RemoveDirectoryW(root.c_str());
+    AutomaticDialog(8,busy.wstring(),target,true);
+    fixture.Clean();
     logFile<<"assertions="<<assertions<<" failures="<<failures<<std::endl;return failures?1:0;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "%s\n", error.what());
+    return 1;
 }

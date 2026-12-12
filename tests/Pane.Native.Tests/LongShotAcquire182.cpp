@@ -1,4 +1,5 @@
 #include "../../src/Pane.Native/ScreenshotLongShotAcquire.h"
+#include "../../src/Pane.Native/ScreenshotLongShotBorderPixels.h"
 #include <cstdio>
 #include <vector>
 
@@ -46,6 +47,16 @@ int main() {
         && print(0xff000000,true,true) && pixels[1]==0xff000000
         && !print(0xff000000,true,false);
     std::fprintf(printed?stdout:stderr,"%s PrintWindow BGRA cases\n",printed?"PASS 5":"FAIL");
-    ok=ok && printed;
+    // 初始化为不透明，核对整块选区每个像素（含固定区），并确认四条框都有可见墨迹。
+    bool border=true;
+    for (int t : {2,3,4}) for (bool horizontal : {false,true}) {
+        constexpr int w=80,h=60;
+        std::vector<DWORD> canvas(w*h,0xffffffffu);
+        pane::longshot::drawBorderPixels(canvas.data(),w,h,t,6,12,10,horizontal,0x123456);
+        for (int y=t;y<h-t;y++) for (int x=t;x<w-t;x++) border &= canvas[y*w+x]==0;
+        for (int index : {w/2,(h-1)*w+w/2,(h/2)*w,(h/2)*w+w-1}) border &= canvas[index]==0xff123456u;
+    }
+    std::fprintf(border?stdout:stderr,"%s border pixel cases\n",border?"PASS 6":"FAIL");
+    ok=ok && printed && border;
     return ok?0:1;
 }

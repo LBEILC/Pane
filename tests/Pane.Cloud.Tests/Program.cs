@@ -67,7 +67,12 @@ internal static partial class Program
         internal void Expect(string verb,string path,Func<HttpRequestMessage,JsonObject,HttpResponseMessage> reply) => Steps.Enqueue((verb,path,reply));
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken ct)
         {
-            Calls++;
+            Interlocked.Increment(ref Calls);
+            if (AiManagementReply(req.RequestUri!.AbsolutePath) is {} management)
+            {
+                Check(req.Method == HttpMethod.Get && req.Headers.Authorization != null, "钱包与目录使用账号会话");
+                return management;
+            }
             var step=Steps.Dequeue();
             Check(req.Method.Method==step.Verb && req.RequestUri!.AbsolutePath=="/api/v1/"+step.Path,"request "+step.Path);
             Check(req.Headers.GetValues("X-Pane-Client").Single()=="pane/0.1.110","version");
@@ -83,6 +88,24 @@ internal static partial class Program
     }
     static HttpResponseMessage Json(JsonNode node,int status=200) => new((HttpStatusCode)status){Content=new StringContent(node.ToJsonString())};
     static HttpResponseMessage Empty() => new(HttpStatusCode.NoContent);
+    static HttpResponseMessage? AiManagementReply(string path) => path switch
+    {
+        "/api/v1/ai/wallet" => Json(new JsonObject { ["total_available_micro"] = 12345 }),
+        "/api/v1/ai/models" => Json(new JsonObject { ["models"] = new JsonArray() }),
+        _ => null
+    };
+
+    static async Task WaitForWallet(IAiCloud cloud)
+    {
+        var refreshed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Changed(object? sender, EventArgs args)
+        {
+            if (cloud.Wallet?.TotalAvailableMicro == 12345) refreshed.TrySetResult();
+        }
+        cloud.Changed += Changed;
+        try { Changed(null, EventArgs.Empty); await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+        finally { cloud.Changed -= Changed; }
+    }
     static readonly JsonObject Me=JsonNode.Parse("""
         {"id":"u_test","email":"demo@example.com","nickname":"演示","created_at":1,"badges":[],
          "devices":{"count":1,"limit":5},"recovery":null,"avatar":{"etag":"\"avatar1\""},
@@ -159,6 +182,8 @@ internal static partial class Program
         Check(File.ReadAllBytes(account.Profile!.AvatarPath!).SequenceEqual(new byte[]{1,2,3}),"avatar stored");
         var key=(string)Session()["key"]!;
         Check((string?)Session()["token"]==token && (string?)Session()["id"]=="u_test" && secrets.Read(Path.GetFileName(Directory.GetFiles(Path.Combine(root,"cloud"),"device-*.dpapi").Single()))==device,"DPAPI roundtrip");
+        var firstAiCloud = module.AiCloud!;
+        await WaitForWallet(firstAiCloud);
         int before = fake.Calls;
         await module.Sync.SyncNowAsync(default);
         Check(fake.Calls == before,"登录后同步关闭零调用");
@@ -169,6 +194,18 @@ internal static partial class Program
         Check((await account.SetFounderPublicAsync(true,default)).Ok && account.Profile!.Badges.Single() is {Public:true,Hidden:true},"铭牌");
         fake.Expect("GET","member/group",(r,b)=>Json(JsonNode.Parse("""{"number":"100000000","code":"K7M2-9QXA","url":null}""")!));
         Check((await account.GetMemberGroupAsync(default)).Value == new CloudMemberGroup("100000000",null,"K7M2-9QXA"),"群资料");
+        // 2026-12-11 年卡限时价：list_price + sale_ends_at 两项可选；缺一项或类型不对都当没打折，不影响其他套餐解析
+        fake.Expect("GET","plans",(r,b)=>Json(JsonNode.Parse("""
+            {"plans":[{"id":"pane_month","tier":"month","name":"月卡","price":"9.90","days":31,"quota_bytes":1073741824},
+              {"id":"pane_year_sale","tier":"year","name":"年卡","price":"49.90","days":366,"quota_bytes":2147483648,"list_price":"69.90","sale_ends_at":1798214400},
+              {"id":"pane_life","tier":"lifetime","name":"永久","price":"299.00","days":0,"quota_bytes":2147483648,"list_price":299,"sale_ends_at":"soon"}],
+             "trial":{"days":7,"quota_bytes":209715200},"founder":{"total":100,"remaining":93}}
+            """)!));
+        var plans=(await account.GetPlansAsync(default)).Value!.Plans;
+        Check(plans[1] is {Id:"pane_year_sale",Price:"49.90",ListPrice:"69.90"} && plans[1].SaleEndsAt==DateTimeOffset.FromUnixTimeSeconds(1798214400)
+            && plans[1].OnSale(DateTimeOffset.FromUnixTimeSeconds(1798214399)) && !plans[1].OnSale(DateTimeOffset.FromUnixTimeSeconds(1798214400)),"限时价字段与到点判断");
+        Check(plans[0] is {ListPrice:null,SaleEndsAt:null} && !plans[0].OnSale(DateTimeOffset.UnixEpoch)
+            && plans[2] is {ListPrice:null,SaleEndsAt:null,Price:"299.00"},"无限时价或字段类型不对时当没打折");
         foreach(var err in new[]{"subscription_required","not_configured","not_founder"})
         {
             bool founder=err=="not_founder";
@@ -206,6 +243,8 @@ internal static partial class Program
         fake.Expect("GET","me",(req,b)=>Json(new JsonObject{["error"]="unauthorized"},401));
         Check((await account.RefreshAsync(default)).Error=="unauthorized" && account.State==AccountState.NeedsSignIn &&
             account.LastEmail==email && (string?)Session()["key"]==key && Session()["token"]==null,"expired session");
+        Check(firstAiCloud != module.AiCloud && firstAiCloud.Wallet == null &&
+            (await firstAiCloud.GetKeysAsync(default)).Error == "unauthorized","换会话后清除旧账号引用");
 
         newPassword="reset-password";
         void Reset(bool fresh)
@@ -234,6 +273,13 @@ internal static partial class Program
         const string guid="059f448e-d365-4300-937d-3eb219dabb34";
         Check(TrialHardware.Hash(guid)==Encode(SHA256.HashData(Encoding.UTF8.GetBytes("pane-trial-v1:"+guid))) && TrialHardware.Hash("03000200-0400-0500-0006-000700080009")==null,"hardware digest");
 
+        fake.Expect("POST","orders",(req,b)=>
+        {
+            Check((string?)b["plan_id"]=="sample_traffic","流量商品使用服务端档位 ID");
+            return Json(new JsonObject { ["order_no"]="sample-order", ["amount"]="1.00" });
+        });
+        Check((await account.CreateOrderAsync("sample_traffic",default)).Value is { PlanId:"sample_traffic", Status:CloudOrderStatus.Pending },
+            "模拟流量包订单");
         void Order()=>fake.Expect("GET","orders/o",(req,b)=>Json(JsonNode.Parse("""{"order_no":"o","plan_id":"pane_year","status":"paid","amount":"69.90","created_at":1,"paid_at":2}""")!));
         Order();fake.Expect("GET","me",(req,b)=>Json(Me));Order();
         Check((await account.GetOrderAsync("o",default)).Value?.Status==CloudOrderStatus.Paid && (await account.GetOrderAsync("o",default)).Ok,"refresh once when paid");
@@ -261,6 +307,7 @@ internal static partial class Program
         fake.Expect("POST","auth/login",(r,b)=>SessionReply());
         Avatar(true);
         Check((await account.RemoveDeviceAndSignInAsync("other",default)).Ok,"重设后继续登录");
+        var oldAiCloud = module.AiCloud!;
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         fake.BlockNext = started;
         fake.Expect("GET","me",(req,b)=>throw new Exception("request should be cancelled"));
@@ -271,9 +318,14 @@ internal static partial class Program
         Check(module.Account==null && Session()["token"]!=null && Session()["key"]!=null && fake.Steps.Count==0,"disabled preserves session");
         int calls=fake.Calls;
         try { await account.RefreshAsync(default); throw new Exception("stale service"); } catch(OperationCanceledException){}
+        Check(module.AiCloud == null && oldAiCloud.Wallet == null &&
+            (await oldAiCloud.RefreshAsync(default)).Error == "unauthorized" &&
+            (await oldAiCloud.GetKeysAsync(default)).Error == "unauthorized", "云停用后模块与旧引用");
         Check(fake.Calls==calls,"disabled zero calls");
         await host.ApplyAsync(host.Preview("cloud",true),default);
-        Check(module.Account is { State:AccountState.SignedIn, HasLocalKey:true, Profile.Email:email } && fake.Calls==calls,"resume offline");
+        await WaitForWallet(module.AiCloud!);
+        Check(module.Account is { State:AccountState.SignedIn, HasLocalKey:true, Profile.Email:email } &&
+            fake.Calls == calls + 2 && module.AiCloud != oldAiCloud,"恢复登录状态只刷新一次钱包和目录");
         await host.ApplyAsync(host.Preview("cloud",false),default);
         Console.WriteLine($"HTTP calls={calls}, disabled=0, signed-out idle=0");
     }
@@ -319,11 +371,29 @@ internal static partial class Program
             LoadLegacy(lowercase);
             Check(sync.Options.ExcludedApps!.SequenceEqual(lowercase) && store.Current.RemoteAppExclusionMigrated, "忽略大小写去重并保留原拼写");
         }
-        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        finally { TestTemp.Delete(root, "Pane-152-"); }
     }
 
     static async Task Main(string[] args)
     {
+        try { await RunTests(args); }
+        catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    }
+    static async Task RunTests(string[] args)
+    {
+        if (args is ["--live-187",var binary187,var plans187]) { await Live(binary187,plans187,files187:true); return; }
+        if (args is ["--signed-peer-187",var signedDir]) { await SignedPeer187(signedDir); return; }
+        if (args is ["--peer-187",var lanRoot,var lanScenario]) { await LanPeer187(lanRoot,lanScenario); return; }
+        if (args is ["--tls-187"]) { await LanTests187(); return; }
+        if (args is ["--store-187"]) { await FileStore187(); return; }
+        if (args is ["--relay-187"]) { await RelayTests187(); return; }
+        if (args is ["--discovery-187"]) { await CompareDiscovery187(); return; }
+        if (args is ["--generate-187"]) { await FileVectors(Path.GetFullPath("tests/cloud-vectors/files"), true); return; }
+        if (args is [var filesCommand, var filesFolder] && filesCommand is "--generate-187" or "--vectors-187")
+        {
+            await FileVectors(filesFolder, filesCommand == "--generate-187");
+            return;
+        }
         if (args is ["--mobile-peer", var port, var peerRoot, var pictures, var kind])
         {
             try { await MobilePeer(ushort.Parse(port), peerRoot, pictures, kind); }
@@ -379,7 +449,27 @@ internal static partial class Program
         if (args is ["--perf",var exe,var priceFile,var baseline,var current]) { await Live(exe,priceFile,baseline,current); return; }
         if (args is ["--sync", var server, var plans]) { await Live(server,plans); return; }
         if (args is ["--local-settings", var localServer, var localPlans]) { await Live(localServer,localPlans,localSettingsOnly:true); return; }
+        var local = Defaults() with { SuperPanel = new SuperPanelSettings().WithRules([new("editor.exe", SuperProgramRule.Disable)]) };
+        var incomingPanel = new SuperPanelSettings {
+            Actions=["copy"], FileActions=["rename"], HomeTools=["memo"],
+            CustomActions=[new("one", "one", "", "open"){ Target=@"D:\Tools\sample.exe" }]
+        };
+        var leaves = SyncData.Leaves(local with { SuperPanel = incomingPanel });
+        Check(!leaves.ContainsKey("SuperPanel.ProgramRules") && !leaves.ContainsKey("SuperPanel.DisabledPrograms"), "程序规则不上传");
+        leaves["SuperPanel.ProgramRules"] = new JsonArray();
+        leaves["SuperPanel.DisabledPrograms"] = new JsonArray();
+        var merged = SyncData.Apply(local, leaves).SuperPanel;
+        Check(merged.RuleFor("editor.exe")?.Mode == SuperProgramRule.Disable && merged.ProgramRules?.Length == 1,
+            "传入规则不覆盖本机两份配置");
+        Check(merged.Actions!.SequenceEqual(["copy"]) && merged.FileActions!.SequenceEqual(["rename"]) &&
+            merged.HomeTools!.SequenceEqual(["memo"]) && merged.CustomActions.Single().Target == incomingPanel.CustomActions[0].Target,
+            "三个场景与快捷动作目标跨机同步");
+        await FreeSyncTests();
         Vectors();
+        await FileVectors(Path.Combine(AppContext.BaseDirectory, "files-187"), false);
+        await LanTests187();
+        await FileStore187();
+        await RelayTests187();
         QrTests.Run();
         var root=Path.Combine(Path.GetTempPath(),"Pane-110-"+Guid.NewGuid().ToString("N"));
         try {
@@ -391,6 +481,6 @@ internal static partial class Program
             string firstId = first.DeviceId;
             Check(first.State == AccountState.SignedOut && firstId != second.DeviceId && firstId == first.DeviceId, "便携目录换机");
             await Integration(root); Console.WriteLine($"PASS assertions={checks}"); }
-        finally { if(Directory.Exists(root)) Directory.Delete(root,true); }
+        finally { TestTemp.Delete(root, "Pane-110-"); }
     }
 }

@@ -60,9 +60,9 @@ LRESULT feed(unsigned vk,bool down,ULONG_PTR tag=0){
  KBDLLHOOKSTRUCT e{};e.vkCode=vk;e.dwExtraInfo=tag;
  return keyboard(0,down?WM_KEYDOWN:WM_KEYUP,reinterpret_cast<LPARAM>(&e));
 }
-unsigned posted(HWND window){
+unsigned posted(HWND window,LPARAM expected=1){
  unsigned n=0;MSG m{};
- while(PeekMessageW(&m,window,WM_APP+28,WM_APP+28,PM_REMOVE)){check(m.wParam==7&&m.lParam==1,"posts launcher id with generation");n++;}
+ while(PeekMessageW(&m,window,WM_APP+28,WM_APP+28,PM_REMOVE)){check(m.wParam==7&&m.lParam==expected,"posts selected id with generation");n++;}
  return n;
 }
 void callback(){
@@ -94,11 +94,21 @@ void callback(){
  hitButton=false;
  check(mouse(0,WM_LBUTTONUP,clickData)==1&&feed(VK_LWIN,false)==12345&&posted(window)==0,"release outside and Win up do not toggle again");
  check(mouse(0,WM_LBUTTONDOWN,clickData)==12345&&mouse(0,WM_LBUTTONUP,clickData)==12345&&posted(window)==0,"unrelated click is forwarded");
+ startFlags=7;hitButton=true;
+ check(feed(VK_LWIN,true)==12345 && feed(VK_LWIN,false)==1 && posted(window,0xbffe)==1,"Win tap opens library");
+ check(mouse(0,WM_LBUTTONDOWN,clickData)==1 && posted(window,0xbffe)==1 && mouse(0,WM_LBUTTONUP,clickData)==1,"start click opens library");
  int result=PaneKeyboardStart(window,message,7,VK_LCONTROL,0,0,0,0,3);
  check(result==0&&PaneKeyboardActive()&&keyboardInstalls==1&&mouseInstalls==1,"failed mouse hook preserves keyboard hook");
  check(feed(VK_RWIN,true)==12345&&feed(VK_RWIN,false)==1&&posted(window)==1,"Win tap still works without mouse hook");
  PaneKeyboardStop();
  check(!PaneKeyboardActive()&&removed==1,"degraded hook shuts down");
+ result=PaneKeyboardStartWithMemoOpen(window,message,7,0,0,0,VK_LCONTROL,1,0,0,VK_RSHIFT);
+ check(result==0,"two memo modifiers configured");
+ for(unsigned key:{unsigned(VK_LCONTROL),unsigned(VK_RSHIFT)}){
+  feed(key,true);feed(key,false);feed(key,true);feed(key,false);
+  check(posted(window,key==VK_LCONTROL?0xbfff:0xbffd)==1,"distinct double tap dispatch");
+ }
+ PaneKeyboardStop();
  startFlags=0;DestroyWindow(window);target=nullptr;
 }
 int main(){

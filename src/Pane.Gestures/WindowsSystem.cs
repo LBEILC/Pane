@@ -73,6 +73,11 @@ internal static class Win
     [DllImport(Dll)] internal static extern void PanePressPolicyBegin(int enabled,int timeout,int fullscreen,int paused,int superButton,int hold,int superFullscreen);
     [DllImport(Dll,CharSet=CharSet.Unicode)] internal static extern void PanePressPolicyRule(string path,string? windowClass,int disabled,int super);
     [DllImport(Dll)] internal static extern void PanePressPolicyCommit();
+    [DllImport(Dll)] internal static extern void PanePressMouse(int mask,int generation,nint recordingWindow);
+    [DllImport(Dll)] internal static extern void PanePressOverlayMiddle(int on);
+    [DllImport(Dll)] internal static extern void PaneMouseFence(int generation,nint settingsWindow);
+    [DllImport(Dll)] internal static extern int PaneMouseOwned();
+    [DllImport(Dll)] internal static extern int PaneMouseCurrent(int generation,int revision);
     [DllImport(Dll)] internal static extern void PanePolicyCommit(ulong revision);
     [DllImport(Dll)] internal static extern int PanePolicyDirty();
     [DllImport(Dll)] internal static extern int PaneWGesturesPresent();
@@ -94,7 +99,7 @@ internal static class Win
     [DllImport(Dll)] internal static extern int PaneWindow(nint window,int action);
     [DllImport(Dll,CharSet=CharSet.Unicode)] internal static extern int PaneExplorer(nint target,StringBuilder output,int capacity);
     [DllImport(Dll,CharSet=CharSet.Unicode)] internal static extern int PaneSelection(nint target,StringBuilder output,int capacity);
-    [StructLayout(LayoutKind.Sequential)] internal struct NativeEvent {public int Kind,X,Y,Value;public nint Window;public uint Pid,Dpi;}
+    [StructLayout(LayoutKind.Sequential)] internal struct NativeEvent {public int Kind,X,Y,Value;public nint Window;public uint Pid,Dpi;public readonly int MouseGeneration=>X;public readonly int MouseRevision=>Y;}
     [StructLayout(LayoutKind.Sequential)] internal struct Point {public int X,Y;}
     [StructLayout(LayoutKind.Sequential)] internal struct Rect {public int Left,Top,Right,Bottom;}
     [StructLayout(LayoutKind.Sequential)] internal struct Message {public nint Window;public uint Id;public nuint W;public nint L;public uint Time;public Point Point;public uint Private;}
@@ -126,6 +131,9 @@ internal static class Win
 
 public static class WindowTargets
 {
+    internal static bool IsSystemTaskbarOrTray(string? windowClass) =>
+        windowClass is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "NotifyIconOverflowWindow" or "TopLevelWindowForOverflowXamlIsland";
+
     public static GestureTarget Describe(nint window,GesturePoint start,GesturePoint end)
     {
         Win.GetWindowThreadProcessId(window,out uint pid);var path=new StringBuilder(32768);uint capacity=32768;

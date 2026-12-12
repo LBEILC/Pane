@@ -1,6 +1,8 @@
 ﻿$ErrorActionPreference='Stop'
 $repo=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . "$repo/scripts/release-common.ps1"
+. "$repo/scripts/remove-tree.ps1"
+Invoke-PaneTemporaryScope 'Pane-ReleaseTest-' {
 $Root=Join-Path ([IO.Path]::GetTempPath()) ('Pane-017-runtime-'+[Guid]::NewGuid().ToString('N'))
 $DataDirectory=Join-Path $Root 'data';$Isolated=$true;$process=$null
 function Read-Status($Process){
@@ -51,7 +53,17 @@ try {
     if($results.Count){throw '正式版产生了开发结果文件'}
     Write-Host 'PASS release runtime; noVisibleWindows=1; noDevResults=1; realRegistryWrites=0; realClipboardReads=0'
 }finally {
-    if($process){if(!$process.HasExited){try {Invoke-PaneProcess (Join-Path $Root 'app/Pane.App.exe') @('--exit') -Wait}catch{if(!$process.HasExited){$process.Kill();$process.WaitForExit()};Write-Warning '测试失败后强制清理了本次进程'}};$process.Dispose()}
-    if(Test-Path "$DataDirectory/logs"){Get-ChildItem "$DataDirectory/logs/crash-*.txt" | ForEach-Object {Get-Content -LiteralPath $_.FullName}}
-    & "$repo/scripts/uninstall.ps1" -Root $Root -Isolated -RemoveData
+    try{
+        if($process){
+            try{
+                if(!$process.HasExited){
+                    try{Invoke-PaneProcess $exe @('--exit') -Wait}
+                    finally{if(!$process.WaitForExit(3000)){Stop-PaneFixtureProcess $process}}
+                }
+            }finally{$process.Dispose()}
+        }
+        if(Test-Path "$DataDirectory/logs"){Get-ChildItem "$DataDirectory/logs/crash-*.txt" | ForEach-Object {Get-Content -LiteralPath $_.FullName}}
+        & "$repo/scripts/uninstall.ps1" -Root $Root -Isolated -RemoveData
+    }finally{Remove-PaneTemporaryItem $Root 'Pane-017-runtime-'}
+}
 }

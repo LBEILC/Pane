@@ -13,6 +13,8 @@ internal sealed partial class ScreenshotService
     string? delayHotkeyProblem;
     DispatcherQueueTimer? countdownTimer;
     ScreenRect countdownMonitor;
+    ScreenRect? countdownArea;
+    nint countdownBorder;
     ScreenshotSource countdownSource;
     long deadline;
     int remaining;
@@ -21,6 +23,8 @@ internal sealed partial class ScreenshotService
     internal Func<nint,int,uint,uint,bool> BindShortcut { get; init; } = Native.RegisterHotKey;
     internal Func<nint,int,bool> UnbindShortcut { get; init; } = Native.UnregisterHotKey;
     public event EventHandler<ScreenshotCountdown>? Countdown;
+    public bool DelayAreaSupported => true;
+    public event EventHandler? DelayRequested;
 
     public string? ProblemOf(ScreenshotHotkey which) => which switch {
         ScreenshotHotkey.Capture => HotkeyProblem, ScreenshotHotkey.Pin => PinHotkeyProblem,
@@ -29,23 +33,46 @@ internal sealed partial class ScreenshotService
         _ => null
     };
 
-    public void RequestDelayed(ScreenshotSource source)
+    public void RequestDelayed(ScreenshotSource source) => StartCountdown(source,null);
+    public void RequestDelayed(ScreenshotSource source, ScreenRect area) => StartCountdown(source,area);
+
+    void StartCountdown(ScreenshotSource source,ScreenRect? area)
     {
-        if (!queue.HasThreadAccess) { queue.TryEnqueue(()=>RequestDelayed(source)); return; }
-        if (disposed || Busy || activeLongShot!=null || activeRecording!=null) return;
+        if (!queue.HasThreadAccess) { queue.TryEnqueue(()=>StartCountdown(source,area)); return; }
+        if (disposed) return;
         if (countdownTimer!=null) { CancelDelayed(); return; }
-        Native.GetCursorPos(out var cursor);
-        var monitor=GlassPanel.MonitorFromPoint(new GlassPanel.Point { X=cursor.X,Y=cursor.Y },2);
+        if (CaptureActive || recording) return;
+        nint monitor;
+        if (area is {} selected)
+        {
+            if (selected.Width<=0 || selected.Height<=0) return;
+            var bounds=new ScreenshotRecordNative.Bounds(selected);
+            monitor=ScreenshotRecordNative.MonitorFromRect(ref bounds,0);
+        }
+        else
+        {
+            Native.GetCursorPos(out var cursor);
+            monitor=GlassPanel.MonitorFromPoint(new GlassPanel.Point { X=cursor.X,Y=cursor.Y },2);
+        }
         var info=new GlassPanel.MonitorInfo { Size=Marshal.SizeOf<GlassPanel.MonitorInfo>() };
         if (!GlassPanel.GetMonitorInfoW(monitor,ref info)) return;
         var rect=info.Monitor;
+        if (area is {} region && (region.X<rect.Left || region.Y<rect.Top || region.Right>rect.Right || region.Bottom>rect.Bottom)) return;
         countdownMonitor=new(rect.Left,rect.Top,rect.Right-rect.Left,rect.Bottom-rect.Top);
+        countdownArea=area;
         countdownSource=source;
         remaining=settings.EffectiveDelay;
         deadline=Stopwatch.GetTimestamp()+remaining*Stopwatch.Frequency;
         countdownTimer=queue.CreateTimer();
         try
         {
+            if (area is {} frame)
+            {
+                var bounds=ScreenshotLongShotNative.Rect(frame);
+                uint accent=((App)Microsoft.UI.Xaml.Application.Current).ScreenshotAccent;
+                Marshal.ThrowExceptionForHR(ScreenshotLongShotNative.BorderOpen(bounds,0,out countdownBorder,countdown:true));
+                Marshal.ThrowExceptionForHR(ScreenshotLongShotNative.Draw(countdownBorder,bounds,0,0,0,accent,accent));
+            }
             if (window!=0)
             {
                 escapeBound=BindShortcut(window,4,0x4000,0x1b);
@@ -55,7 +82,7 @@ internal sealed partial class ScreenshotService
             countdownTimer.IsRepeating=false;
             countdownTimer.Tick+=TickCountdown;
             ScheduleTick();
-            Countdown?.Invoke(this,new(remaining,countdownMonitor));
+            Countdown?.Invoke(this,new(remaining,countdownMonitor,countdownArea));
         }
         catch { EndCountdown(-1); throw; }
     }
@@ -73,7 +100,7 @@ internal sealed partial class ScreenshotService
         bool changed=next!=remaining;
         remaining=next;
         ScheduleTick();
-        if(changed) Countdown?.Invoke(this,new(remaining,countdownMonitor));
+        if(changed) Countdown?.Invoke(this,new(remaining,countdownMonitor,countdownArea));
     }
     public void CancelDelayed()
     {
@@ -86,12 +113,21 @@ internal sealed partial class ScreenshotService
         countdownTimer.Stop();
         countdownTimer.Tick-=TickCountdown;
         countdownTimer=null;
+        if (countdownBorder!=0)
+        {
+            ScreenshotLongShotNative.ShowBorder(countdownBorder,false);
+            ScreenshotLongShotNative.BorderClose(countdownBorder);
+            countdownBorder=0;
+        }
         if (escapeBound) UnbindShortcut(window,4);
         if (sessionNotification) WTSUnRegisterSessionNotification(window);
         if (powerNotification!=0) UnregisterSuspendResumeNotification(powerNotification);
         escapeBound=sessionNotification=false;
         powerNotification=0;
-        if (!disposed) Countdown?.Invoke(this,new(value,countdownMonitor));
+        var ended=new ScreenshotCountdown(value,countdownMonitor,countdownArea);
+        countdownArea=null;
+        // 同步通知宿主收起倒计时条的两个窗口，再等桌面合成完成，Request 随后才触发冻结。
+        if (!disposed) Countdown?.Invoke(this,ended);
         if (value==0) DwmFlush();
     }
     [DllImport("wtsapi32")] static extern bool WTSRegisterSessionNotification(nint hwnd,uint flags);

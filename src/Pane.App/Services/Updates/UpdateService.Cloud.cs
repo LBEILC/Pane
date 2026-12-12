@@ -12,7 +12,7 @@ internal interface ICloudUpdateAccount
     AccountState State { get; }
     CloudProfile? Profile { get; }
     Task<CloudResult> RefreshAsync(CancellationToken token);
-    Task<HttpResponseMessage> GetReleaseAsync(string path, long offset, CancellationToken token);
+    Task<HttpResponseMessage> GetReleaseAsync(string path, long offset, CancellationToken token, bool usePack = false);
 }
 
 internal sealed class CloudUnavailable(string reason) : Exception(reason);
@@ -40,7 +40,7 @@ internal sealed partial class UpdateService
         File.WriteAllText(marker, "");
     }
 
-    async Task<ICloudUpdateAccount> Eligible(CancellationToken token)
+    async Task<ICloudUpdateAccount> Eligible(CancellationToken token, bool allowPack = false)
     {
         // TODO(design): 能力停用时没有账号服务，暂与未登录共用 signed_out。
         var account = ActiveCloudAccount;
@@ -50,16 +50,16 @@ internal sealed partial class UpdateService
         if (account != ActiveCloudAccount || account.State != AccountState.SignedIn) throw new CloudUnavailable("signed_out");
         var subscription = account.Profile?.Subscription;
         if (!Member(subscription)) throw new CloudUnavailable("subscription_required");
-        if (subscription!.Quota is not { LimitBytes: > 0 } quota || quota.UsedBytes > quota.LimitBytes * 0.8m)
+        if (!(allowPack && subscription!.Traffic?.RemainingBytes > 0) && (subscription!.Quota is not { LimitBytes: > 0 } quota || quota.UsedBytes > quota.LimitBytes * 0.8m))
             throw new CloudUnavailable("low_quota");
         return account;
     }
 
-    async Task<bool> CheckCloud(CancellationToken token)
+    async Task<bool> CheckCloud(CancellationToken token, bool allowPack)
     {
         try
         {
-            var account = await Eligible(token).ConfigureAwait(false);
+            var account = await Eligible(token, allowPack).ConfigureAwait(false);
             using var response = await account.GetReleaseAsync("releases/latest/files", 0, token).ConfigureAwait(false);
             using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
             var root = json.RootElement;
@@ -98,7 +98,7 @@ internal sealed partial class UpdateService
         return false;
     }
 
-    async Task DownloadCloud(CancellationToken token)
+    async Task DownloadCloud(CancellationToken token, bool usePack)
     {
         Directory.CreateDirectory(directory);
         DownloadProgress = 0;
@@ -109,7 +109,7 @@ internal sealed partial class UpdateService
             try
             {
                 var hashes = string.Join('\n', files.Select(pair => pair.Value.Hash + "  " + pair.Key));
-                await PrepareIncremental(assets, hashes, token).ConfigureAwait(false);
+                await PrepareIncremental(assets, hashes, token, usePack).ConfigureAwait(false);
                 return;
             }
             catch (Exception e) when (Expected(e))
@@ -123,11 +123,11 @@ internal sealed partial class UpdateService
         }
         var file = files[$"Pane-Setup-{Latest!.Version}.exe"];
         string target = Path.Combine(directory, file.Asset.Name);
-        await FetchCloud(file.Asset, file.Hash, target, true, token).ConfigureAwait(false);
+        await FetchCloud(file.Asset, file.Hash, target, true, token, usePack).ConfigureAwait(false);
         CacheReady(target, file.Hash);
     }
 
-    async Task FetchCloud(PatchAsset file, string hash, string destination, bool progress, CancellationToken token)
+    async Task FetchCloud(PatchAsset file, string hash, string destination, bool progress, CancellationToken token, bool usePack)
     {
         string partial = Path.Combine(directory, file.Name + "." + hash + ".partial");
         long offset = File.Exists(partial) ? new FileInfo(partial).Length : 0;
@@ -136,8 +136,8 @@ internal sealed partial class UpdateService
         {
             try
             {
-                var account = await Eligible(token).ConfigureAwait(false);
-                using var response = await account.GetReleaseAsync(file.Url.OriginalString, offset, token).ConfigureAwait(false);
+                var account = await Eligible(token, usePack).ConfigureAwait(false);
+                using var response = await account.GetReleaseAsync(file.Url.OriginalString, offset, token, usePack).ConfigureAwait(false);
                 if (response.StatusCode == HttpStatusCode.PartialContent)
                 {
                     var range = response.Content.Headers.ContentRange;

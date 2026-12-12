@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Pane.Contracts;
 using Pane.Services.Memo;
 
@@ -7,11 +8,11 @@ internal sealed partial class DataStorage
 {
     internal Func<Task>? FlushNotes { get; set; }
     internal Action? NotesMoved { get; set; }
-    static string MemoFolder(string data)
+    internal static string MemoFolder(string data)
     {
         string path = Path.Combine(data,"settings.json");
-        string? configured = File.Exists(path) ? ReadObject(path)["Storage"]?["LargeFilesDirectory"]?.GetValue<string>() : null;
-        return NoteDisk.FolderFor(data,StorageLocation.Resolve(data,configured));
+        var storage = File.Exists(path) ? ReadObject(path)["Storage"]?.Deserialize(Settings.SettingsJson.Default.StorageSettings) : null;
+        return StorageLocation.ResolveMemo(data,storage ?? new()).Path;
     }
 
     static bool MemoEntry(string name) => name.StartsWith("memo/",StringComparison.Ordinal) &&

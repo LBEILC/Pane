@@ -86,7 +86,7 @@ internal static class Program
             File.Move(draft, patch, true);
             Console.WriteLine($"{from} -> {to}: {new FileInfo(patch).Length} bytes, {files.Count} files verified");
         }
-        finally { File.Delete(draft); SetupFiles.Delete(work); }
+        finally { try { File.Delete(draft); } finally { TestTemp.Delete(work, "Pane-Patch-"); } }
     }
 
     // 旧安装包是原生 PE，按中央目录偏移定位内嵌 ZIP；只读取安装包字节。

@@ -1,0 +1,34 @@
+/* 分段选择（<pane-seg>）：一组互斥的选项，选中底平滑滑动。WinUI：Views/Controls/PaneSegmented（只有一种尺寸：整体 32 高）。 */
+
+/* 分段选择 */
+.seg {
+  position: relative;
+  display: flex;
+  padding: 2px;
+  border-radius: var(--radius-control);
+  background: var(--fill-control);
+  box-shadow: inset 0 0 0 1px var(--stroke);
+}
+.seg button {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  height: calc(var(--control-md) - 4px);
+  border: 0;
+  background: transparent;
+  font-size: var(--text-sm);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.seg button[aria-pressed="true"] { color: var(--text-1); font-weight: 600; }
+/* 每格先按加粗后的宽度占位（隐藏的 data-label 副本，600 字重、高 0），选中项变粗时整体宽度不变、不抖（同 WinUI 按最宽加粗选项定每格最小宽度） */
+.seg button[data-label] { display: inline-grid; place-content: center; }
+.seg button[data-label]::after { content: attr(data-label); font-weight: 600; height: 0; overflow: hidden; visibility: hidden; }
+.seg .sel-hl { border-radius: max(3px, calc(var(--radius-control) - 2px)); }
+
+/* text="xs"：只把字号改小，高度不变（WinUI 的 PaneSegmented 只有一种尺寸，分词窗口传 xs 字号）。
+ * .seg.sm 只给演示页的切换条用（不是产品界面），组件不用它 */
+.seg.xs button { font-size: var(--text-xs); }
+.seg.sm button { height: calc(var(--control-sm) - 4px); font-size: var(--text-xs); }
+
+pane-seg { display: flex; }

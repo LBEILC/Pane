@@ -39,6 +39,26 @@ public enum AiApiFormat { OpenAi, Anthropic }
 /// <param name="TranslationModel">翻译用的模型 Id；null = 和 <see cref="Model"/> 相同（内置服务商先看预设的翻译模型）。</param>
 public sealed record AiEndpoint(string Id, string Name, string BaseUrl, AiApiFormat Format, string? Model, string? TranslationModel);
 
+/// <summary>翻译服务（PANE-47）：Ai = 用「AI」里配置的服务和翻译模型（旧行为，默认）；Online = 在线翻译服务商（不需要 AI 服务）。</summary>
+public enum TranslationSource { Ai, Online }
+/// <summary>在线翻译服务商（PANE-47，任务 196）。顺序就是设置页下拉框的顺序。</summary>
+public enum TranslationVendor { Azure, Youdao, DeepL, Libre }
+/// <summary>
+/// 翻译服务设置（PANE-47，2026-12-09 设计加）。密钥不在这里（<see cref="Pane.Contracts.ITranslationSetup"/>，DPAPI）。
+/// <paramref name="AzureRegion"/>：Azure 翻译资源的区域（如 eastasia；全局资源留空）；<paramref name="YoudaoAppId"/>：有道智云应用 ID；
+/// <paramref name="LibreUrl"/>：LibreTranslate 服务地址（https，本机回环可以 http，不带用户信息，无结尾斜杠）。
+/// </summary>
+public sealed record TranslationSettings(TranslationSource Source=TranslationSource.Ai, TranslationVendor Vendor=TranslationVendor.Azure,
+    string? AzureRegion=null, string? YoudaoAppId=null, string? LibreUrl=null)
+{
+    /// <summary>LibreTranslate 地址：https，或回环地址（localhost / 127.0.0.1 / [::1]）上的 http；不带用户信息、查询和片段。</summary>
+    internal static bool ValidLibreUrl(string? value) => Uri.TryCreate(value, UriKind.Absolute, out var u) && string.IsNullOrEmpty(u.UserInfo)
+        && string.IsNullOrEmpty(u.Query) && string.IsNullOrEmpty(u.Fragment) && !string.IsNullOrEmpty(u.Host)
+        && (u.Scheme == "https" || u.Scheme == "http" && u.IsLoopback);
+    /// <summary>Azure 区域：小写字母和数字，2～32 位。</summary>
+    internal static bool ValidRegion(string? value) => value is { Length: >= 2 and <= 32 } && value.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9');
+}
+
 public sealed record AiSettings
 {
     /// <summary>AI 总开关（设计加，2026-11-01，issue 8）：关掉后启动器、超级面板里的 AI 动作全部隐藏，选中外文也不自动翻译；其余配置保留。</summary>
@@ -50,6 +70,16 @@ public sealed record AiSettings
     /// </summary>
     public bool Disabled { get; init; }
     public AiProvider Provider { get; init; }
+    /// <summary>
+    /// 服务方式（PANE-35，2026-12-02 设计加）：true = 使用 Pane 云 AI（免配置，用 Pane 云账号的点数）；false = 自定义接口（<see cref="Provider"/> 决定第三方 API 还是 ChatGPT 账号）。
+    /// 存的就是「选了 Pane 云」：旧设置文件没有这一项，读出来是 false，和以前一样走自定义接口。参与设置同步；
+    /// 另一台电脑停用了「Pane 云」或没登录时，那台的 AI 服务报 <see cref="Pane.Contracts.AiStatus.CloudUnavailable"/>，界面提示，不自动改写这个值。
+    /// </summary>
+    public bool UseCloud { get; init; }
+    /// <summary>Pane 云 AI 日常用的模型 Id（如 "anthropic/claude-haiku-5-5"）；null = 模型目录里的第一项（服务端推荐）。参与同步；目录里已经没有这个 Id 时同样按 null 处理，不改写设置。</summary>
+    public string? CloudModel { get; init; }
+    /// <summary>Pane 云 AI 翻译用的模型 Id；null = 和 <see cref="CloudModel"/> 相同。规则同 <see cref="CloudModel"/>。</summary>
+    public string? CloudTranslationModel { get; init; }
     /// <summary>
     /// 当前用的第三方 API 服务商（065）：<see cref="AiPreset.Id"/> 或自定义服务商的 Id。
     /// null = 0.1.388 及以前的设置文件，还没迁移（读设置时由 <see cref="ApiBaseUrl"/> / <see cref="ApiModel"/> / <see cref="TranslationModel"/> 和旧 key 迁过来）。
@@ -82,6 +112,12 @@ public sealed record AiSettings
     /// <summary>当前服务商：<see cref="ApiEndpoint"/> 找得到就用它，找不到（被删了、还没迁移）就退回第一个内置服务商。服务和界面都读这个。</summary>
     [JsonIgnore] public AiEndpoint CurrentEndpoint =>
         AllEndpoints.FirstOrDefault(e => e.Id == ApiEndpoint) ?? PresetEndpoint(AiPresets.All[0]);
+    /// <summary>
+    /// 翻译服务（PANE-47，issue 118，任务 196，2026-12-09 设计加）：AI 或在线翻译，以及在线翻译的服务商和非密钥配置。
+    /// null = 旧设置文件，按 <see cref="TranslationSettings"/> 的默认（AI）。整项本机专属：密钥只在这台电脑，不同步、不导出，导入时保留本机的。
+    /// </summary>
+    public TranslationSettings? Translation { get; init; }
+    [JsonIgnore] public TranslationSettings TranslationOptions => Translation ?? new();
     /// <summary>超级面板选中外文自动翻译（设计加，2026-10-30）：默认关；没配 AI 时设置页灰掉。</summary>
     public bool AutoTranslateSelection { get; init; }
     /// <summary>自定义代理地址：http / https / socks5 / socks5h。<see cref="Proxy"/> 是 Custom 时用。</summary>
@@ -138,7 +174,10 @@ public sealed record AiSettings
     internal void Validate()
     {
         ValidateEndpoints();
-        if(TranslationModel!=null&&string.IsNullOrWhiteSpace(TranslationModel)||!Enum.IsDefined(Provider)||(ProxyUrl!=null&&!ValidProxy(ProxyUrl))||!Enum.IsDefined(Proxy)||Proxy==AiProxyMode.Custom&&ProxyUrl==null||!Enum.IsDefined(Reasoning)||TranslateTarget is not ("auto" or "zh" or "en" or "ja" or "ko" or "fr" or "de" or "es" or "ru")||Actions==null||Actions.Any(a=>a==null||string.IsNullOrWhiteSpace(a.Id)||string.IsNullOrWhiteSpace(a.Name)||string.IsNullOrWhiteSpace(a.PromptTemplate))||Actions.Select(a=>a.Id).Distinct(StringComparer.Ordinal).Count()!=Actions.Length)
+        if(TranslationModel!=null&&string.IsNullOrWhiteSpace(TranslationModel)||CloudModel!=null&&string.IsNullOrWhiteSpace(CloudModel)||CloudTranslationModel!=null&&string.IsNullOrWhiteSpace(CloudTranslationModel)||!Enum.IsDefined(Provider)||(ProxyUrl!=null&&!ValidProxy(ProxyUrl))||!Enum.IsDefined(Proxy)||Proxy==AiProxyMode.Custom&&ProxyUrl==null||!Enum.IsDefined(Reasoning)||TranslateTarget is not ("auto" or "zh" or "en" or "ja" or "ko" or "fr" or "de" or "es" or "ru")||Actions==null||Actions.Any(a=>a==null||string.IsNullOrWhiteSpace(a.Id)||string.IsNullOrWhiteSpace(a.Name)||string.IsNullOrWhiteSpace(a.PromptTemplate))||Actions.Select(a=>a.Id).Distinct(StringComparer.Ordinal).Count()!=Actions.Length)
+            throw new ArgumentException(Strings.Settings_Ai_Invalid);
+        if(Translation is {} t&&(!Enum.IsDefined(t.Source)||!Enum.IsDefined(t.Vendor)||t.AzureRegion!=null&&!TranslationSettings.ValidRegion(t.AzureRegion)
+            ||t.YoudaoAppId!=null&&string.IsNullOrWhiteSpace(t.YoudaoAppId)||t.LibreUrl!=null&&!TranslationSettings.ValidLibreUrl(t.LibreUrl)))
             throw new ArgumentException(Strings.Settings_Ai_Invalid);
     }
 }

@@ -5,10 +5,11 @@ namespace Pane.Services.Cloud;
 
 internal sealed partial class AccountService : ICloudUpdateAccount
 {
-    public async Task<HttpResponseMessage> GetReleaseAsync(string path, long offset, CancellationToken token)
+    public async Task<HttpResponseMessage> GetReleaseAsync(string path, long offset, CancellationToken token, bool usePack = false)
     {
         var bearer = SyncToken ?? throw new CloudUnavailable("signed_out");
         using var request = Request(HttpMethod.Get, path, false, bearer);
+        if (usePack) request.Headers.Add("X-Pane-Use-Pack", "1");
         if (offset > 0) request.Headers.Range = new RangeHeaderValue(offset, null);
         var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         if (response.IsSuccessStatusCode) return response;

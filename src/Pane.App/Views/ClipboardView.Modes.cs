@@ -72,7 +72,11 @@ public sealed partial class ClipboardView
         Input.PlaceholderText = Strings.Clipboard_SearchPlaceholder;
         if (!keepTyping) SetInput(savedQuery);
         Render(keepSelection: false);
-        if (!keepTyping && target is not null && rows.Find(r => r.Entry.Id == target.Id) is { } row) Select(row.Index);
+        if (!keepTyping && target is not null && matched.FindIndex(e => e.Id == target.Id) is var index and >= 0)
+        {
+            if (index >= rows.Count) Append(index + 1);
+            Select(IndexOf(index));
+        }
         BuildFoot();
         if (!Passive) Input.Focus(FocusState.Programmatic);
     }
@@ -87,6 +91,8 @@ public sealed partial class ClipboardView
 
     static string Summary(ClipEntry e)
     {
+        if (e.Kind == ClipKind.Files && e.FileItems is { Count: > 0 } items && e.Files is not { Count: > 0 })
+            return items.Count > 1 ? string.Format(Strings.Clipboard_FilesSummary, items[0].Name, items.Count) : items[0].Name;
         if (e.Kind == ClipKind.Files && e.Files is { Count: > 0 } f)
         {
             var first = System.IO.Path.GetFileName(f[0].TrimEnd('\\'));
@@ -107,10 +113,16 @@ public sealed partial class ClipboardView
         var list = new List<ClipOp>();
         int n = 0;
         ClipOp Op(string id, string title, string glyph, string keys = "", bool danger = false) => new(id, title, glyph, keys, ++n, danger);
+        // 只复制、不粘贴（PANE-55）：紧跟在 Enter / Shift+Enter 两种粘贴后面
+        ClipOp CopyOp() => Op("copy", Strings.Common_Copy, "copy", KeyText(ClipKeyActions.Copy));
         if (e.Kind == ClipKind.Files)
         {
+            // 别的电脑来的（187）：在途给「取消获取」，还有能获取的给「立即获取 / 重试」，排在最前
+            if (ClipFileText.Active(e)) list.Add(Op("file-cancel", Strings.Clipboard_FileCancel, "stop"));
+            else if (ClipFileText.CanFetch(e)) list.Add(Op("file-fetch", ClipFileText.HasRetry(e) ? Strings.Common_Retry : Strings.Clipboard_FileFetch, ClipFileText.HasRetry(e) ? "refresh" : "download"));
             list.Add(Op("paste", Strings.Clipboard_PasteFiles, "paste", "Enter"));
             list.Add(Op("paste-path", Strings.Clipboard_PastePath, "text", KeyText(ClipKeyActions.PlainPaste)));
+            list.Add(CopyOp());
             list.Add(Op("paste-name", Strings.Clipboard_PasteFileName, "file-name"));
             if (FileActionsAvailable())
             {
@@ -125,6 +137,7 @@ public sealed partial class ClipboardView
         else if (e.Kind == ClipKind.Image)
         {
             list.Add(Op("paste", Strings.Common_Paste, "paste", "Enter"));
+            list.Add(CopyOp());
             list.Add(Op("paste-file", Strings.Clipboard_PasteAsFile, "file-image"));
             if (FileActionsAvailable()) list.Add(Op("save-as", Strings.Common_SaveAs, "save"));
             if (ModuleGate.On(ModuleIds.Screenshot)) list.Add(Op("pin-screen", Strings.Clipboard_PinToScreen, "monitor", KeyText(ClipKeyActions.PinToScreen)));   // 贴到屏幕（PANE-24，随截图能力）
@@ -133,6 +146,7 @@ public sealed partial class ClipboardView
         {
             list.Add(Op("paste", Strings.Common_Paste, "paste", "Enter"));
             if (e.Rich) list.Add(Op("paste-plain", Strings.Clipboard_PastePlain, "text", KeyText(ClipKeyActions.PlainPaste)));
+            list.Add(CopyOp());
             if (e.Kind == ClipKind.Link) list.Add(Op("open-link", Strings.Clipboard_OpenLink, "external"));
             if (e.Kind == ClipKind.Color) { list.Add(Op("paste-hex", Strings.Clipboard_PasteHex, "hash")); list.Add(Op("paste-rgb", Strings.Clipboard_PasteRgb, "palette")); }
             list.Add(Op("edit", Strings.Common_Edit, "pencil", KeyText(ClipKeyActions.Edit)));
@@ -188,9 +202,12 @@ public sealed partial class ClipboardView
         if (mode == ClipMode.Tags) { ToggleTag(op); return; }
         switch (op.Id)
         {
+            case "file-fetch": LeaveMode(); _ = FetchFiles(e); break;
+            case "file-cancel": LeaveMode(); FileTransfer?.Cancel(e.Id); break;
             case "paste": LeaveQuiet(); _ = PasteEntry(e, false); break;
             case "paste-plain" or "paste-path": LeaveQuiet(); _ = PasteEntry(e, true); break;
             case "paste-name": LeaveQuiet(); _ = PasteAs(e, ClipPasteAs.FileNames); break;
+            case "copy": LeaveQuiet(); _ = CopyEntry(e); break;
             case "paste-file": LeaveQuiet(); _ = PasteAs(e, ClipPasteAs.ImageFile); break;
             case "paste-hex": LeaveQuiet(); _ = PasteAs(e, ClipPasteAs.Hex); break;
             case "paste-rgb": LeaveQuiet(); _ = PasteAs(e, ClipPasteAs.Rgb); break;
@@ -352,6 +369,7 @@ public sealed partial class ClipboardView
                 return true;
             case PanelKey.Escape: LeaveMode(); return true;
             case PanelKey.More when mode == ClipMode.Menu: LeaveMode(); return true;
+            case PanelKey.Copy when mode == ClipMode.Menu && modeTarget is { } ct: LeaveQuiet(); _ = CopyEntry(ct); return true;   // 操作列表里也认 Ctrl+C（行上写着）
             case PanelKey.Tags when mode == ClipMode.Tags: LeaveMode(); return true;
             default: return true;   // 模式里别的列表键不落到列表上
         }
@@ -370,4 +388,49 @@ public sealed partial class ClipboardView
 
     public long? OriginalSize(string clipId) => (Sync as IClipboardCloud)?.OriginalSize(clipId);
     public void EnsureThumbnail(string clipId) => (Sync as IClipboardCloud)?.EnsureThumbnail(clipId);
+
+    // ---------------- 别的电脑来的文件（187，IClipRowActions） ----------------
+    // 服务：真实的由同步服务实现（app.Sync as IClipboardFileTransfer）；演示模式下退回 FileTransferSample
+
+    static IClipboardFileTransfer? FileTransfer => Sync as IClipboardFileTransfer
+        ?? (Environment.GetEnvironmentVariable("PANE_DEMO") == "1" ? DesignData.FileTransferSample.Shared : null);
+    IClipboardFileTransfer? transferHooked;
+
+    /// <summary>每次呼出时挂上进度（服务可能在登录后才有）；进度只改那一行，不重建列表。</summary>
+    void HookFileTransfer()
+    {
+        var t = FileTransfer;
+        if (ReferenceEquals(t, transferHooked)) return;
+        if (transferHooked != null) transferHooked.Progress -= OnFileProgress;
+        if (t != null) t.Progress += OnFileProgress;
+        transferHooked = t;
+    }
+
+    void OnFileProgress(object? sender, ClipFileProgress p) => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (visible && rows.Find(r => r.Entry.Id == p.ClipId) is { } row) row.ApplyProgress(p);
+    });
+
+    /// <summary>行尾按钮：在途就取消，否则获取（含重试）。面板不收起，进度留在条目上。</summary>
+    public void FileAction(ClipRow row)
+    {
+        if (FileTransfer is not { } t) return;
+        if (ClipFileText.Active(row.Entry)) t.Cancel(row.Entry.Id);
+        else _ = FetchFiles(row.Entry);
+    }
+
+    async Task FetchFiles(ClipEntry e)
+    {
+        if (FileTransfer is not { } t) return;
+        try { await t.FetchAsync(e.Id, null, CancellationToken.None); }   // 每项的结果写在条目上（ClipFileItem.State / Error），这里不另提示
+        catch (Exception ex) { ((App)Application.Current).ReportFailure(Strings.Clipboard_FileFetch, ex); }
+    }
+
+    /// <summary>别的电脑来的文件一项都没收到：Enter 不粘贴，改为开始获取，面板留着看进度（已收到的照常粘贴已完成的几项）。</summary>
+    bool FetchInsteadOfPaste(ClipEntry e)
+    {
+        if (e.Kind != ClipKind.Files || e.FileItems is null || ClipFileText.ReadyCount(e) > 0) return false;
+        if (ClipFileText.CanFetch(e)) _ = FetchFiles(e);
+        return true;
+    }
 }

@@ -22,6 +22,8 @@ public sealed partial class TranslateView : UserControl, ISecondaryView, IDispos
     static string Idle => Strings.Translate_ResultPlaceholder;
 
     readonly IAiService ai;
+    readonly ITranslationService? translator;
+    bool attributed;
     readonly ISelectionActions output;
     readonly DispatcherQueueTimerHolder debounce;
     CancellationTokenSource? running;
@@ -29,8 +31,9 @@ public sealed partial class TranslateView : UserControl, ISecondaryView, IDispos
     string? manualTarget;
     bool topmost;
 
-    /// <summary>未配置 AI 时「去设置」。</summary>
-    public event EventHandler? OpenSettings;
+    /// <summary>「前往设置」：参数是设置分区（"translate" = 翻译服务的问题，"ai" = AI 服务本身的问题；任务 196）。</summary>
+    public event Action<string>? OpenSettings;
+    string settingsSection = "ai";
 
     public TranslateView(IAiService ai, ISelectionActions output)
     {
@@ -41,13 +44,42 @@ public sealed partial class TranslateView : UserControl, ISecondaryView, IDispos
         debounce = new DispatcherQueueTimerHolder(DispatcherQueue, TimeSpan.FromMilliseconds(600), () => _ = Translate(force: false));
         KeyHints.Fill(Hints, [(["Ctrl", "+", "Enter"], Strings.Translate_TranslateNow), (["Esc"], Strings.Common_Clear)], HintLabelProto, KbdProto);
         PreviewKeyDown += OnKeyDown;
-        ai.StatusChanged += OnStatusChanged;
-        Unloaded += (_, _) => ai.StatusChanged -= OnStatusChanged;
+        translator = ((App)Application.Current).Translator;
+        if (translator != null) translator.Changed += OnStatusChanged;
+        else ai.StatusChanged += OnStatusChanged;
         ShowIdle();
         UpdateModel();
     }
 
-    void OnStatusChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(UpdateModel);
+    void OnStatusChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() => { if (!attributed) UpdateModel(); });
+
+    /// <summary>选了在线翻译时使用厂商署名与在线错误提示。</summary>
+    static ITranslationService? Online => ((App)Application.Current).Translator is { Current.Source: Pane.Settings.TranslationSource.Online } t ? t : null;
+
+    /// <summary>
+    /// 对照阅读（PANE-47，贴图原位译文）：原文和已有的译文一起放进来，不重新请求；编辑原文后才按当前服务重新翻译。
+    /// <paramref name="provider"/>：那次实际的服务名，写在底部署名处。
+    /// </summary>
+    public void Open(string text, string translated, string? provider)
+    {
+        running?.Cancel();
+        running = null;
+        manualTarget = null;
+        last = text;
+        Source.Text = text;
+        Source.SelectionStart = text.Length;
+        debounce.Stop();
+        target = AutoTarget(last);
+        FromText.Text = string.Format(Strings.Translate_DetectedLanguage, (object?)(Detect(last)));
+        ToText.Text = NameOf(target);
+        ActionButton.Visibility = Visibility.Collapsed;
+        Out.Text = translated;
+        Out.Foreground = TextProto.Foreground;
+        StateText.Text = "";
+        attributed = provider is { Length: > 0 };
+        if (provider is { Length: > 0 }) ModelText.Text = string.Format(Strings.Translate_ProviderHint, provider);
+        else UpdateModel();
+    }
 
     /// <summary>打开（或复用）窗口时宿主调用：带上要翻译的文字，立即翻。</summary>
     public void Open(string? text)
@@ -74,7 +106,7 @@ public sealed partial class TranslateView : UserControl, ISecondaryView, IDispos
 
     // 永久销毁时由宿主调用（GlassPanel.Dispose，055 起能力停用、二级窗口关闭都会销毁视图）。
     // 不能只靠 Unloaded：内容岛直接释放时它不一定来。退订常驻对象的事件、停计时器、取消任务、释放附着的合成视觉
-    public void Dispose() { running?.Cancel(); debounce.Dispose(); ai.StatusChanged -= OnStatusChanged; }
+    public void Dispose() { if (translator != null) translator.Changed -= OnStatusChanged; running?.Cancel(); debounce.Dispose(); ai.StatusChanged -= OnStatusChanged; }
 
     void OnClose(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);
 
@@ -86,7 +118,13 @@ public sealed partial class TranslateView : UserControl, ISecondaryView, IDispos
         TopmostChanged?.Invoke(this, topmost);
     }
 
-    void UpdateModel() => ModelText.Text = ai.Status == AiStatus.NotConfigured || ai.TranslationModelName is null
+    // 选了 AI 翻译而「AI」能力停用（翻译是独立能力，任务 196）
+    static bool AiOff => !Pane.Views.ModuleGate.On(ModuleIds.Ai) || !((App)Application.Current).Store.Current.Ai.Enabled;
+
+    void UpdateModel() => ModelText.Text = Online is { } online
+        ? string.Format(Strings.Translate_ProviderHint, online.Current.Name)
+        : AiOff ? string.Format(Strings.Module_NotEnabled, "AI")
+        : ai.Status == AiStatus.NotConfigured || ai.TranslationModelName is null
         ? Strings.Translate_NotConfigured
         : string.Format(Strings.Translate_ModelHint, (object?)(ai.TranslationModelName));
 
@@ -106,21 +144,28 @@ public sealed partial class TranslateView : UserControl, ISecondaryView, IDispos
     async Task Translate(bool force)
     {
         debounce.Stop();
-        var text = Source.Text.Trim();
+        var text = Source.Text;
         if (!force && text == last) return;
         last = text;
+        attributed = false;
         running?.Cancel();
-        if (text.Length == 0) { FromText.Text = Strings.Translate_AutoDetect; ToText.Text = NameOf(AutoTarget("")); ShowIdle(); return; }
+        if (string.IsNullOrWhiteSpace(text)) { FromText.Text = Strings.Translate_AutoDetect; ToText.Text = NameOf(AutoTarget("")); ShowIdle(); return; }
 
         target = manualTarget ?? AutoTarget(text);
         FromText.Text = string.Format(Strings.Translate_DetectedLanguage, (object?)(Detect(text)));
         ToText.Text = NameOf(target);
         ActionButton.Visibility = Visibility.Collapsed;
+        UpdateModel();
+        settingsSection = "translate";
+        if (Online is { } online) { await TranslateOnline(online, text); return; }
+        if (AiOff) { ShowMessage(Strings.Translation_AiDisabled, MessageAction.Settings); return; }   // 去「翻译」分区启用 AI 或改用在线翻译
+        settingsSection = "ai";
         if (ai.Status == AiStatus.NotConfigured)
         {
             ShowMessage(Strings.Translate_ConfigureHint, MessageAction.Settings);
             return;
         }
+        if (AiCloudGuide.ForStatus(ai) is { } guide) { ShowGuide(guide); return; }   // 选了 Pane 云 AI 但停用了 Pane 云 / 没登录（PANE-35）
 
         var cts = running = new CancellationTokenSource();
         Out.Text = "";
@@ -128,16 +173,44 @@ public sealed partial class TranslateView : UserControl, ISecondaryView, IDispos
         StateText.Text = Strings.Translate_Translating;
         try
         {
-            await foreach (var piece in ai.RunAsync(new AiRequest("translate", text, target, null), cts.Token))
+            if (translator == null) return;
+            await foreach (var piece in translator.TranslateTextAsync(text, target, cts.Token))
             {
                 if (cts.IsCancellationRequested) return;
                 Out.Text += piece;
             }
-            if (cts == running) StateText.Text = "";
+            if (cts == running) { StateText.Text = ""; attributed = true; }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) { if (cts == running) { StateText.Text = ""; last = ""; } }
+        catch (AiCloudException e) { if (cts == running) ShowGuide(AiCloudGuide.For(e)); }
         catch (AiSignInRequiredException e) { if (cts == running) ShowMessage(e.Message, MessageAction.Settings); }
         catch (AiCredentialException e) { if (cts == running) ShowMessage(e.Message, MessageAction.Settings); }
+        catch (Exception e) { if (cts == running) ShowMessage(App.FailureReason(e) ?? Strings.Translate_Failed, MessageAction.Retry); }
+    }
+
+    // 在线翻译（PANE-47）：一次返回整段（不伪造逐字）；失败按类别给前往设置或重试
+    async Task TranslateOnline(ITranslationService online, string text)
+    {
+        if (online.Status == TranslationStatus.NotConfigured) { ShowMessage(Strings.Translation_NotConfigured, MessageAction.Settings); return; }
+        var cts = running = new CancellationTokenSource();
+        Out.Text = "";
+        Out.Foreground = TextProto.Foreground;
+        StateText.Text = Strings.Translate_Translating;
+        try
+        {
+            await foreach (var piece in online.TranslateTextAsync(text, target, cts.Token))
+            {
+                if (cts.IsCancellationRequested) return;
+                Out.Text += piece;
+            }
+            if (cts == running) { StateText.Text = ""; attributed = true; }
+        }
+        catch (OperationCanceledException) { if (cts == running) { StateText.Text = ""; last = ""; } }
+        catch (TranslationException e) when (cts == running)
+        {
+            ShowMessage(Pane.Views.Screenshot.TranslationText.Message(e),
+                e.Problem is TranslationProblem.NotConfigured or TranslationProblem.Credential ? MessageAction.Settings : MessageAction.Retry);
+        }
         catch (Exception e) { if (cts == running) ShowMessage(App.FailureReason(e) ?? Strings.Translate_Failed, MessageAction.Retry); }
     }
 
@@ -149,8 +222,18 @@ public sealed partial class TranslateView : UserControl, ISecondaryView, IDispos
         ActionButton.Visibility = Visibility.Collapsed;
     }
 
-    enum MessageAction { Settings, Retry }
+    enum MessageAction { Settings, Retry, Guide }
     MessageAction messageAction;
+    string guideSection = "ai";
+
+    // Pane 云 AI 的引导（PANE-35）：说明 + 直达按钮（前往充值 / 前往设置 / 前往登录；充值暂不开放时点数不足也是前往设置，见 AiCloudGuide.RechargeEnabled）
+    void ShowGuide((string Text, string Button, string Section) guide)
+    {
+        ShowMessage(guide.Text, MessageAction.Guide);
+        guideSection = guide.Section;
+        ActionButton.Content = guide.Button;
+    }
+
     void ShowMessage(string message, MessageAction action)
     {
         Out.Text = message;
@@ -165,7 +248,9 @@ public sealed partial class TranslateView : UserControl, ISecondaryView, IDispos
 
     void OnAction(object sender, RoutedEventArgs e)
     {
-        if (messageAction == MessageAction.Settings) OpenSettings?.Invoke(this, EventArgs.Empty);
+        if (messageAction == MessageAction.Guide && guideSection != "ai") AiCloudGuide.Open(guideSection);
+        else if (messageAction == MessageAction.Guide) OpenSettings?.Invoke("ai");
+        else if (messageAction == MessageAction.Settings) OpenSettings?.Invoke(settingsSection);
         else _ = Translate(force: true);
     }
 

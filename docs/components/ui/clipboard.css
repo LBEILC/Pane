@@ -1,0 +1,290 @@
+/* 剪贴板面板（<pane-clipboard>）：搜索框、条目、底栏。面板在页面上的位置和高度由页面写（如 style.css 的 #clipboard）。
+ * 筛选条 .chips / .chip 和设置页共用，还在 style.css。WinUI：Views/ClipboardView.xaml、Views/Clipboard/ClipRows.cs。 */
+pane-clipboard { display: flex; flex-direction: column; overflow: hidden; }
+
+.clip-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-4) var(--space-2);
+}
+.clip-search {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  background: var(--fill-control);
+  box-shadow: inset 0 0 0 1px var(--stroke);
+  transition: box-shadow var(--dur-fast) var(--ease-smooth);
+}
+.clip-search:focus-within { box-shadow: inset 0 0 0 1px var(--stroke), 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+.clip-search svg { width: 15px; height: 15px; color: var(--text-3); flex: none; }
+.clip-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: var(--text-md);
+}
+.clip-search input::placeholder { color: var(--text-3); }
+
+.clip-list-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--stroke);
+}
+.clip-list {
+  position: relative;
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--space-1) var(--space-2) var(--space-2);
+  scrollbar-width: none;
+}
+
+.clip-item {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  gap: 10px;
+  padding: 10px var(--space-3);
+  border-radius: var(--radius-item);
+  cursor: default;
+}
+.clip-type {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--fill-control);
+  box-shadow: inset 0 0 0 1px var(--stroke);
+  color: var(--text-2);
+}
+.clip-type svg { width: 15px; height: 15px; }
+.clip-body { min-width: 0; }
+.clip-text {
+  font-size: var(--text-md);
+  line-height: 1.45;
+  color: var(--text-1);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
+}
+.clip-text.mono { font-family: var(--font-mono); font-size: 12.5px; }
+.clip-text mark { background: color-mix(in srgb, var(--text-1) 14%, transparent); color: inherit; font-weight: 600; border-radius: 3px; }
+/* Pane 云（2026-11-24）：别的电脑来的条目，说明行里电脑名前一个小显示器图标；设备筛选标签带同一个图标；
+   图片原图不在本机时，缩略图底部一条半透明状态（已过期 / 没同步的缩略图稍微压暗，表示不能粘贴原图） */
+.meta-dev { display: inline-flex; align-items: center; gap: 3px; }
+.meta-dev svg, .dev-chip svg { width: 12px; height: 12px; opacity: 0.8; }
+.dev-chip { display: inline-flex; align-items: center; gap: 4px; }
+.clip-thumb { position: relative; }
+.clip-thumb.only-thumb { filter: saturate(0.7) brightness(0.85); }
+.orig-state { position: absolute; left: 6px; right: 6px; bottom: 6px; display: flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 8px;
+  background: rgb(0 0 0 / 0.55); color: #fff; font-size: var(--text-xs); line-height: 1.4; backdrop-filter: blur(6px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.orig-state svg { flex: none; width: 12px; height: 12px; }
+.orig-spin { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid rgb(255 255 255 / 0.35); border-top-color: #fff; animation: orig-spin 0.8s linear infinite; }
+@keyframes orig-spin { to { transform: rotate(360deg); } }
+.clip-thumb {
+  /* 按原图比例：宽 = min(一整行, 140 × 比例)，高按比例，最矮 56（太扁的裁两边） */
+  display: block;
+  width: min(100%, calc(140px * var(--ratio, 1.78)));
+  aspect-ratio: var(--ratio, 1.78);
+  min-height: 56px;
+  border-radius: max(4px, calc(var(--radius-item) - 4px));
+  box-shadow: inset 0 0 0 1px var(--stroke);
+  background-size: cover;
+  background-position: center;
+}
+.clip-files { display: flex; flex-direction: column; gap: 2px; font-size: var(--text-md); }
+.clip-files span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 别的电脑来的文件：文件名 + 右侧状态（大小 / 进度 / 对勾），正在接收时下面一条 2px 进度条；没收到的文件名稍淡 */
+.clip-files.remote .file-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: center; }
+.clip-files.remote .file-name { opacity: 0.78; }
+.clip-files.remote .file-line.ready .file-name { opacity: 1; }
+.clip-files.remote .file-tail { display: inline-flex; align-items: center; font-size: var(--text-xs); color: var(--text-3); }
+.clip-files.remote .file-tail svg { width: 12px; height: 12px; }
+.file-bar { grid-column: 1 / -1; display: block; height: 2px; margin: 3px 0 1px; border-radius: 1px; background: var(--stroke); overflow: hidden; }
+.file-bar > i { display: block; height: 100%; border-radius: 1px; background: var(--accent); transition: width var(--dur-fast) linear; }
+.file-note { display: flex; align-items: flex-start; gap: 6px; margin-top: 2px; font-size: var(--text-xs); line-height: 16px; color: var(--text-2); }
+.file-note svg { flex: none; width: 12px; height: 12px; margin-top: 2px; color: var(--text-3); }
+.file-note.warn svg { color: var(--warning); }
+.clip-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+.clip-meta .pin { color: var(--text-2); display: inline-flex; }
+.clip-meta .pin svg { width: 12px; height: 12px; }
+.clip-meta .src {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  flex: none;
+}
+.clip-meta .src svg { width: 9px; height: 9px; stroke-width: 2.4; }
+.clip-meta .meta-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 条目右下角：平时显示 Alt+数字，选中或悬停时换成操作按钮；位置固定预留，不会盖住内容 */
+.clip-end {
+  position: relative;
+  flex: none;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+}
+.clip-end .hot {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  translate: 0 -50%;
+  opacity: 0.85;
+  transition: opacity var(--dur-fast) var(--ease-smooth);
+}
+.clip-actions {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-smooth);
+}
+.clip-actions .icon-btn { width: 24px; height: 24px; border-radius: 7px; }
+.clip-actions .icon-btn svg { width: 14px; height: 14px; }
+.clip-item:hover .clip-actions,
+.clip-item.is-selected .clip-actions { opacity: 1; pointer-events: auto; }
+.clip-item:hover .clip-end .hot,
+.clip-item.is-selected .clip-end .hot { opacity: 0; }
+
+
+/* ---------- 按键提示（2026-11-23）：pane-clipboard[data-hints] = button（默认）/ always / off ----------
+ * button：底栏不出，搜索框右边一个键盘图标按钮，悬停 200 ms 浮出玻璃浮层，竖着列全部快捷键（就地模式下列那个模式的键）。
+ * always：原来的底栏（只列最常用的五项）。off：底栏和按钮都没有。WinUI：设置 ClipboardSettings.KeyHints。 */
+pane-clipboard:not([data-hints="always"]) > .panel-foot { display: none; }
+.clip-hints-btn { flex: none; }
+pane-clipboard:not([data-hints="button"]) .clip-hints-btn { display: none; }
+
+/* ---------- 钉住与拖动（2026-11-25）----------
+ * 图钉按钮同文件窗口头部的「总在最前」：钉住时图钉实心，颜色不变（WinUI PaneIcon.IsFilled）。
+ * 搜索行除搜索框和按钮以外的留白可以按住拖动整个面板，悬停显示移动光标（WinUI Views/Controls/MoveSurface）。 */
+.clip-pin-btn { flex: none; }
+.clip-pin-btn.on { color: var(--text-2); }
+.clip-pin-btn.on:hover { color: var(--text-1); }
+.clip-pin-btn.on svg { fill: currentColor; }
+.clip-head { cursor: move; }
+.clip-search { cursor: text; }
+.clip-head button { cursor: default; }
+pane-clipboard.moving { user-select: none; transition: none; }
+.clip-hints-pop.glass { position: absolute; top: 52px; right: var(--space-3); z-index: 8; padding: 10px 12px; border-radius: 12px;
+  opacity: 0; transform: translateY(-4px); pointer-events: none; transition: opacity var(--dur-fast) var(--ease-smooth), transform var(--dur-normal) var(--ease-spring); }
+.clip-hints-pop.open { opacity: 1; transform: none; pointer-events: auto; }
+.clip-hints-pop pane-hints { display: grid; grid-template-columns: auto; gap: 6px; }
+pane-clipboard:not([data-hints="button"]) .clip-hints-pop { display: none; }
+
+.panel-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 9px var(--space-4);
+  border-top: 1px solid var(--stroke);
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+.panel-foot kbd { margin: 0 1px; }
+
+/* 右下角平时的 Alt+数字键帽隐藏后不能挡住操作按钮的点击 */
+.clip-end .hot { pointer-events: none; }
+.clip-actions { position: relative; z-index: 1; }
+
+/* ---------- 展开行：列表里收起的一块内容（剪贴板已固定区「还有 N 条」/「收起」） ----------
+ * 和列表项一样能被 ↑↓ 选中（选中 / 悬停高亮照常滑过来），Enter 或点击切换；箭头放在列表项图标那一列，展开后转 180°
+ * <div class="more-row" aria-expanded="false"><svg>chev-d</svg><span>还有 5 条</span></div>
+ * WinUI：Views/Clipboard 的 ClipMoreRow（ClipboardView.xaml 的 MoreTemplate） */
+.more-row { position: relative; z-index: 1; display: grid; grid-template-columns: 28px 1fr; align-items: center; gap: 10px; height: var(--control-md); padding: 0 var(--space-3);
+  border-radius: var(--radius-item); font-size: var(--text-sm); color: var(--text-2); cursor: default; transition: color var(--dur-fast) var(--ease-smooth); }
+.more-row svg { justify-self: center; width: 15px; height: 15px; transition: transform var(--dur-normal) var(--ease-spring); }
+.more-row[aria-expanded="true"] svg { transform: rotate(180deg); }
+.more-row:hover, .more-row.is-selected { color: var(--text-1); }
+
+/* ---------- 筛选条里的标签（2026-11-23）：类型筛选后面一道细分隔，再列标签；多了横向滚动，不出滚动条 ----------
+ * 选中照常用滑动高亮。标签可带一个色点（--tag-1～6，tokens.css），默认没有颜色。 */
+pane-clipboard .chips { overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; }
+pane-clipboard .chips::-webkit-scrollbar { display: none; }
+pane-clipboard .chips .chip { flex: none; }
+pane-clipboard .chips.inert { opacity: 0.45; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-smooth); }
+.chip-sep { flex: none; align-self: center; width: 1px; height: 14px; margin: 0 6px; background: var(--stroke); }
+.tag-chip { display: inline-flex; align-items: center; gap: 6px; }
+.tag-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--tag); }
+.tag-dot.lg { width: 10px; height: 10px; }
+
+/* 条目说明行上的小标签：中性浅底、xs 字，「带格式」同样式但不带色点；最多露 2 个，其余「+N」 */
+.clip-tag { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 16px; padding: 0 6px; border-radius: 8px;
+  background: var(--fill-control); box-shadow: inset 0 0 0 1px var(--stroke); color: var(--text-2); font-size: 10.5px; line-height: 16px; white-space: nowrap; }
+.clip-tag.more { padding: 0 5px; color: var(--text-3); }
+.clip-tag.rich { color: var(--text-3); background: transparent; }
+.clip-tag .tag-dot { width: 5px; height: 5px; }
+
+/* ---------- 就地列表：操作列表（Ctrl+K / 右键）和标签选择（Ctrl+T）共用一种行，照启动器 .lx-row 缩到剪贴板的尺寸 ----------
+ * 行 40 高：28 的图标格、文字、右侧（快捷键小字 + 数字键帽 / 勾）。危险项（删除）只把文字和图标变红。 */
+.clip-op { position: relative; z-index: 1; display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 10px; height: 40px; padding: 0 var(--space-3);
+  border-radius: var(--radius-item); cursor: default; }
+.clip-op-ic { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--fill-control); box-shadow: inset 0 0 0 1px var(--stroke); color: var(--text-2); }
+.clip-op-ic svg { width: 15px; height: 15px; }
+.clip-op-t { min-width: 0; font-size: var(--text-md); color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clip-op-s { margin-left: 8px; font-size: var(--text-xs); color: var(--text-3); }
+.clip-op-k { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); }
+.clip-op-k .key-text { font-size: var(--text-xs); color: var(--text-3); }
+.clip-op-k svg { width: 16px; height: 16px; }
+.clip-op.danger .clip-op-t, .clip-op.danger .clip-op-ic { color: var(--danger); }
+.clip-op.is-tag.on .clip-op-t { font-weight: 600; }
+/* 标签选择下面的一句说明：有标签的内容一直保存 */
+.clip-note { position: relative; z-index: 1; display: flex; gap: 6px; margin: var(--space-2) var(--space-3) 0; padding-top: var(--space-2); border-top: 1px solid var(--stroke);
+  font-size: var(--text-xs); line-height: 1.5; color: var(--text-3); }
+.clip-note svg { flex: none; width: 13px; height: 13px; margin-top: 2px; }
+
+/* ---------- 编辑（Ctrl+E）：这一条原地换成编辑框，最高 240 后在框里滚动；下面一行说明 + 放弃 / 保存 / 保存并粘贴 ---------- */
+.clip-editor { display: block; width: 100%; min-height: 64px; max-height: 240px; padding: 7px 9px; border: 0; outline: 0; resize: none;
+  border-radius: var(--radius-control); background: var(--fill-control); color: var(--text-1);
+  box-shadow: inset 0 0 0 1px var(--stroke), 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
+  font: inherit; font-size: var(--text-md); line-height: 1.45; scrollbar-width: thin; }
+.clip-editor.mono { font-family: var(--font-mono); font-size: 12.5px; }
+.clip-edit-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-2); }
+.clip-edit-note { min-width: 0; font-size: var(--text-xs); color: var(--text-3); }
+.clip-edit-bar .btn-row { flex: none; gap: 6px; }
+.clip-edit-bar .btn.inline { height: 26px; padding: 0 10px; font-size: var(--text-xs); }
+.clip-item.is-editing { cursor: auto; }
+
+/* ---------- 拖动高度（2026-11-23）、宽度（issue 124）：上下边缘各 8px 的拖动区，光标上下箭头；靠近或拖动时浮出一条居中细线 ----------
+ * 双击恢复默认 640。WinUI 由面板自己处理拖动（不走系统缩放，不激活面板），松手存进 ClipboardSettings。 */
+pane-clipboard { position: relative; }
+.clip-grip { position: absolute; left: 24px; right: 24px; height: 8px; z-index: 5; cursor: ns-resize; }
+.clip-grip.top { top: 0; }
+.clip-grip.bottom { bottom: 0; }
+.clip-grip::after { content: ""; position: absolute; left: 50%; width: 36px; height: 3px; margin-left: -18px; border-radius: 2px; background: var(--text-3);
+  opacity: 0; transition: opacity var(--dur-fast) var(--ease-smooth); }
+.clip-grip.top::after { top: 3px; }
+.clip-grip.bottom::after { bottom: 3px; }
+.clip-grip:hover::after, pane-clipboard.resizing .clip-grip:active::after { opacity: 0.7; }
+/* 左右边缘改宽度（issue 124，2026-12-10）：8px 宽、上下各让出 24（不压圆角和上下拖动区），光标左右箭头，居中竖线 3 × 36。
+ * 最窄 320（紧凑档），最宽视口的 90%；拖左边缘时右边不动。双击回到设置里选的档位（WinUI 存 ClipboardSettings.PanelWidth，归零即回档位） */
+.clip-grip.left, .clip-grip.right { top: 24px; bottom: 24px; left: auto; right: auto; width: 8px; height: auto; cursor: ew-resize; }
+.clip-grip.left { left: 0; }
+.clip-grip.right { right: 0; }
+.clip-grip.left::after, .clip-grip.right::after { left: auto; top: 50%; width: 3px; height: 36px; margin: -18px 0 0; }
+.clip-grip.left::after { left: 3px; }
+.clip-grip.right::after { right: 3px; }
+pane-clipboard.resizing { user-select: none; }
+pane-clipboard.resetting { transition: height var(--dur-normal) var(--ease-spring), top var(--dur-normal) var(--ease-spring),
+  width var(--dur-normal) var(--ease-spring), left var(--dur-normal) var(--ease-spring); }

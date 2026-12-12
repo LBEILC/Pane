@@ -1,0 +1,17 @@
+/* 提示气泡（ui/tooltip.js 接管 title；类名 .pane-tip，不和页面里的 .tip 撞）。WinUI：Themes/Controls.xaml 的隐式 ToolTip 样式（独立弹出窗口透不出背后，底近乎不透明；出现用系统淡入）。
+ * 玻璃底、圆角 9、内边距 6 10、xs 字行高 1.5、最宽 260；出现时上移 4 并放大到 1（快档淡入、弹簧位移）。 */
+.pane-tip {
+  z-index: 120;
+  max-width: 260px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--text-1);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px) scale(0.97);
+  transition: opacity var(--dur-fast) var(--ease-smooth), transform var(--dur-normal) var(--ease-spring);
+}
+.pane-tip.below { transform: translateY(-4px) scale(0.97); }
+.pane-tip.open { opacity: 1; transform: none; }

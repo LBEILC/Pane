@@ -12,25 +12,27 @@ using Pane.Settings;
 internal static partial class Program
 {
     // 参数是本机从源码构建的开发服务和它的套餐文件。整个服务（含 SQLite 和块）只使用本次临时目录。
-    static async Task Live(string binary,string plans,string? baseline=null,string? current=null,bool clipboard=false,string? perf=null,bool localSettingsOnly=false,bool echo=false,bool notes=false,string? mobileVectors=null)
+    static async Task Live(string binary,string plans,string? baseline=null,string? current=null,bool clipboard=false,string? perf=null,bool localSettingsOnly=false,bool echo=false,bool notes=false,string? mobileVectors=null,bool files187=false)
     {
         string root = Directory.CreateTempSubdirectory("Pane-live-112-").FullName;
-        string db = Path.Combine(root,"test.db");
-        using var socket = new TcpListener(IPAddress.Loopback,0);
-        socket.Start();
-        int port = ((IPEndPoint)socket.LocalEndpoint).Port;
-        socket.Stop();
-        var start = new ProcessStartInfo(Path.GetFullPath(binary)) { WorkingDirectory=root, UseShellExecute=false, CreateNoWindow=true };
-        start.ArgumentList.Add("serve");
-        foreach(var (name,value) in new Dictionary<string,string> {
-            ["DEV_MODE"]="true",["LISTEN_ADDR"]="127.0.0.1:"+port,["PLANS_FILE"]=Path.GetFullPath(plans),
-            ["DB_PATH"]=db,["BLOB_DIR"]=Path.Combine(root,"blobs"),["PANE_MIN_VERSION"]="0.1.0",
-            ["PANE_PEPPER"]="pane-local-pepper",["AFDIAN_TOKEN"]="",["BACKUP_ENABLED"]="false" })
-            start.Environment[name]=value;
-        using var server=Process.Start(start)!;
-        Environment.SetEnvironmentVariable("PANE_CLOUD_BASE",$"http://127.0.0.1:{port}/api/v1");
+        Process? server = null;
         try
         {
+            string db = Path.Combine(root,"test.db");
+            using var socket = new TcpListener(IPAddress.Loopback,0);
+            socket.Start();
+            int port = ((IPEndPoint)socket.LocalEndpoint).Port;
+            socket.Stop();
+            var start = new ProcessStartInfo(Path.GetFullPath(binary)) { WorkingDirectory=root, UseShellExecute=false, CreateNoWindow=true };
+            start.ArgumentList.Add("serve");
+            foreach(var (name,value) in new Dictionary<string,string> {
+                ["DEV_MODE"]="true",["LISTEN_ADDR"]="127.0.0.1:"+port,["PLANS_FILE"]=Path.GetFullPath(plans),
+                ["DB_PATH"]=db,["BLOB_DIR"]=Path.Combine(root,"blobs"),["PANE_MIN_VERSION"]="0.1.0",
+                ["PANE_PEPPER"]="pane-local-pepper",["AFDIAN_TOKEN"]="",["BACKUP_ENABLED"]="false" })
+                start.Environment[name]=value;
+            server=Process.Start(start)!;
+            Environment.SetEnvironmentVariable("PANE_CLOUD_BASE",$"http://127.0.0.1:{port}/api/v1");
+
             using var probe=new HttpClient();
             await Until(async () => {
                 try { using var r=await probe.GetAsync($"http://127.0.0.1:{port}/"); return true; }
@@ -42,9 +44,11 @@ internal static partial class Program
                 foreach(var arg in new[]{"--no-warnings","-e",
                     "const db=new(require('node:sqlite').DatabaseSync)(process.argv[1]);db.exec('PRAGMA busy_timeout=5000');if(process.argv[3]==='q')console.log(Object.values(db.prepare(process.argv[2]).get())[0]);else db.exec(process.argv[2]);db.close()",
                     db,sql,query?"q":"x"}) run.ArgumentList.Add(arg);
-                using var p=Process.Start(run)!; var output=p.StandardOutput.ReadToEnd(); p.WaitForExit();
+                using var p=Process.Start(run)!;
+                var output=p.StandardOutput.ReadToEndAsync();
+                if (!p.WaitForExit(15000)) { p.Kill(true); p.WaitForExit(); throw new TimeoutException("临时 SQLite 操作超时"); }
                 if(p.ExitCode!=0)throw new InvalidOperationException("临时 SQLite 操作失败");
-                return output.Trim();
+                return output.GetAwaiter().GetResult().Trim();
             }
             void Fixture(string owner,string dev,string path)
             {
@@ -55,7 +59,7 @@ internal static partial class Program
                 Sql($"""
                     INSERT OR IGNORE INTO pane_users(id,email,nickname,created_at,salt,iterations,auth_salt,verifier,wrapped,terms,privacy,consent_at,cross_border)
                     VALUES('{owner}','{owner}@example.test','sample',1,'',600000,x'00',x'00','','1','1',1,1);
-                    INSERT OR IGNORE INTO pane_devices VALUES('{owner}','{dev}','fixture',1,1);
+                    INSERT OR IGNORE INTO pane_devices(uid,id,name,first_seen,last_seen) VALUES('{owner}','{dev}','fixture',1,1);
                     INSERT OR REPLACE INTO pane_sessions(hash,uid,device,renewed,expires) VALUES('{hash}','{owner}','{dev}',unixepoch(),unixepoch()+3600);
                     INSERT INTO pane_periods(uid,start,tier,base_tier,granted,source) SELECT '{owner}',1,'year','year',1,'test'
                     WHERE NOT EXISTS(SELECT 1 FROM pane_periods WHERE uid='{owner}');
@@ -70,6 +74,7 @@ internal static partial class Program
                 s.Save(s.Current with{Modules=new(){["cloud"]=true},SyncOptions=new(Enabled:true)});
                 Fixture(owner,dev,dir);return s;
             }
+            if (files187) { await LiveFiles187(Store,Sql); return; }
             if (mobileVectors != null) { await LiveMobile(Store,mobileVectors); return; }
             if (notes) { await LiveNotes(Store,Sql); return; }
             if(clipboard)
@@ -188,7 +193,7 @@ internal static partial class Program
             await sa.SyncNowAsync(default);a.Update(s=>s with{General=s.General with{PanelRadius=30}});await sa.SyncNowAsync(default);
             string data=Sql($"SELECT data FROM pane_records WHERE uid='first' AND id='{known}'",true);
             Check(JsonNode.Parse(SyncCrypto.Decrypt(aa.DataKey,"settings",known,data))!["extra"]!.GetValue<string>()=="future","未知字段保留");
-            var journal=SyncJournal.Read(Path.Combine(a.DirectoryPath,"cloud","sync.json"));
+            var journal=SyncJournal.Read(new SyncJournalFiles(a.DirectoryPath).PathFor(SyncBackendKind.Cloud,"first"));
             Check((string?)journal.Records[future].Body?["val"]=="x" && journal.Records[opaque].Unknown!=null,"未知路径和类别保留");
             // 超过一页的未知类别，用同一真实账号的协议接口分批写入。
             for(int page=0;page<2;page++)
@@ -214,7 +219,7 @@ internal static partial class Program
             foreach(var mode in Enum.GetValues<SyncMergeChoice>())
             {
                 string dir=Path.Combine(root,"switch"+mode);var s=new SettingsStore(dir,Defaults());s.Load();
-                File.Copy(Path.Combine(a.DirectoryPath,"cloud","sync.json"),PrepareFile(dir),true);
+                File.Copy(new SyncJournalFiles(a.DirectoryPath).PathFor(SyncBackendKind.Cloud,"first"),PrepareFile(dir),true);
                 s.Save(s.Current with{Modules=new(){["cloud"]=true},General=s.Current.General with{PanelRadius=43},SyncOptions=new(Enabled:true)});
                 string owner="next"+mode;Fixture(owner,"a",dir);
                 await using var acct=new AccountService(dir,"1.0.0");
@@ -246,13 +251,11 @@ internal static partial class Program
         }
         finally
         {
-            if(!server.HasExited)server.Kill();await server.WaitForExitAsync();
-            // Windows 进程刚退出时 SQLite 文件句柄可能仍在释放，等本次夹具目录可删除。
-            for(int attempt=0;;attempt++)
+            using (server)
             {
-                try { Directory.Delete(root,true); break; }
-                catch(IOException) when(attempt<20) { await Task.Delay(250); }
+                if (server != null && !server.HasExited) { server.Kill(true); await server.WaitForExitAsync(); }
             }
+            TestTemp.Delete(root, "Pane-live-112-");
         }
     }
     static async Task Measure(string executable,string label,string data)
@@ -271,7 +274,7 @@ internal static partial class Program
         try
         {
             if(label is "on" or "clipboard" or "settings")
-                await Until(()=>Task.FromResult(File.Exists(Path.Combine(data,"cloud","sync.json")) && SyncJournal.Read(Path.Combine(data,"cloud","sync.json")) is {LastSuccess:not null} journal && journal.ClipboardEnabled==(label=="clipboard")),"AOT 首次同步");
+                await Until(()=>Task.FromResult(Directory.Exists(Path.Combine(data,"sync")) && Directory.EnumerateFiles(Path.Combine(data,"sync"),"cloud-*.json").Any(f => SyncJournal.Read(f) is {LastSuccess:not null} journal && journal.ClipboardEnabled==(label=="clipboard"))),"AOT 首次同步");
             await Task.Delay(5000);
             app.Refresh(); var cpu=app.TotalProcessorTime;var timer=Stopwatch.StartNew();
             var samples=new List<double>();
@@ -282,10 +285,13 @@ internal static partial class Program
         finally
         {
             info.ArgumentList.Clear();info.ArgumentList.Add("--exit");
-            using var stop=Process.Start(info)!;
-            await stop.WaitForExitAsync();
-            if(!app.WaitForExit(5000)){app.Kill();await app.WaitForExitAsync();throw new InvalidOperationException("测试实例退出超时");}
-            Check(app.ExitCode==0 && stop.ExitCode==0,"隔离实例正常退出");
+            try
+            {
+                using var stop=Process.Start(info)!;
+                if (!stop.WaitForExit(10000)) { stop.Kill(true); await stop.WaitForExitAsync(); throw new TimeoutException("退出请求超时"); }
+                Check(app.WaitForExit(5000) && app.ExitCode==0 && stop.ExitCode==0,"隔离实例正常退出");
+            }
+            finally { if (!app.HasExited) { app.Kill(true); await app.WaitForExitAsync(); } }
         }
     }
     static string PrepareFile(string root) => Path.Combine(Directory.CreateDirectory(Path.Combine(root,"cloud")).FullName,"sync.json");

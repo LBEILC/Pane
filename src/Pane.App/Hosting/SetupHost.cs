@@ -49,7 +49,7 @@ internal sealed class SetupHost : IDisposable
             view = SetupEntry.Uninstall ? new UninstallView(service) : new SetupView(service);
             operation = () => service.Operation;
         }
-        panel = new(SetupEntry.Uninstall ? Strings.Setup_UninstallTitle : Strings.Setup_InstallTitle, (UIElement)view, view, glass, true);
+        panel = CreatePanel(SetupEntry.Uninstall, view, glass);
         panel.Hidden += async (_, _) =>
         {
             // 标题栏关闭或 Esc 也必须等事务完成，不能让后台复制随进程一起中断。
@@ -69,6 +69,9 @@ internal sealed class SetupHost : IDisposable
         }
         timer = queue.CreateTimer(); timer.Interval = TimeSpan.FromMilliseconds(8); timer.Tick += (_, _) => panel.Tick(); timer.Start();
     }
+    internal static GlassPanel CreatePanel(bool uninstall, IPanelView view, GlassParameters glass) =>
+        new(uninstall ? Strings.Setup_UninstallTitle : Strings.Setup_InstallTitle, (UIElement)view, view, glass, true);
+
     // 设计预览截图用：PANE_WALLPAPER 指定的原型壁纸铺满主屏，放在安装窗口后面，截图里不会出现用户自己的屏幕内容
     Window? background;
     void ShowPreviewBackground()

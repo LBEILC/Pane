@@ -30,8 +30,6 @@ internal partial class MemoJson : JsonSerializerContext;
 internal static class NoteDisk
 {
     internal const string DirectoryName = "备忘录", Index = ".index.json";
-    internal static string FolderFor(string data, LargeFilesLocation? location) =>
-        Path.Combine(location is { IsDefault: false } ? location.Path : data, DirectoryName);
     internal static string NewId() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(16))
         .TrimEnd('=').Replace('+', '-').Replace('/', '_');
     internal static bool ValidId(string? id) => id is { Length: 22 } &&

@@ -89,7 +89,7 @@ internal sealed partial class UpdateService
             if (disposed || generation != checkGeneration) { gate.Release(); return; }
             checking = cancel; activeStep = UpdateStep.Check;
         }
-        try { await CheckCore(cancel.Token).ConfigureAwait(false); }
+        try { await CheckCore(cancel.Token, scheduled).ConfigureAwait(false); }
         catch (OperationCanceledException)
         { Set(cancel.IsCancellationRequested ? (Latest == null ? UpdateState.Idle : UpdateState.Available) : UpdateState.Failed, cancel.IsCancellationRequested ? null : Strings.Update_CheckTimeout); }
         catch (Exception e) when (Expected(e)) { Set(UpdateState.Failed, Message(e)); }

@@ -301,6 +301,7 @@ sealed partial class ScreenshotSession
     {
         if (finishing) return true;
         if (RecordMode) return RecordKey(from, key, shift);
+        if (DelayMode) return DelayKey(from, key, shift);
         var owner = Owner ?? from;
         switch (key)
         {
@@ -387,8 +388,17 @@ sealed partial class ScreenshotSession
 
     public void Recognize() => Finish((image, _) => App.RecognizeScreenshot(image));
 
-    /// <summary>翻译（issue 104）：本机识别文字后打开翻译窗口，不发图片。</summary>
-    public void Translate() => Finish((image, _) => App.TranslateScreenshot(image));
+    /// <summary>提取文字（PANE-46，issue 117）：本机识别选区里的文字，打开提取文字窗口；不看 AI 开关，不发图片。</summary>
+    public void ExtractText() => Finish((image, _) => { App.ExtractScreenshotText(image); return Task.CompletedTask; });
+
+    /// <summary>
+    /// 翻译（issue 104）：本机识别文字后打开翻译窗口，不发图片。PANE-47 起原位译文可用时，选区原位贴出来、直接在贴图上显示译文（同「贴图」的位置）。
+    /// </summary>
+    public void Translate()
+    {
+        var bounds = Selection;
+        Finish((image, _) => App.TranslateScreenshot(image, bounds));
+    }
 
     /// <summary>实时贴图：吸附的窗口原位实时贴出来（不合成、不记上次截图）。</summary>
     public void PinLive()

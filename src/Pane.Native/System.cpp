@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <UIAutomation.h>
 #include <exdisp.h>
+#include <netlistmgr.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <wrl/client.h>
@@ -14,6 +15,29 @@
 #include "ReplayInput.h"
 using Microsoft::WRL::ComPtr;
 #define API extern "C" __declspec(dllexport)
+
+// 每次重建监听时从 NLM 查询网卡当前类别；未知或存在公用连接的网卡不监听。
+API BOOL PanePrivateAdapter(const GUID* adapter) {
+    HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    struct Cleanup { HRESULT value; ~Cleanup(){ if (SUCCEEDED(value)) CoUninitialize(); } } cleanup{init};
+    if (!adapter || (FAILED(init) && init != RPC_E_CHANGED_MODE)) return FALSE;
+    ComPtr<INetworkListManager> manager;
+    ComPtr<IEnumNetworkConnections> connections;
+    if (FAILED(CoCreateInstance(CLSID_NetworkListManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&manager))) ||
+        FAILED(manager->GetNetworkConnections(&connections))) return FALSE;
+    bool found = false;
+    ComPtr<INetworkConnection> connection;
+    while (connections->Next(1, connection.ReleaseAndGetAddressOf(), nullptr) == S_OK) {
+        GUID id{};
+        if (FAILED(connection->GetAdapterId(&id)) || !IsEqualGUID(id, *adapter)) continue;
+        ComPtr<INetwork> network;
+        NLM_NETWORK_CATEGORY category;
+        if (FAILED(connection->GetNetwork(&network)) || FAILED(network->GetCategory(&category)) ||
+            category == NLM_NETWORK_CATEGORY_PUBLIC) return FALSE;
+        found = true;
+    }
+    return found;
+}
 namespace {
 std::atomic<unsigned> commandEpoch=0;
 std::recursive_timed_mutex inputMutex;

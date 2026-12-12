@@ -1,0 +1,17 @@
+/* 主题色色块（<pane-swatch>）。WinUI：SettingsView.Controls.cs 的 Swatch、SettingsView.General.cs（StackPanel 间距 8）。
+ * 每块占 34 见方；里面 26 的圆、1px 白 25% 细边；选中时最外圈 2px 同色环（环和色块之间空 2px）。 */
+.swatches { display: flex; gap: 8px; }
+pane-swatch { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 50%; outline: 0; cursor: default;
+  box-shadow: inset 0 0 0 2px transparent;
+  transition: box-shadow var(--dur-fast) var(--ease-smooth), transform var(--dur-fast) var(--ease-spring); }
+pane-swatch > span { width: 26px; height: 26px; border-radius: 50%; background: var(--swatch); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.25); }
+pane-swatch[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--swatch); }
+pane-swatch:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+pane-swatch:active { transform: scale(var(--press-scale-swatch)); }
+/* 标签色点（pane-swatch.tag，198 补进组件库）。WinUI：SettingsView.ClipboardLook.cs 的 TagDotButton（剪贴板、备忘录标签的色点格共用）。
+ * 每个占 20 见方，里面 12 的圆点；color="none" 是「无」：空心、1px 文字色细边；选中时外圈 2px 主题色环。一排间距 4。 */
+.tag-picks { display: flex; gap: 4px; align-items: center; }
+pane-swatch.tagdot { width: 20px; height: 20px; }
+pane-swatch.tagdot > span { width: 12px; height: 12px; box-shadow: none; }
+pane-swatch.tagdot[color="none"] > span { background: transparent; box-shadow: inset 0 0 0 1px var(--text-2); }
+pane-swatch.tagdot[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }

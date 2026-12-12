@@ -660,7 +660,7 @@ static quirc_float_t length(struct quirc_point a, struct quirc_point b)
 }
 /* Estimate grid size by determing distance between capstones
  */
-static void measure_grid_size(struct quirc *q, int index)
+static int measure_grid_size(struct quirc *q, int index)
 {
 	struct quirc_grid *qr = &q->grids[index];
 
@@ -678,9 +678,11 @@ static void measure_grid_size(struct quirc *q, int index)
 	
 	quirc_float_t grid_size_estimate = (ver_grid + hor_grid) / 2;
 
-	int ver = (int)((grid_size_estimate - 17.0 + 2.0) / 4.0);
-	
-	qr->grid_size =  4*ver + 17;
+	/* 周期纹理可能被当作相距很远的定位图形。取整前排除版本 1～40 以外的估计值。 */
+	quirc_float_t ver = (grid_size_estimate - 17.0 + 2.0) / 4.0;
+	if (!(ver >= 1 && ver < QUIRC_MAX_VERSION + 1))
+		return 0;
+	return 4 * (int)ver + 17;
 }
 
 /* Read a cell from a grid using the currently set perspective
@@ -947,7 +949,9 @@ static void record_qr_grid(struct quirc *q, int a, int b, int c)
 	/* Check the timing pattern by measuring grid size. This doesn't require a perspective
 	 * transform.
 	 */
-	measure_grid_size(q, qr_index);
+	qr->grid_size = measure_grid_size(q, qr_index);
+	if (!qr->grid_size)
+		goto fail;
 	/* Make an estimate based for the alignment pattern based on extending
 	 * lines from capstones A and C.
 	 */
@@ -1118,13 +1122,18 @@ void quirc_end(struct quirc *q)
 void quirc_extract(const struct quirc *q, int index,
 		   struct quirc_code *code)
 {
-	const struct quirc_grid *qr = &q->grids[index];
+	const struct quirc_grid *qr;
 	int y;
 	int i = 0;
 
 	memset(code, 0, sizeof(*code));
 
-	if (index < 0 || index > q->num_grids)
+	if (index < 0 || index >= q->num_grids)
+		return;
+
+	/* 提取失败时保留清零的输出，避免调用方把超出位图容量的尺寸传入重试。 */
+	qr = &q->grids[index];
+	if (!quirc_bitmap_size_valid(qr->grid_size) || qr->grid_size == 17)
 		return;
 
 	perspective_map(qr->c, 0.0, 0.0, &code->corners[0]);
@@ -1134,12 +1143,6 @@ void quirc_extract(const struct quirc *q, int index,
 	perspective_map(qr->c, 0.0, qr->grid_size, &code->corners[3]);
 
 	code->size = qr->grid_size;
-
-	/* Skip out early so as not to overrun the buffer. quirc_decode
-	 * will return an error on interpreting the code.
-	 */
-	if (code->size > QUIRC_MAX_GRID_SIZE)
-		return;
 
 	for (y = 0; y < qr->grid_size; y++) {
 		int x;

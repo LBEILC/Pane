@@ -14,11 +14,59 @@ internal static partial class Program
         {
             var store = new SettingsStore(root.FullName, Defaults());
             store.Load();
-            var localStart = store.Current with { Launcher = store.Current.Launcher with { StartKey = true, StartOnly = true } };
+            var f1 = new Hotkey(KeyModifiers.None,112);
+            var original = store.Current;
+            var local = HotkeyPolicy.SetOverride(original,"screenshot",f1);
+            var mouse=new Hotkey(KeyModifiers.None,6);
+            local=HotkeyPolicy.SetOverride(local,"record",mouse);
+            store.Save(local);
+            store.Load();
+            Check(HotkeyPolicy.Effective(store.Current,"screenshot")==f1 && store.Current.Screenshot.Hotkey==original.Screenshot.Hotkey,"本机覆盖往返且原字段保留");
+            var raw = JsonSerializer.SerializeToNode(local,SettingsJson.Default.PaneSettings)!.AsObject();
+            var map = raw["LocalHotkeys"]!.AsObject();
+            map["words"]=new JsonObject { ["Modifiers"]="unknown", ["VirtualKey"]=113 };
+            map["memo"]=7;
+            map["clipboard"]=new JsonObject { ["VirtualKey"]=123 };
+            map["pin"]=null;
+            map["delay-screenshot"]=new JsonObject { ["Modifiers"]="None",["VirtualKey"]=1 };
+            map["pins-toggle"]=new JsonObject { ["Modifiers"]="None",["VirtualKey"]=2 };
+            map["pin-restore"]=new JsonObject { ["Modifiers"]="Ctrl",["VirtualKey"]=4 };
+            var clean=raw.Deserialize(SettingsJson.Default.PaneSettings)!.LocalHotkeys;
+            Check(clean.Count==2 && clean["record"]==mouse,"只忽略坏条目");
+            LocalSettingsFields.Apply(raw,null);
+            Check(!raw.ContainsKey("LocalHotkeys") && raw.Deserialize(SettingsJson.Default.PaneSettings)!.LocalHotkeys.Count==0,"导出和旧版缺字段");
+            var localNode=JsonSerializer.SerializeToNode(local,SettingsJson.Default.PaneSettings)!.AsObject();
+            LocalSettingsFields.Apply(raw,localNode);
+            Check(raw.Deserialize(SettingsJson.Default.PaneSettings)!.LocalHotkeys["screenshot"]==f1,"导入保留本机绑定");
+            var leaves=SyncData.Leaves(local);
+            Check(!leaves.Any(p=>p.Key.StartsWith("LocalHotkeys")),"不上传覆盖表");
+            Check(SyncData.Apply(local,new JsonObject { ["LocalHotkeys"]=new JsonObject() }).LocalHotkeys["screenshot"]==f1,"忽略远程覆盖表");
+            store.UpdateFromSync(s=>SyncData.Apply(s,new JsonObject { ["LocalHotkeys.screenshot.VirtualKey"]=113 }));
+            Check(store.Current.LocalHotkeys["screenshot"]==f1,"应用同步时保留本机子项");
+            var bad=SyncData.Apply(original,new JsonObject { ["Screenshot.Hotkey"]=JsonSerializer.SerializeToNode(f1,SettingsJson.Default.Hotkey) });
+            Check(HotkeyPolicy.Effective(bad,"screenshot")==ScreenshotSettings.DefaultHotkey,"原同步字段拒绝裸键");
+            var another=HotkeyPolicy.SetOverride(local,"memo",new(KeyModifiers.None,113));
+            var reverted=HotkeyPolicy.Rollback(another,"screenshot",original,local);
+            Check(HotkeyPolicy.Effective(reverted,"screenshot")==ScreenshotSettings.DefaultHotkey && reverted.LocalHotkeys.ContainsKey("memo"),"竞争回滚保留其他动作");
+            var syncedBase=HotkeyPolicy.SetBase(local,"screenshot",new(KeyModifiers.Ctrl,114));
+            var revertedAfterSync=HotkeyPolicy.Rollback(syncedBase,"screenshot",original,local);
+            Check(!revertedAfterSync.LocalHotkeys.ContainsKey("screenshot") && revertedAfterSync.Screenshot.Hotkey==syncedBase.Screenshot.Hotkey,"回滚失败的覆盖时保留并发同步的原组合键");
+            store.Save(original);
+            var localStart = store.Current with { Launcher = store.Current.Launcher with { StartKey = true, StartOnly = true, StartTarget = StartTarget.AppLibrary } };
             var outgoing = SyncData.Leaves(localStart);
-            var incoming = SyncData.Apply(localStart, new JsonObject { ["Launcher.StartKey"] = false, ["Launcher.StartOnly"] = false });
+            var incoming = SyncData.Apply(localStart, new JsonObject { ["Launcher.StartKey"] = false, ["Launcher.StartOnly"] = false, ["Launcher.StartTarget"] = "Launcher" });
             Check(!outgoing.ContainsKey("Launcher.StartKey") && !outgoing.ContainsKey("Launcher.StartOnly") &&
                 incoming.Launcher.StartKey && incoming.Launcher.StartOnly, "开始菜单替换和配套热键开关只在本机生效");
+            Check(!outgoing.ContainsKey("Launcher.StartTarget") && incoming.Launcher.StartTarget == StartTarget.AppLibrary,
+                "开始键目标不上传也不被远端覆盖");
+            var shared = original with {
+                AppLibrary = new(Hotkey.Unset, AppLibraryArrange.Custom, false) { Layout = new([], ["app:other"], [], ["Tools"]) },
+                General = original.General with { TrayItems = ["memo","app-library"] }
+            };
+            var copy = SyncData.Apply(original, SyncData.Leaves(shared));
+            Check(copy.AppLibrary.Hotkey == Hotkey.Unset && !copy.AppLibrary.AutoFolders && copy.AppLibrary.Arrange == AppLibraryArrange.Custom &&
+                copy.AppLibrary.Layout?.Order.SequenceEqual(["app:other"]) == true && copy.General.TrayItems!.SequenceEqual(["memo","app-library"]),
+                "布局、明确不设热键和托盘顺序一起同步");
             static bool AllOn(LauncherSettings l) =>
                 l.RememberWebSearches && l.RememberOpenedPrograms && l.SearchSystemSettings && l.LearnSelections;
             Check(AllOn(store.Current.Launcher) && store.Current.LauncherSwitchesRestored, "全新安装");
@@ -42,7 +90,7 @@ internal static partial class Program
             Check(!store.Current.Launcher.LearnSelections && store.Current.LauncherSwitchesRestoredAt == disk.LauncherSwitchesRestoredAt,
                 "恢复后再次关闭并重读");
         }
-        finally { root.Delete(true); }
+        finally { TestTemp.Delete(root.FullName, "Pane-153-"); }
     }
     [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "仅在未裁剪的测试入口反射设置模型。")]
     [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "仅在未裁剪的测试入口构造值类型零值。")]

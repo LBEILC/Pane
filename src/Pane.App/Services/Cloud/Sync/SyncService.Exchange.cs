@@ -100,18 +100,22 @@ internal sealed partial class SyncService
         return rec;
     }
 
-    async Task<bool> Initial(SyncJournal j,string owner,string token,byte[] key,string device,SyncOptions options,CancellationToken ct)
+    async Task<bool> Initial(SyncJournal j,string owner,byte[] key,string device,SyncOptions options,CancellationToken ct)
     {
         var cloud = new List<JsonObject>();
-        long cursor = 0;
+        string? checkpoint = null;
+        long? cloudCursor = null;
         do
         {
-            var reply = await account.SyncRequest("sync",new() { ["initial"] = true, ["cursor"] = cursor, ["changes"] = new JsonArray() },token,ct);
+            var reply = await Backend.ReadInitialAsync(checkpoint, ct);
+            if ((bool?)reply["incomplete"] == true) throw new LibraryError("missing_parent");
             foreach (var node in Rows(reply,"changes")) cloud.Add(node);
-            cursor = (long)reply["seq"]!;
+            checkpoint = (string)reply["checkpoint"]!;
+            cloudCursor = (long?)reply["seq"];
             if ((bool?)reply["more"] != true) break;
         } while(true);
         ct.ThrowIfCancellationRequested();
+        if (IsFree) cloud = CurrentHeads(cloud);
         bool switched = j.Account != null && j.Account != owner;
         if (switched && j.Records.Values.Any(r => r.Base > 0 && r.Body != null) && cloud.Count > 0 && choice == null)
         {
@@ -123,11 +127,11 @@ internal sealed partial class SyncService
         {
             j.Records.Clear(); j.Settings.Clear(); j.Usage = null; j.LastSuccess = null;
         }
-        var mode = switched ? choice : null;
+        var mode = j.Overwrite ? SyncMergeChoice.UseLocal : switched ? choice : null;
         var seen = cloud.Select(r => (string)r["id"]!).ToHashSet();
         foreach(var (id,r) in j.Records.ToArray())
         {
-            if (seen.Contains(id) || r.Unknown != null) continue;
+            if (IsFree || seen.Contains(id) || r.Unknown != null) continue;
             if (r.Category == "settings" && r.Body?["k"] is {} path && !j.Settings.ContainsKey(path.GetValue<string>())) continue;
             if (r.Category == "settings" && r.Body != null ||
                 r.Category == "usage" && id == SyncCrypto.Id(key,"usage",device))
@@ -145,7 +149,7 @@ internal sealed partial class SyncService
         if (NotesEnabled(options))
             foreach (var (id, r) in j.Records.ToArray())
             {
-                if (r.Category != "notes" || seen.Contains(id) || r.Unknown != null) continue;
+                if (IsFree || r.Category != "notes" || seen.Contains(id) || r.Unknown != null) continue;
                 if (r.Dirty) r.Base = 0;
                 else if (r.Body != null)
                     await Receive(j,new() { ["id"]=id, ["c"]="notes", ["seq"]=0, ["deleted"]=true },key,device,options,new(),ct,initial:true);
@@ -173,6 +177,18 @@ internal sealed partial class SyncService
             var c = (string)wire["c"]!;
             if (mode == SyncMergeChoice.UseLocal && Enabled(c,options))
             {
+                if (IsFree)
+                {
+                    if (wire["data"] is {} encrypted)
+                    {
+                        var payload = JsonNode.Parse(SyncCrypto.Decrypt(key,c,id,encrypted.GetValue<string>()));
+                        if ((int?)payload?["v"] != 1 && !(c == "notes" && (int?)payload?["v"] == 2 && payload["definition"] != null)) continue;
+                    }
+                    if (!j.Records.TryGetValue(id, out var replacement)) j.Records[id] = replacement = new() { Category=c };
+                    if (c == "usage" && id != own) replacement.Body = null;
+                    replacement.Dirty = true;
+                    continue;
+                }
                 var remote = Decode(wire,key);
                 if (remote.Unknown == null && (c == "usage" || remote.Body?["k"] is {} k && j.Settings.ContainsKey((string)k!)))
                 {
@@ -196,12 +212,32 @@ internal sealed partial class SyncService
         ct.ThrowIfCancellationRequested();
         j.NotesEnabled = NotesEnabled(options);
         j.ClipboardEnabled = ClipboardEnabled(options); j.SettingsEnabled = options.Settings; j.UsageEnabled = options.Usage;
-        j.KeyId = CloudKeys.Check(key);
-        j.Account = owner; j.Initialized = true; j.Cursor = cursor;
+        j.ClipboardFilesEnabled = j.ClipboardEnabled && options.ClipScope == ClipSyncScope.TextAndImages;
+        j.KeyId = IsFree ? LibraryEnvelope.KeyId(key) : CloudKeys.Check(key);
+        j.Account = owner; j.Initialized = true; SaveCheckpoint(j, checkpoint!,cloudCursor);
         j.Save(file);
         choice = null;
         return true;
     }
+    // 初次接入只合并每条记录尚未被后继取代的版本，历史中间态不写进本机备忘录。
+    static List<JsonObject> CurrentHeads(List<JsonObject> rows)
+    {
+        var heads = new Dictionary<string,List<JsonObject>>();
+        foreach (var row in rows)
+        {
+            string id = (string)row["id"]!;
+            if (!heads.TryGetValue(id,out var versions)) heads[id] = versions = [];
+            versions.RemoveAll(v => (long?)row["parents"]?[(string)v["dev"]!] >= (long)v["seq"]!);
+            versions.Add(row);
+        }
+        return heads.Values.SelectMany(list => list.OrderBy(r => (string?)r["opId"],StringComparer.Ordinal)).ToList();
+    }
+    static void SaveCheckpoint(SyncJournal j, string checkpoint, long? cloudCursor)
+    {
+        j.Checkpoint = checkpoint;
+        if (cloudCursor.HasValue) j.Cursor = cloudCursor.Value;
+    }
+    static string? Checkpoint(SyncJournal j) => j.Checkpoint ?? (j.Cursor == 0 ? null : j.Cursor.ToString(System.Globalization.CultureInfo.InvariantCulture));
     static IEnumerable<JsonObject> Rows(JsonObject reply,string name) =>
         (reply[name] as JsonArray ?? []).Select(n => n!.AsObject());
     static SyncRecord Decode(JsonObject wire,byte[] key)
@@ -221,6 +257,23 @@ internal sealed partial class SyncService
     async Task Receive(SyncJournal j,JsonObject wire,byte[] key,string device,SyncOptions options,JsonObject patch,CancellationToken ct,bool initial = false,bool forceCloud = false)
     {
         string id = (string)wire["id"]!;
+        string category = (string)wire["c"]!;
+        if (IsFree && (category is "clip" or "cliptags" or "control" ||
+            category is "notes" or "settings" or "usage" && !Enabled(category,options))) return;
+        var old = j.Records.GetValueOrDefault(id);
+        string? writer = (string?)wire["dev"];
+        var applied = old?.Applied;
+        if (IsFree && writer != null && (long?)applied?[writer] >= (long)wire["seq"]!) return;
+        await MergeRecord(j, wire, key, device, options, patch, ct, initial, forceCloud);
+        if (IsFree && writer != null && j.Records.TryGetValue(id,out var updated))
+        {
+            updated.Applied = applied ?? new JsonObject();
+            updated.Applied[writer] = (long)wire["seq"]!;
+        }
+    }
+    async Task MergeRecord(SyncJournal j,JsonObject wire,byte[] key,string device,SyncOptions options,JsonObject patch,CancellationToken ct,bool initial,bool forceCloud)
+    {
+        string id = (string)wire["id"]!;
         if (categories.TryGetValue((string)wire["c"]!,out var handler) && handler.Enabled(options))
         {
             await handler.Receive(j,wire,key,initial,ct);
@@ -229,16 +282,28 @@ internal sealed partial class SyncService
         if ((string?)wire["c"] == "notes") return;
         var remote = Decode(wire,key);
         j.Records.TryGetValue(id,out var local);
-        if (!initial && local != null && local.Base >= remote.Base) return;
+        if (!IsFree && !initial && local != null && local.Base >= remote.Base) return;
+        if (IsFree && (string?)wire["opId"] == local?.Operation && local?.Operation != null) return;
+        if (IsFree)
+        {
+            remote.Operation = (string?)wire["opId"];
+            remote.Writer = (string?)wire["dev"];
+        }
         var c = remote.Category;
-        if (local != null && (local.Dirty || !initial && c == "settings" && remote.Body != null && local.Body != null) && !forceCloud && remote.Unknown == null)
+        bool concurrent = IsFree && local?.Writer is {} prev && ((long?)wire["parents"]?[prev] ?? 0) < local.Base;
+        if (concurrent && c == "usage" && local!.Body?["counts"] is JsonObject existing && remote.Body?["counts"] is JsonObject merged)
+            foreach (var (name,count) in existing) merged[name] = Math.Max((int?)merged[name] ?? 0,(int)count!);
+        if (local != null && (local.Dirty || (!initial || concurrent) && c == "settings" && remote.Body != null && local.Body != null) && !forceCloud && remote.Unknown == null)
         {
             long left = (long?)local.Body?["at"] ?? 0, right = (long?)remote.Body?["at"] ?? 0;
             if (local.DeleteFirst || c == "usage" && id == SyncCrypto.Id(key,c,device) ||
-                c == "settings" && (!initial || left > 0) && (left > right || left == right && string.CompareOrdinal(local.Device,remote.Device)>0))
+                c == "settings" && (!initial || concurrent || left > 0) && (left > right || left == right && string.CompareOrdinal(local.Device,remote.Device)>0))
             {
-                local.Base = remote.Base;
-                local.Dirty = true;
+                if (!IsFree || !concurrent)
+                {
+                    local.Base = remote.Base;
+                    local.Dirty = true;
+                }
                 if (remote.Body != null && local.Body != null)
                 {
                     foreach(var (name,value) in remote.Body)
@@ -287,7 +352,16 @@ internal sealed partial class SyncService
         store.OtherCounts = counts;
         store.OtherCommands = commands.Distinct(StringComparer.Ordinal).ToArray();
     }
-    async Task Exchange(SyncJournal j,string token,byte[] key,string device,SyncOptions options,bool forceUsage,CancellationToken ct)
+    void FlushLocal(string owner, byte[] key, string device, SyncOptions options)
+    {
+        if (!File.Exists(file)) return;
+        var durable = SyncJournal.Read(file);
+        if (!durable.Initialized || durable.Account != owner) return;
+        // 从上次完整落盘的检查点重新采集，轮次中途取消不能保存已前进一半的合并状态。
+        Capture(durable,key,device,options);
+        durable.Save(file);
+    }
+    async Task Exchange(SyncJournal j,byte[] key,string device,SyncOptions options,bool forceUsage,CancellationToken ct)
     {
         bool Eligible(SyncRecord r)
         {
@@ -300,33 +374,40 @@ internal sealed partial class SyncService
         do
         {
             ct.ThrowIfCancellationRequested();
-            Capture(j,key,device,options);
+            if (j.Pending == null) Capture(j,key,device,options);
             j.Save(file);
             var batch = new JsonArray();
             var pending = j.Records.Where(p => Eligible(p.Value)).OrderBy(p=>p.Value.Category=="clip" && ((bool?)p.Value.Body?["pinned"]==true || p.Value.Body?["tags"] is JsonArray {Count:>0})?0:p.Value.Category=="control"?1:2);
             bool deleting = pending.Any(p => p.Value.DeleteFirst);
             int bytes = 0;
-            foreach(var (id,r) in pending.Where(p => !deleting || p.Value.DeleteFirst).Take(500))
+            foreach(var (id,r) in pending.Where(p => j.Pending == null && (!deleting || p.Value.DeleteFirst)).Take(j.Overwrite ? int.MaxValue : 500))
             {
                 JsonObject change = new() { ["id"] = id, ["c"] = r.Category, ["base"] = r.Base };
                 if (categories.TryGetValue(r.Category,out var handler)) change = await handler.Encode(id,r,key,ct);
                 else if (r.DeleteFirst || r.Body == null) change["deleted"] = true;
                 else change["data"] = SyncCrypto.Encrypt(key,r.Category,id,r.Body.ToJsonString());
                 bytes += ((string?)change["data"])?.Length + 128 ?? 128;
-                if (bytes > 4*1024*1024-1024 && batch.Count != 0) break;
+                if (!j.Overwrite && bytes > 4*1024*1024-1024 && batch.Count != 0) break;
                 ((IList<JsonNode?>)batch).Add(change);
             }
             if(batch.Count>0 && options.Clipboard)j.Save(file);
-            var reply = await account.SyncRequest("sync",new() { ["changes"] = batch, ["cursor"] = j.Cursor },token,ct);
+            var reply = await Backend.ExchangeAsync(batch, Checkpoint(j), ct);
             ct.ThrowIfCancellationRequested();
             foreach(var accepted in Rows(reply,"accepted"))
             {
-                var r = j.Records[(string)accepted["id"]!];
+                string acceptedId = (string)accepted["id"]!;
+                var r = j.Records[acceptedId];
+                bool editedAfterSend = j.Pending?["snapshots"] is JsonObject snapshots && snapshots.TryGetPropertyValue(acceptedId,out var sent) && !JsonNode.DeepEquals(sent,r.Body);
                 r.Base = (long)accepted["seq"]!;
                 r.Device = device;
+                if ((string?)accepted["opId"] is {} op)
+                {
+                    r.Operation = op; r.Writer = device; r.WriterName = Environment.MachineName;
+                    (r.Applied ??= new JsonObject())[device] = r.Base;
+                }
                 if(r.Category=="clip")AcknowledgeClip((string)accepted["id"]!,r);
-                if (r.Category == "notes") r.NoteBaseHash = NotesCategory.TextHash(r.Body);
-                r.Dirty = r.DeleteFirst && r.Body != null;
+                if (r.Category == "notes") r.NoteBaseHash = NotesCategory.TextHash(editedAfterSend ? j.Pending!["snapshots"]![acceptedId] as JsonObject : r.Body);
+                r.Dirty = editedAfterSend || r.DeleteFirst && r.Body != null;
                 r.DeleteFirst = false;
             }
             Capture(j,key,device,options);
@@ -339,7 +420,9 @@ internal sealed partial class SyncService
             }
             Apply(j,patch,options,SyncCrypto.Id(key,"usage",device));
             ct.ThrowIfCancellationRequested();
-            j.Cursor = (long)reply["seq"]!;
+            SaveCheckpoint(j, (string)reply["checkpoint"]!, (long?)reply["seq"]);
+            j.Pending = null;
+            j.Overwrite = false;
             j.Save(file);
             more = (bool?)reply["more"] == true || j.Records.Values.Any(Eligible);
         } while(more);

@@ -898,10 +898,7 @@ quirc_decode_error_t quirc_decode_eci(const struct quirc_code *code,
 	quirc_decode_error_t err;
 	struct datastream ds;
 
-	if (code->size > QUIRC_MAX_GRID_SIZE)
-		return QUIRC_ERROR_INVALID_GRID_SIZE;
-
-	if ((code->size - 17) % 4)
+	if (!quirc_bitmap_size_valid(code->size))
 		return QUIRC_ERROR_INVALID_GRID_SIZE;
 
 	memset(data, 0, sizeof(*data));
@@ -946,6 +943,10 @@ quirc_decode_error_t quirc_decode_eci(const struct quirc_code *code,
 
 void quirc_flip(struct quirc_code *code)
 {
+	/* 镜像重试也可能接到解码器拒绝的尺寸，不能按该尺寸转置位图。 */
+	if (!quirc_bitmap_size_valid(code->size))
+		return;
+
 	struct quirc_code flipped = {0};
 	unsigned int offset = 0;
 	for (int y = 0; y < code->size; y++) {

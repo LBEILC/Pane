@@ -3,7 +3,9 @@
   超级面板（设计负责人）。照原型 #superpanel：宽 360、内边距 12；
   选中文字引用（两行、左边竖线）→（选中外文且打开了自动翻译时）自动翻译 → 六个动作 → AI 结果卡片（小号）。
   动作：平时是 翻译 总结 润色 解释 搜索 复制；自动翻译时换成 复制译文 翻译窗口 问 AI 总结 复制原文 搜索（原型 launcher.html #sp）。
-  选中的是文件（资源管理器 / 桌面，040）：引用换成叠放的文件图标 + 数量和名字，动作换成 批量重命名 复制路径 复制名称（原型 rename.html #sp）。
+  选中的是文件（资源管理器 / 桌面，040）：引用换成叠放的文件图标 + 数量和名字，动作换成 批量重命名 复制文件 复制路径 复制名称（原型 rename.html #sp）。
+  功能自定义（184，PANE-41，docs/specs/184）：三个场景的动作都按设置 → 超级面板排（SuperActionCatalog.Effective），
+  选中文字最多 12 个（7 个起折两排），选中文件最多 8 个，常用面板小工具最多 8 个；前台程序有「追加」规则时它的专属动作排在最前面。
   长按鼠标侧键出现在鼠标右下方（宿主放置）。
   按场景变（148，issue 88，docs/design.md「超级面板按场景变」，原型 index.html 参数「超级面板场景」）：
   前台是文件对话框 → 文件夹列表（DialogHead + SceneArea）；没选中 / 读不到 → 常用面板（NoteText + SceneArea：常用应用 4 × 2 + 小工具）。逻辑在 SuperView.Scenes.cs。
@@ -19,9 +21,10 @@
 
     <UserControl.Resources>
         <DataTemplate x:Key="ActionTemplate" x:DataType="views:SuperAction">
-            <StackPanel Width="{x:Bind ItemWidth}" Padding="2,8,2,6" Spacing="5" Background="Transparent" Opacity="{x:Bind ItemOpacity, Mode=OneWay}">
-                <c:PaneIcon Glyph="{x:Bind Glyph}" Width="19" Height="19" HorizontalAlignment="Center" Foreground="{ThemeResource PaneText1Brush}"/>
-                <TextBlock Text="{x:Bind Name}" HorizontalAlignment="Center"
+            <StackPanel Width="{x:Bind ItemWidth}" Padding="2,8,2,6" Spacing="5" Background="Transparent" Opacity="{x:Bind ItemOpacity, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind Name}">
+                <ContentPresenter Content="{x:Bind Icon}" HorizontalAlignment="Center" Foreground="{ThemeResource PaneText1Brush}"/>
+                <!-- 自定义动作的名字最长 12 字（184）：放不下一行省略，完整名字看悬停提示 -->
+                <TextBlock Text="{x:Bind Name}" HorizontalAlignment="Center" MaxLines="1" TextTrimming="CharacterEllipsis"
                            FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}" Foreground="{ThemeResource PaneText1Brush}"/>
             </StackPanel>
         </DataTemplate>
@@ -121,9 +124,10 @@
         <Grid x:Name="ActionsArea" Margin="0,12,0,0">
             <Canvas x:Name="ActionHighlightLayer" IsHitTestVisible="False"/>
             <ItemsControl x:Name="Actions" ItemTemplate="{StaticResource ActionTemplate}" IsTabStop="False">
+                <!-- 184：放不下自动换行。格子宽由代码按个数定（SuperView.LayoutItems）：1～6 个各 56 一排；7～12 个两排、每排 ⌈n/2⌉ 个平分 336；选中文件各 84、一排 4 个 -->
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <StackPanel Orientation="Horizontal"/>
+                        <c:WrapPanel HorizontalSpacing="0" VerticalSpacing="0"/>
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
             </ItemsControl>

@@ -11,7 +11,7 @@ internal sealed partial class LauncherSearch:ILauncherHiddenItems
     {
         if(!CanHide(item))throw new LauncherActionException(Strings.Launcher_ActionUnavailable);
         store.Update(current=>{
-            var s=Volatile.Read(ref snapshot);var id=s.Aliases.GetValueOrDefault(item.Id,item.Id);
+            var s=AppIndex.Current;var id=s.Aliases.GetValueOrDefault(item.Id,item.Id);
             if(current.Launcher.HiddenItems.Any(e=>s.Aliases.GetValueOrDefault(e.Id,e.Id)==id))return current;
             return current with{Launcher=current.Launcher with{HiddenItems=[..current.Launcher.HiddenItems,new(id,item.Title)]}};
         });
@@ -21,7 +21,7 @@ internal sealed partial class LauncherSearch:ILauncherHiddenItems
         ?current with{Launcher=current.Launcher with{HiddenItems=current.Launcher.HiddenItems.Where(e=>e.Id!=id).ToArray()}}:current);
     public IReadOnlyList<LauncherItem> List()
     {
-        var s=Volatile.Read(ref snapshot);var apps=s.Apps.ToDictionary(a=>a.Id);
+        var s=AppIndex.Current;var apps=s.Apps.ToDictionary(a=>a.Id);
         var context=Context("");
         var commands=sources.OfType<EntrySource>().Where(source=>source.Group==LauncherGroups.Commands).SelectMany(source=>source.ListEntries(context)).ToDictionary(e=>e.Id);
         var systems=sources.OfType<SystemSettingsSource>().SelectMany(source=>source.ListEntries()).ToDictionary(e=>e.Id);

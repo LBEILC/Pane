@@ -8,6 +8,7 @@
 #include <memory>
 #include <vector>
 #include "ScreenshotRecordPalette.h"
+#include "ScreenshotRecordAudio.h"
 #pragma comment(lib,"mfplat.lib")
 #pragma comment(lib,"mfreadwrite.lib")
 #pragma comment(lib,"mfuuid.lib")
@@ -61,8 +62,27 @@ struct Encoder {
 struct Mp4Encoder final : Encoder {
     MediaRuntime runtime;
     com_ptr<IMFSinkWriter> writer;
-    DWORD stream = 0;
-    Mp4Encoder(const wchar_t* path, int w, int h, int fps) : Encoder(w,h) {
+    DWORD stream = 0, audioStream = 0;
+    void addAudio() {
+        auto type = [](GUID subtype) {
+            com_ptr<IMFMediaType> t;
+            check_hresult(MFCreateMediaType(t.put()));
+            check_hresult(t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
+            check_hresult(t->SetGUID(MF_MT_SUBTYPE, subtype));
+            check_hresult(t->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, audioRate));
+            check_hresult(t->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2));
+            check_hresult(t->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16));
+            return t;
+        };
+        auto out = type(MFAudioFormat_AAC);
+        check_hresult(out->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 20000));
+        check_hresult(writer->AddStream(out.get(), &audioStream));
+        auto input = type(MFAudioFormat_PCM);
+        check_hresult(input->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4));
+        check_hresult(input->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, audioRate * 4));
+        check_hresult(writer->SetInputMediaType(audioStream, input.get(), nullptr));
+    }
+    Mp4Encoder(const wchar_t* path, int w, int h, int fps, bool audio) : Encoder(w,h) {
         auto makeType = [&](GUID subtype) {
             com_ptr<IMFMediaType> type;
             check_hresult(MFCreateMediaType(type.put()));
@@ -87,6 +107,7 @@ struct Mp4Encoder final : Encoder {
             check_hresult(MFCreateSinkWriterFromURL(path, nullptr, attributes.get(), writer.put()));
             check_hresult(writer->AddStream(out.get(), &stream));
             check_hresult(writer->SetInputMediaType(stream, input.get(), nullptr));
+            if (audio) addAudio();
             // 编码器支持时设置两秒关键帧间隔，其余实现采用自身默认值。
             com_ptr<ICodecAPI> codec;
             if (SUCCEEDED(writer->GetServiceForStream(stream, GUID_NULL, IID_PPV_ARGS(codec.put())))) {
@@ -99,12 +120,14 @@ struct Mp4Encoder final : Encoder {
         catch (const hresult_error&) { writer=nullptr; open(false); }
     }
     void frame(BYTE* pixels, LONGLONG time, LONGLONG duration) override {
-        DWORD size=width*height*4;
+        write(stream, pixels, width*height*4, time, duration);
+    }
+    void write(DWORD index, const void* data, DWORD size, LONGLONG time, LONGLONG duration) {
         com_ptr<IMFMediaBuffer> buffer;
         check_hresult(MFCreateMemoryBuffer(size, buffer.put()));
         BYTE* bytes=nullptr;
         check_hresult(buffer->Lock(&bytes,nullptr,nullptr));
-        memcpy(bytes,pixels,size);
+        memcpy(bytes,data,size);
         check_hresult(buffer->Unlock());
         check_hresult(buffer->SetCurrentLength(size));
         com_ptr<IMFSample> sample;
@@ -112,7 +135,7 @@ struct Mp4Encoder final : Encoder {
         check_hresult(sample->AddBuffer(buffer.get()));
         check_hresult(sample->SetSampleTime(time));
         check_hresult(sample->SetSampleDuration(duration));
-        check_hresult(writer->WriteSample(stream,sample.get()));
+        check_hresult(writer->WriteSample(index,sample.get()));
     }
     void finish() override { check_hresult(writer->Finalize()); }
 };
@@ -184,11 +207,18 @@ RECORD_API int PaneRecordSupport() noexcept {
     return flags;
 }
 
-RECORD_API HRESULT PaneRecordEncoderOpen(const wchar_t* path,bool gif,int w,int h,int fps,pane_record::Encoder** result) noexcept {
+RECORD_API HRESULT PaneRecordEncoderOpen(const wchar_t* path,bool gif,int w,int h,int fps,bool audio,pane_record::Encoder** result) noexcept {
     try {
         if (w<=0 || h<=0 || int64_t(w)*h>INT_MAX/4 || fps<=0) return E_INVALIDARG;
         if (gif) *result=new pane_record::GifEncoder(path,w,h);
-        else *result=new pane_record::Mp4Encoder(path,w,h,fps);
+        else *result=new pane_record::Mp4Encoder(path,w,h,fps,audio);
+        return S_OK;
+    } catch (...) { return to_hresult(); }
+}
+RECORD_API HRESULT PaneRecordWriteAudio(pane_record::Mp4Encoder* encoder, short* pcm, int count, LONGLONG first) noexcept {
+    try {
+        auto ticks = [](LONGLONG frame) { return frame * 10000000 / pane_record::audioRate; };
+        encoder->write(encoder->audioStream, pcm, count * 4, ticks(first), ticks(first + count) - ticks(first));
         return S_OK;
     } catch (...) { return to_hresult(); }
 }

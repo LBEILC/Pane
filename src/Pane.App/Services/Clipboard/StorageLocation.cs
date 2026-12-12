@@ -20,6 +20,13 @@ internal static class StorageLocation
         bool unavailable=configured!=null&&!Available(configured);
         return new(configured==null||unavailable?fallback:configured,configured==null||unavailable,configured,unavailable);
     }
+    internal static MemoLocation ResolveMemo(string data,StorageSettings storage)
+    {
+        string? configured=SettingsStore.SeparateMemo(storage).MemoDirectory;
+        bool unavailable=configured!=null && !Available(configured);
+        return new(configured==null || unavailable ? Path.Combine(data,Memo.NoteDisk.DirectoryName) : configured,
+            configured==null || unavailable,configured,unavailable);
+    }
     public static bool Available(string path)
     {
         try{if(!Directory.Exists(path))return false;Probe(path);return true;}

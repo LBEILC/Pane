@@ -71,13 +71,26 @@ public sealed partial class SettingsView
         if (gestureError != null) rows.Add(Row(Strings.Common_NotSaved, null, Status(false, gestureError)));
         Group(Strings.Settings_Gestures_Basic, rows.ToArray());
 
-        // 编辑中的那一行换成编辑器；新加的编辑器放在最后
-        var list = config.Global.Select((g, i) => draft is { App: < 0 } d && d.Index == i ? Reveal("gesture", [GestureEditor(d, config)])
-            : ListRow(Arrows(g), Text(g.Name, LabelProto), GestureSub(g), false,
-                IconButton("chev-r", Strings.Common_Edit, () => EditGesture(i)),
-                IconButton("close", Strings.Settings_Gestures_Delete, () => { draft = null; SaveGestures(x => x with { Global = x.Global.Where((_, j) => j != i).ToArray() }); }))).ToList();
-        if (draft is { App: < 0, Index: < 0 } fresh) list.Add(Reveal("gesture", [GestureEditor(fresh, config)]));
-        else if (draft is not { App: < 0 }) list.Add(AddRow(Button(Strings.Settings_Gestures_Add, "plus", () => EditGesture(-1))));
+        // 编辑中的那一行换成编辑器；新加的编辑器顶替最后的「添加手势」。收起时编辑器收回成被顶替的那一行（Reveal 的 swap）。
+        // 编辑已有手势时「添加手势」照常留着（2026-12-10，同超级面板的快捷动作）：原来藏起来，取消后它在一帧里冒出来
+        // 保存（2026-12-10）：编辑器同样先收回成那一行（改过的按存好的现建），新加的手势再在「添加手势」上面长出来（Appear）
+        FrameworkElement GlobalRow(G.GestureBinding g, int i) => ListRow(Arrows(g), Text(g.Name, LabelProto), GestureSub(g), false,
+            IconButton("chev-r", Strings.Common_Edit, () => EditGesture(i)),
+            IconButton("close", Strings.Settings_Gestures_Delete, () => { draft = null; SaveGestures(x => x with { Global = x.Global.Where((_, j) => j != i).ToArray() }); }));
+        FrameworkElement AddGlobal() => AddRow(Button(Strings.Settings_Gestures_Add, "plus", () => EditGesture(-1)));
+        FrameworkElement Saved(G.GestureBinding g, int i) => GlobalRow(app.GestureConfig.Global is { } now && i < now.Count ? now[i] : g, i);
+        var list = config.Global.Select((g, i) => draft is { App: < 0 } d && d.Index == i ? Reveal("gesture", [GestureEditor(d, config)], () => Saved(g, i))
+            : Appear(GestureId(-1, i), GlobalRow(g, i))).ToList();
+        list.Add(draft is { App: < 0, Index: < 0 } fresh ? Reveal("gesture", [GestureEditor(fresh, config)], AddGlobal) : AddGlobal());
+        // 演示预览 PANE_DESIGN_REVEAL=gesture（加 :save 第二下改成填好演示手势保存）
+        DesignEditor("gesture", () => draft is { App: < 0, Index: < 0 }, () => EditGesture(-1), "gesture", () => draft = null, () =>
+        {
+            if (draft is not { } d) return;
+            d.Directions = [G.GestureDirection.Left, G.GestureDirection.Up, G.GestureDirection.Right, G.GestureDirection.Down, G.GestureDirection.Left];
+            d.Command = new G.TaskSwitchCommand();
+            d.Name = "演示";   // 不翻译：演示数据
+            SaveDraft(d);
+        });
         Group(string.Format(Strings.Settings_Gestures_Count, (object?)(config.Global.Count)), list.ToArray(),
             Strings.Settings_Gestures_PatternDescription);
 
@@ -99,8 +112,13 @@ public sealed partial class SettingsView
             var name = Path.GetFileNameWithoutExtension(a.ExePath) + (a.WindowClass is { } wc ? $"（{wc}）" : "");
             var sub = a.Mode == G.AppRuleMode.Disabled ? Strings.Settings_Gestures_ProgramDisabled
                 : a.Bindings.Count > 0 ? string.Format(Strings.Settings_Gestures_ProgramCount, (object?)(a.Bindings.Count)) : Strings.Settings_Gestures_ProgramInherit;
-            var mode = Seg([("on", Strings.Common_Enable), ("off", Strings.Common_Disable)], a.Mode == G.AppRuleMode.Disabled ? "off" : "on",
-                v => SaveGestures(x => x with { Apps = x.Apps.Select((r, j) => j == at ? r with { Mode = v == "off" ? G.AppRuleMode.Disabled : G.AppRuleMode.InheritAndOverride } : r).ToArray() }, render: true, delay: true));
+            var mode = Seg([("on", Strings.Common_Enable), ("off", Strings.Common_Disable)], a.Mode == G.AppRuleMode.Disabled ? "off" : "on", v =>
+            {
+                G.GestureConfig Set(G.GestureConfig x) => x with { Apps = x.Apps.Select((r, j) => j == at ? r with { Mode = v == "off" ? G.AppRuleMode.Disabled : G.AppRuleMode.InheritAndOverride } : r).ToArray() };
+                // 展开着改成「停用」：先存、手势明细先收起再重建（PANE-62 排查，原来明细一帧消失）
+                if (v == "off" && openApp == at) { SaveGestures(Set, render: false); Collapse("app", () => { openApp = -1; if (draft is { App: >= 0 }) draft = null; Render(); }); }
+                else SaveGestures(Set, render: true, delay: true);
+            });
             mode.MinWidth = 140;
             bool open = openApp == i;
             var tail = new List<FrameworkElement> { mode };
@@ -147,26 +165,31 @@ public sealed partial class SettingsView
         {
             var b = rule.Bindings[k];
             int at = k;
-            if (draft is { } d && d.App == appIndex && d.Index == k) { rows.Add(Reveal("gesture", [GestureEditor(d, config)])); continue; }
-            var covered = config.Global.FirstOrDefault(g => G.GestureMatcher.Same(g.Pattern, b.Pattern));
-            var sub = covered != null ? string.Format(Strings.Settings_Gestures_OverrideDescription, GestureSub(b), covered.Name) : GestureSub(b);
-            var row = ListRow(Arrows(b), Text(b.Name, LabelProto), sub, false,
-                IconButton("chev-r", Strings.Common_Edit, () => EditGesture(at, appIndex)),
-                IconButton("close", Strings.Settings_Gestures_DeleteProgramBinding, () =>
-                {
-                    draft = null;
-                    SaveGestures(x => x with { Apps = x.Apps.Select((r, j) => j == appIndex ? r with { Bindings = r.Bindings.Where((_, n) => n != at).ToArray() } : r).ToArray() });
-                }));
-            row.Margin = new Thickness(28, 0, 0, 0);
-            rows.Add(row);
+            FrameworkElement Binding() => BindingRow(app.GestureConfig.Apps is { } now && appIndex < now.Count && at < now[appIndex].Bindings.Count ? now[appIndex].Bindings[at] : b);
+            FrameworkElement BindingRow(G.GestureBinding b)
+            {
+                var covered = config.Global.FirstOrDefault(g => G.GestureMatcher.Same(g.Pattern, b.Pattern));
+                var sub = covered != null ? string.Format(Strings.Settings_Gestures_OverrideDescription, GestureSub(b), covered.Name) : GestureSub(b);
+                var row = ListRow(Arrows(b), Text(b.Name, LabelProto), sub, false,
+                    IconButton("chev-r", Strings.Common_Edit, () => EditGesture(at, appIndex)),
+                    IconButton("close", Strings.Settings_Gestures_DeleteProgramBinding, () =>
+                    {
+                        draft = null;
+                        SaveGestures(x => x with { Apps = x.Apps.Select((r, j) => j == appIndex ? r with { Bindings = r.Bindings.Where((_, n) => n != at).ToArray() } : r).ToArray() });
+                    }));
+                row.Margin = new Thickness(28, 0, 0, 0);
+                return row;
+            }
+            rows.Add(draft is { } d && d.App == appIndex && d.Index == k ? Reveal("gesture", [GestureEditor(d, config)], Binding) : Appear(GestureId(appIndex, k), BindingRow(b)));
         }
-        if (draft is { Index: < 0 } fresh && fresh.App == appIndex) rows.Add(Reveal("gesture", [GestureEditor(fresh, config)]));
-        else if (draft is not { App: >= 0 })
+        // 同全局：编辑已有的专用手势时「添加专用手势」照常留着，新加的编辑器顶替它
+        FrameworkElement Add()
         {
             var add = AddRow(Button(Strings.Settings_Gestures_AddProgramBinding, "plus", () => EditGesture(-1, appIndex)));
             add.Margin = new Thickness(28, 0, 0, 0);
-            rows.Add(add);
+            return add;
         }
+        rows.Add(draft is { Index: < 0 } fresh && fresh.App == appIndex ? Reveal("gesture", [GestureEditor(fresh, config)], Add) : Add());
         return rows;
     }
 
@@ -178,6 +201,8 @@ public sealed partial class SettingsView
             return Row(label, Strings.Settings_Gestures_HotkeyUnset, Button(Strings.Common_Settings, "plus", () => SaveGestureSettings(x => x with { PauseHotkey = new G.KeyChord(G.KeyModifiers.Ctrl | G.KeyModifiers.Alt, 'G') }, render: true)));
         var box = Hotkey(new Settings.Hotkey((KeyModifiers)(int)k.Modifiers, k.VirtualKey), app.Store.Current.Launcher.Hotkey,
             h => SaveGestureSettings(x => x with { PauseHotkey = new G.KeyChord((G.KeyModifiers)(int)h.Modifiers, h.VirtualKey) }));
+        var validate=box.Validate;
+        box.Validate=h=>OwnerMessages(HotkeyPolicy.Owners(app.Store.Current,null,h))??validate?.Invoke(h);
         return Row(label, null, box, IconButton("close", Strings.Common_ClearValue, () => SaveGestureSettings(x => x with { PauseHotkey = null }, render: true)));
     }
 
@@ -263,30 +288,9 @@ public sealed partial class SettingsView
             designImportShown = true;
             try { importPreview = app.PreviewWGestures(wgFile); } catch (Exception e) { importStatus = e.Message; importOk = false; }
         }
-        FrameworkElement row;
-        if (importPreview is { } p)
-        {
-            var desc = string.Format(p.Unsupported.Count > 0 ? Strings.Settings_Gestures_ImportSummaryUnsupported : Strings.Settings_Gestures_ImportSummary, p.SourceVersion, p.GlobalCount, p.AppRuleCount, p.DisabledAppCount, p.Unsupported.Count);
-            row = Row(Strings.Settings_Gestures_ImportTitle, desc,
-                Button(Strings.Common_Cancel, null, () => { importPreview = null; Render(); }),
-                Button(Strings.Common_Import, "check", () =>
-                {
-                    try { app.ImportWGestures(p); importStatus = string.Format(Strings.Settings_Gestures_Imported, (object?)(p.GlobalCount)); importOk = true; }
-                    catch (Exception e) { importStatus = string.Format(Strings.Settings_Gestures_ImportError, e.Message); importOk = false; }
-                    importPreview = null;
-                    Render();
-                }));
-            // 明细（161）：跳过哪些、哪些手画形状按方向近似转换了，导入前看得到，不悄悄丢掉
-            var details = new StackPanel();
-            details.Children.Add(row);
-            if (p.Unsupported.Count > 0)
-                details.Children.Add(Row(Strings.Settings_Gestures_ImportSkipped, ImportList(p.Unsupported.Select(u => $"{u.Where} · {u.GestureText}：{u.Reason}"))));
-            if (p.Approximated is { Count: > 0 } approximated)
-                details.Children.Add(Row(Strings.Settings_Gestures_ImportApproximated,
-                    Strings.Settings_Gestures_ImportApproximatedDescription + "\n" + ImportList(approximated.Select(a => $"{a.Where} · {a.Name}：{PatternText(a.Pattern)}"))));
-            if (details.Children.Count > 1) row = details;
-        }
-        else
+        // 导入预览（2026-12-10）：预览和明细顶替「从 WGestures 导入」那一行展开（Reveal 的 swap），「取消」「导入」后收回成它（导入后那一行写结果）；
+        // 原来直接重建，明细几行一下子出现 / 消失
+        FrameworkElement Idle()
         {
             void Load(string? path)
             {
@@ -294,7 +298,7 @@ public sealed partial class SettingsView
                 {
                     importPreview = app.PreviewWGestures(path);
                     if (importPreview == null) { importStatus = Strings.Settings_Gestures_ImportNotFound; importOk = false; importSearched = app.WGesturesSearched; }
-                    else { importStatus = null; importSearched = []; }
+                    else { importStatus = null; importSearched = []; revealKey = "wg-import"; }
                 }
                 catch (Exception e) { importStatus = string.Format(Strings.Settings_Gestures_ImportReadError, e.Message); importOk = false; importSearched = []; }
                 Render();
@@ -309,12 +313,37 @@ public sealed partial class SettingsView
                 }
                 catch (Exception e) { importStatus = string.Format(Strings.Settings_Gestures_PickConfigError, App.FailureReason(e) ?? e.Message); importOk = false; Render(); }
             });
-            row = importStatus != null
+            FrameworkElement idle = importStatus != null
                 ? Row(Strings.Settings_Gestures_ImportTitle, null, Status(importOk, importStatus), find, pick)
                 : Row(Strings.Settings_Gestures_ImportTitle, Strings.Settings_Gestures_ImportDescription, find, pick);
             if (importSearched.Count > 0)
-                row = new StackPanel { Children = { row, Row(Strings.Settings_Gestures_SearchedLocations, string.Format(Strings.Settings_Gestures_ExportHelp, string.Join("\n", importSearched.Take(6)) + (importSearched.Count > 6 ? "\n…" : ""))) } };
+                idle = new StackPanel { Children = { idle, Row(Strings.Settings_Gestures_SearchedLocations, string.Format(Strings.Settings_Gestures_ExportHelp, string.Join("\n", importSearched.Take(6)) + (importSearched.Count > 6 ? "\n…" : ""))) } };
+            return idle;
         }
+        FrameworkElement row;
+        if (importPreview is { } p)
+        {
+            var desc = string.Format(p.Unsupported.Count > 0 ? Strings.Settings_Gestures_ImportSummaryUnsupported : Strings.Settings_Gestures_ImportSummary, p.SourceVersion, p.GlobalCount, p.AppRuleCount, p.DisabledAppCount, p.Unsupported.Count);
+            var preview = new List<FrameworkElement>
+            {
+                Row(Strings.Settings_Gestures_ImportTitle, desc,
+                    Button(Strings.Common_Cancel, null, () => Collapse("wg-import", () => { importPreview = null; Render(); })),
+                    Button(Strings.Common_Import, "check", () =>
+                    {
+                        try { app.ImportWGestures(p); importStatus = string.Format(Strings.Settings_Gestures_Imported, (object?)(p.GlobalCount)); importOk = true; }
+                        catch (Exception e) { importStatus = string.Format(Strings.Settings_Gestures_ImportError, e.Message); importOk = false; }
+                        Collapse("wg-import", () => { importPreview = null; Render(); });
+                    })),
+            };
+            // 明细（161）：跳过哪些、哪些手画形状按方向近似转换了，导入前看得到，不悄悄丢掉
+            if (p.Unsupported.Count > 0)
+                preview.Add(Row(Strings.Settings_Gestures_ImportSkipped, ImportList(p.Unsupported.Select(u => $"{u.Where} · {u.GestureText}：{u.Reason}"))));
+            if (p.Approximated is { Count: > 0 } approximated)
+                preview.Add(Row(Strings.Settings_Gestures_ImportApproximated,
+                    Strings.Settings_Gestures_ImportApproximatedDescription + "\n" + ImportList(approximated.Select(a => $"{a.Where} · {a.Name}：{PatternText(a.Pattern)}"))));
+            row = Reveal("wg-import", preview, Idle);
+        }
+        else row = Idle();
         // 恢复默认：点一下先问一句，再点「恢复」才替换
         var reset = resetConfirm
             ? Row(Strings.Settings_Gestures_RestoreTitle, Strings.Settings_Gestures_RestoreWarning,
@@ -336,7 +365,16 @@ public sealed partial class SettingsView
 
     void SaveGestures(Func<G.GestureConfig, G.GestureConfig> change, bool render = true, bool delay = false)
     {
-        try { app.SaveGestures(change(app.GestureConfig)); gestureError = null; }
+        try {
+            var current=app.GestureConfig;
+            var next=change(current);
+            int added=(int)(next.Settings.EnabledButtons & ~current.Settings.EnabledButtons);
+            gestureError=OwnerMessages(new[]{2,4,8}.Where(b=>(added&b)!=0).SelectMany(b=>HotkeyPolicy.MouseOwners(app.Store.Current,b)));
+            if(gestureError==null && next.Settings.PauseHotkey is {} pause && pause!=current.Settings.PauseHotkey)
+                gestureError=OwnerMessages(HotkeyPolicy.Owners(app.Store.Current,null,new((KeyModifiers)(int)pause.Modifiers,pause.VirtualKey)));
+            if(gestureError==null)app.SaveGestures(next);
+            else render=true;
+        }
         catch (Exception e) { gestureError = e.Message; render = true; }
         if (!render) return;
         if (delay) Later(); else Render();

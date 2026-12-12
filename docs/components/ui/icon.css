@@ -1,0 +1,2 @@
+/* 图标（<pane-icon>）：Lucide 线框，线宽来自令牌 --icon-stroke，颜色跟着文字色。图形填满元素，元素的宽高由 size 属性或外层 CSS 给。 */
+pane-icon > svg { width: 100%; height: 100%; }

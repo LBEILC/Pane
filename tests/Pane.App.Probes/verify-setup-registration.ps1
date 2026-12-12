@@ -1,6 +1,7 @@
 ﻿param()
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/../../scripts/release-common.ps1"
+. "$PSScriptRoot/../../scripts/remove-tree.ps1"
 $Root=Resolve-PaneRoot (Join-Path ([IO.Path]::GetTempPath()) ('Pane-018-script-'+[Guid]::NewGuid().ToString('N')))
 $Isolated=$true
 try {
@@ -28,8 +29,5 @@ try {
     if(Test-Path -LiteralPath $Root){throw '脚本卸载残留'}
     Write-Host 'PASS script registration: custom Root, command, rollback, isolated uninstall; realRegistryWrites=0'
 } finally {
-    if(Test-Path -LiteralPath $Root){
-        if(!$Root.StartsWith([IO.Path]::GetTempPath(),[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($Root) -notlike 'Pane-018-script-*'){throw '清理路径错误'}
-        Remove-PaneTree $Root ([IO.Path]::GetTempPath().TrimEnd('\'))
-    }
+    Remove-PaneTemporaryItem $Root 'Pane-018-script-'
 }

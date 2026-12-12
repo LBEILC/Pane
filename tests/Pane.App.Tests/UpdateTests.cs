@@ -95,7 +95,7 @@ internal static class UpdateTests
                 Console.WriteLine($"023 idle: managedDelta={delta} bytes; threads={threads}->{after}; timer=System.Threading.Timer; due=60s; period=24h");
             }
         }
-        finally { SetupFiles.Delete(root); }
+        finally { TestTemp.Delete(root, "Pane-018-update-unit-"); }
         Console.WriteLine($"PASS update assertions={count}; server=127.0.0.1; externalRequests=0");
         return count;
     }

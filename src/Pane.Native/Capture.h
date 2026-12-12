@@ -19,6 +19,19 @@ enum Kind { Move, Down, Up, Wheel, Tick };
 enum Signal { None, Begin, Point, Modifier, End, Replay, Super, Cancel };
 struct Input { Kind kind; int button=0,x=0,y=0,wheel=0; uint64_t time=0; uintptr_t tag=0; bool injected=false; };
 struct Decision { bool swallow=false; Signal signal=None; int value=0; int repeats=1; };
+// 独立于手势捕获。取消只影响分发，已经接管的按钮一直保留到配对松开。
+struct ShortPress {
+ int button{},x{},y{},generation{};
+ intptr_t window{}; uint32_t pid{}; unsigned dpi{},limit{};
+ uint64_t started{},revision{};
+ bool cancelled{};
+ void observe(const Input& input,intptr_t target,uint32_t process,uint64_t currentRevision,bool modified){
+  const double dx=double(input.x)-x,dy=double(input.y)-y,threshold=8.0*dpi/96;
+  cancelled|=input.time-started>limit || dx*dx+dy*dy>=threshold*threshold ||
+   window!=target || pid!=process || revision!=currentRevision || modified ||
+   input.kind==Wheel || (input.kind==Down && input.button!=button);
+ }
+};
 struct Capture {
  int enabled=1,superButton=4,timeout=0; unsigned hold=400; double dpi=96;
  int active=0,blockedUps=0,sx=0,sy=0,wheelRemainder=0; uint64_t started=0,lastMove=0;

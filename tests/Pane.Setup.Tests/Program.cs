@@ -9,15 +9,16 @@ internal static class Program
     {
         var desktop = new StringBuilder(256);
         if (!GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), 2, desktop, 512, out _) || !desktop.ToString().StartsWith("Pane027-")) return 2;
-        if (args[0] == "--061") return FailureFixture.Run(args[1], args[2], args[3]).GetAwaiter().GetResult();
         if (args[0] == "--launch")
         {
             GetWindowThreadProcessId(GetForegroundWindow(), out uint foreground);
             File.WriteAllText(args[1], $"launcher={Environment.ProcessId};foreground={foreground};background={foreground != Environment.ProcessId}\n");
             using var child = Start(args[2], args.Skip(3).ToArray());
-            if (!child.WaitForExit(20000)) { child.Kill(true); return 3; }
+            if (!child.WaitForExit(20000)) { child.Kill(true); child.WaitForExit(); return 3; }
             return child.ExitCode;
         }
+        using var temporary = TestTemp.EnvironmentScope.Enter("Pane-SetupTest-");
+        if (args[0] == "--061") return FailureFixture.Run(args[1], args[2], args[3]).GetAwaiter().GetResult();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         ApplicationConfiguration.Initialize();
         Application.Run(new Fixture(args));
@@ -29,11 +30,35 @@ internal static class Program
         foreach (string arg in args) info.ArgumentList.Add(arg);
         return Process.Start(info)!;
     }
+    // PID 可能已经被复用，只接受本轮临时目录中与回执完全相符的助手进程。
+    internal static Process? OpenFixtureHelper(string receipt)
+    {
+        if (!File.Exists(receipt)) return null;
+        string[] lines = File.ReadAllLines(receipt);
+        if (lines.Length < 2 || !int.TryParse(lines[1], out int pid)) return null;
+        string exe = Path.GetFullPath(lines[0]);
+        string leaf = Path.GetFileNameWithoutExtension(exe);
+        const string prefix = "Pane-Cleanup-";
+        if (!string.Equals(Path.GetDirectoryName(exe), Path.TrimEndingDirectorySeparator(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase)
+            || !leaf.StartsWith(prefix, StringComparison.Ordinal) || !Guid.TryParseExact(leaf[prefix.Length..], "N", out _)
+            || !string.Equals(Path.GetExtension(exe), ".exe", StringComparison.OrdinalIgnoreCase))
+            throw new IOException("无效的测试助手回执");
+        Process process;
+        try { process = Process.GetProcessById(pid); }
+        catch (ArgumentException) { return null; }
+        try
+        {
+            if (!process.HasExited && string.Equals(process.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase))
+                return process;
+        }
+        catch (InvalidOperationException) when (process.HasExited) { }
+        process.Dispose();
+        return null;
+    }
     sealed class Fixture(string[] args) : Form
     {
         readonly List<string> rows = [];
         readonly List<Process> children = [];
-        readonly HashSet<string> helpers = [];
         int checks;
         void Check(bool ok, string message) { checks++; if (!ok) throw new Exception(message); }
         async Task Wait(Process process, int timeout = 60000, int expected = 0)
@@ -43,7 +68,7 @@ internal static class Program
             finally { if (!process.HasExited) { process.Kill(true); await process.WaitForExitAsync(); } }
         }
         async Task Run(string exe, params string[] values)
-        { using var child = Start(exe, values); children.Add(child); await Wait(child); children.Remove(child); }
+        { using var child = Start(exe, values); await Wait(child); }
         async Task WaitFile(string path)
         {
             var watch = Stopwatch.StartNew();
@@ -53,9 +78,8 @@ internal static class Program
         async Task WaitHelper(string root, int expected = 0)
         {
             string info = Path.Combine(root, "helper.txt"); await WaitFile(info);
-            string[] lines = File.ReadAllLines(info); helpers.Add(lines[0]);
-            try { using var child = Process.GetProcessById(int.Parse(lines[1])); children.Add(child); await Wait(child, expected: expected); children.Remove(child); }
-            catch (ArgumentException) { }
+            using var child = OpenFixtureHelper(info);
+            if (child != null) await Wait(child, expected: expected);
         }
         static string InstallRoot(string root)
         {
@@ -112,7 +136,7 @@ internal static class Program
                     if (route == "legacy") values.Add("--uninstall");
                     values.AddRange(["--self-test-root", root]);
                     var watch = Stopwatch.StartNew();
-                    using var launcher = Start(Environment.ProcessPath!, values.ToArray()); children.Add(launcher);
+                    var launcher = Start(Environment.ProcessPath!, values.ToArray()); children.Add(launcher);
                     await WaitFile(Path.Combine(root, "window.txt"));
                     long elapsed = watch.ElapsedMilliseconds;
                     string[] state = File.ReadAllLines(Path.Combine(root, "window.txt"));
@@ -123,7 +147,7 @@ internal static class Program
                     Check(elapsed < 2500, "卸载窗口约两秒内出现");
                     rows.Add($"route={route}; visible=True; foreground={(foregroundAvailable ? (GetForegroundWindow() == window).ToString() : "UNAVAILABLE-hidden-desktop")}; elapsedMs={elapsed}; background=True");
                     PostMessageW(window, 0x10, 0, 0); // 仅关闭本测试的卸载窗口，模拟取消。
-                    await Wait(launcher); children.Remove(launcher); await WaitHelper(root);
+                    await Wait(launcher); children.Remove(launcher); launcher.Dispose(); await WaitHelper(root);
                     Check(Directory.Exists(installed), "取消不卸载");
                     Check(Directory.GetFiles(root, "*error.txt").Length == 0, "取消无错误提示");
                 }
@@ -168,28 +192,10 @@ internal static class Program
             catch (Exception error) { rows.Add(error.ToString()); Environment.ExitCode = 1; }
             finally
             {
-                foreach (var process in children) { try { if (!process.HasExited) { process.Kill(true); await process.WaitForExitAsync(); } } catch (InvalidOperationException) { } }
-                if (File.Exists(Path.Combine(root, "helper.txt"))) helpers.Add(File.ReadAllLines(Path.Combine(root, "helper.txt"))[0]);
-                foreach (string helper in helpers)
-                {
-                    foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(helper)))
-                    {
-                        using (process)
-                        { try { if (string.Equals(process.MainModule?.FileName, helper, StringComparison.OrdinalIgnoreCase)) { process.Kill(true); await process.WaitForExitAsync(); } } catch (InvalidOperationException) { } }
-                    }
-                }
+                foreach (var process in children) { try { if (!process.HasExited) { process.Kill(true); await process.WaitForExitAsync(); } } catch (InvalidOperationException) { } finally { process.Dispose(); } }
+                using var helper = OpenFixtureHelper(Path.Combine(root, "helper.txt"));
+                if (helper != null && !helper.HasExited) { helper.Kill(true); await helper.WaitForExitAsync(); }
                 foreach (string file in Directory.GetFiles(root, "*error.txt")) rows.Add(Path.GetFileName(file) + ": " + File.ReadAllText(file));
-                foreach (string helper in helpers)
-                {
-                    string full = Path.GetFullPath(helper);
-                    if (Path.GetDirectoryName(full) != Path.GetTempPath().TrimEnd('\\') || !Path.GetFileName(full).StartsWith("Pane-Cleanup-")) throw new IOException("Unsafe helper cleanup");
-                    try { File.Delete(full); File.Delete(full + ".lease"); } catch (IOException) { }
-                }
-                // 根目录固定由本测试生成，拒绝重解析点后才递归删除。
-                if (!Path.GetFullPath(root).StartsWith(Path.GetTempPath()) || !Path.GetFileName(root).StartsWith("Pane-018-051-")) throw new IOException("Unsafe root");
-                foreach (string item in Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories))
-                    if ((File.GetAttributes(item) & FileAttributes.ReparsePoint) != 0) throw new IOException("Unexpected link");
-                Directory.Delete(root, true);
                 File.WriteAllLines(args[0], rows); Close();
             }
         }

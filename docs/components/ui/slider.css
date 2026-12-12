@@ -1,0 +1,43 @@
+/* 滑杆（<pane-slider>）。WinUI：Views/Controls/PaneSlider。
+ * 宽 180、高 18；轨道 4 高圆角 2（控件底 + 1px 描边），已填充部分主题色（填到圆钮中心，--fill 由组件算）；
+ * 圆钮 16 白色、0.5px 黑 19% 细边，按住放大到 1.15（弹簧，快档）；停用 0.4。
+ * 演示页的参数面板直接用原生 <input type="range">，也是这套样子（--fill 不给时按百分比 --p 填）。 */
+
+pane-slider { display: inline-flex; align-items: center; width: 180px; height: 18px; flex: none; }
+pane-slider[disabled] { opacity: 0.4; }
+pane-slider input[type="range"] { width: 100%; }
+
+input[type="range"] {
+  --p: 50%;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+  cursor: default;
+}
+input[type="range"]:focus-visible { outline: 0; }
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--accent) var(--fill, var(--p)), var(--fill-control) var(--fill, var(--p)));
+  box-shadow: inset 0 0 0 1px var(--stroke);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.19);
+  transition: transform var(--dur-fast) var(--ease-spring);
+}
+input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.15); }
+input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.19), 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); }
+input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--fill-control); }
+input[type="range"]::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--accent); }
+input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.19); }
+input[type="range"]:disabled { opacity: 0.4; }
+pane-slider input[type="range"]:disabled { opacity: 1; }

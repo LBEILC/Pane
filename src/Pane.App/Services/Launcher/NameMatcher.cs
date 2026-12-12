@@ -42,6 +42,19 @@ internal sealed class SearchName(string name,NameToken[] tokens)
     public string Name {get;}=name;
     readonly string lower=name.ToLowerInvariant();
     public NameToken[] Tokens {get;}=tokens;
+    internal string SortKey()
+    {
+        var key = new StringBuilder();
+        int end = 0;
+        foreach (var token in Tokens)
+        {
+            if (token.Offset > end && token.Offset <= Name.Length) key.Append(Name.AsSpan(end,token.Offset-end));
+            key.Append(token.Full[0]);
+            end = token.Offset + token.Length;
+        }
+        if (end < Name.Length) key.Append(Name.AsSpan(end));
+        return key.ToString();
+    }
     readonly NameToken[] allTokens=tokens;
     readonly NameToken[] wordInitials=tokens.Where((t,i)=>i==0||!Latin(t)||!Latin(tokens[i-1])||tokens[i-1].Offset+tokens[i-1].Length!=t.Offset).ToArray();
     static bool Latin(NameToken t)=>t.Length==1&&t.Full.Length==1&&t.Full[0].Length==1&&t.Full[0][0] is >= 'a' and <= 'z';

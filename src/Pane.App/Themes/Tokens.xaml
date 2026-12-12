@@ -129,6 +129,10 @@
     <x:Double x:Key="PaneGlassHighlight">0.7</x:Double>         <!-- glass-highlight：高光边强度 0~1 -->
     <x:Double x:Key="PaneGlassShadow">0.7</x:Double>            <!-- glass-shadow：阴影强度 0~1 -->
     <x:Double x:Key="PaneGlassExtraBlur">0</x:Double>           <!-- 加强模糊，0 = 只用系统模糊（原型 glass-blur 不对应） -->
+    <!-- 面板内浮层（应用库文件夹卡片、操作列表，2026-12-10）：底下的内容局部模糊 + 一层着色，docs/design.md「面板内浮层的磨砂」。
+         着色 = PaneTintColor × 这个透明度；模糊是标准差（DIP），同原型 blur(24px)。磨砂没做成（快照失败）时退回近乎不透明的 0.96 -->
+    <x:Double x:Key="PaneOverlayTintOpacity">0.72</x:Double>    <!-- overlay-tint-opacity -->
+    <x:Double x:Key="PaneOverlayBlur">24</x:Double>             <!-- overlay-blur -->
     <!--
       阴影两层（DIP），s = 阴影强度：
         远：偏移 y = 24s，模糊 = 64s，黑色透明度 = .32s   （s = .7 时 ≈ 17 / 45 / .224，和 007/008 一致）

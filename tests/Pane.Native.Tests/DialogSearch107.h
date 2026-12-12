@@ -142,9 +142,10 @@ int MetadataSuite(){
     logFile<<"assertions="<<assertions<<" failures="<<failures<<std::endl;return failures?1:0;
 }
 int SearchSuite(){
-    auto root=std::filesystem::temp_directory_path()/(L"Pane107-"+std::to_wstring(GetCurrentProcessId()));
+    TestTempDirectory fixture(L"Pane107-");
+    auto root=fixture.path();
     auto target=root/L"target";std::filesystem::create_directories(target);
     for(bool legacy:{false,true})for(bool save:{false,true})for(int mode=0;mode<3;mode++)SearchDialog107(legacy,save,mode,root.wstring(),target.wstring());
-    std::filesystem::remove(target);std::filesystem::remove(root);
+    fixture.Clean();
     logFile<<"assertions="<<assertions<<" failures="<<failures<<std::endl;return failures?1:0;
 }

@@ -62,6 +62,10 @@ static partial class Program
     }
     static void Matching()
     {
+        foreach (var name in new[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland" })
+            Check(WindowTargets.IsSystemTaskbarOrTray(name), $"任务栏或托盘放行 {name}");
+        foreach (var name in new[] { "Progman", "WorkerW", "CabinetWClass" })
+            Check(!WindowTargets.IsSystemTaskbarOrTray(name), $"桌面或资源管理器保留手势 {name}");
         ProgramRuleCases();
         var global=Binding("global",[GestureDirection.Down]);var local=global with{Name="override"};
         var c=GestureConfigStore.Empty with{Global=[global],Apps=[new(Target.ExePath,null,AppRuleMode.InheritAndOverride,[local]),new(Target.ExePath,"Other",AppRuleMode.Disabled,[])]};

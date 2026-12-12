@@ -77,9 +77,13 @@ internal static class UpdateEndToEnd
         finally
         {
             if (installer != null) { if (!installer.HasExited) { installer.Kill(true); await installer.WaitForExitAsync(); } installer.Dispose(); }
-            if (File.Exists(log)) File.Copy(log, Path.Combine(evidence, "update-timeline.log"), true);
-            foreach (string error in Directory.GetFiles(root, "*error.txt")) File.Copy(error, Path.Combine(evidence, Path.GetFileName(error)), true);
-            SetupFiles.Delete(SetupPaths.Isolated(root).Root);
+            try
+            {
+                if (File.Exists(log)) File.Copy(log, Path.Combine(evidence, "update-timeline.log"), true);
+                foreach (string error in Directory.GetFiles(root, "*error.txt"))
+                    File.Copy(error, Path.Combine(evidence, Path.GetFileName(error)), true);
+            }
+            finally { TestTemp.Delete(root, "Pane-018-update-e2e-"); }
         }
     }
 }

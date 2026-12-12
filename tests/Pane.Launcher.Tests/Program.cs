@@ -18,6 +18,7 @@ static partial class Program
     }
     static async Task Run(string[] args)
     {
+        if(args.Contains("--196")){await AppLibrary196Tests();return;}
         if(args.Contains("--180")){await SwitchWindow180Tests();return;}
         if(args.Contains("--148")){await SuperPanel148Tests();return;}
         if(args.Contains("--178")){await RecentFiles178Tests();Console.WriteLine($"PASS 178 assertions={checks}");return;}
@@ -123,7 +124,9 @@ static partial class Program
         await Recent090Tests();
         await DirectHidden098Tests();
         await SwitchWindow180Tests();
+        await SlowAppOpenTests();
         await RecentFiles178Tests();
+        await AppLibrary196Tests();
         Console.WriteLine($"PASS launcher assertions={checks};realExecutions=0;clipboardWrites=0;browserLaunches=0");
     }
     static async Task Probe()
@@ -137,7 +140,8 @@ static partial class Program
     sealed class FakeExecutor:ILauncherExecutor
     {
         public List<string> Calls=[];
-        public Task OpenAsync(string t,bool p,CancellationToken c){c.ThrowIfCancellationRequested();Calls.Add($"open:{t}:{p}");return Task.CompletedTask;}
+        public Action? OnOpen;
+        public Task OpenAsync(string t,bool p,CancellationToken c){c.ThrowIfCancellationRequested();Calls.Add($"open:{t}:{p}");OnOpen?.Invoke();return Task.CompletedTask;}
         public Task RevealAsync(string t,CancellationToken c){Calls.Add("reveal:"+t);return Task.CompletedTask;}
         public Task CopyAsync(string t,CancellationToken c){Calls.Add("copy:"+t);return Task.CompletedTask;}
         public Task CommandAsync(string t,CancellationToken c){Calls.Add("command:"+t);return Task.CompletedTask;}

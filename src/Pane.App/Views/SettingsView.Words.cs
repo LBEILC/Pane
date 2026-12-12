@@ -13,7 +13,7 @@ public sealed partial class SettingsView
     {
         var s = app.Store.Current;
         var w = s.Words;
-        var rows = new List<FrameworkElement> { WordsHotkeyRow(w.Hotkey, s.Launcher.Hotkey) };
+        var rows = new List<FrameworkElement> { WordsHotkeyRow() };
         if (ModuleGate.On(ModuleIds.Clipboard)) rows.Add(Row(Strings.Settings_Words_FromClipboard, Strings.Settings_Words_FromClipboardDescription));
         Group(Strings.Settings_Clipboard_Activation, rows.ToArray());
         Group(Strings.Settings_Words_Window,
@@ -22,18 +22,9 @@ public sealed partial class SettingsView
     }
 
     // 热键可以不设（默认）；设了之后能改、能清除。照手势的暂停热键
-    FrameworkElement WordsHotkeyRow(Settings.Hotkey? hotkey, Settings.Hotkey launcher, string? title = null)
-    {
-        var label = title ?? Strings.Settings_Hotkey;
-        if (hotkey is null)
-            return Row(label, Strings.Settings_Gestures_HotkeyUnset, Button(Strings.Common_Settings, "plus", () => { SaveWords(x => x with { Hotkey = new(KeyModifiers.Alt, (ushort)'Q') }); Render(); }));
-        var box = Hotkey(hotkey, launcher, h => SaveWords(x => x with { Hotkey = h }), doubleTap: true);
-        var clear = IconButton("close", Strings.Common_ClearValue, () => { SaveWords(x => x with { Hotkey = null }); Render(); });
-        var conflict = app.HotkeyConflicts.FirstOrDefault(x => x.Target == "words");
-        return conflict != null
-            ? Row(label, Strings.Settings_Hotkey_ConflictDescription, Status(false, ConflictText(conflict)), box, clear)
-            : Row(label, hotkey.DoubleTap ? Strings.Settings_Hotkey_DoubleTapHint : Strings.Settings_Words_HotkeyDescription, box, clear);
-    }
+    FrameworkElement WordsHotkeyRow(string? title = null) => GlobalRow("words", title ?? Strings.Settings_Hotkey,
+        HotkeyPolicy.Effective(app.Store.Current, "words")?.DoubleTap == true ? Strings.Settings_Hotkey_DoubleTapHint :
+            Strings.Settings_Words_HotkeyDescription, Strings.Settings_Gestures_HotkeyUnset);
 
     void SaveWords(Func<WordsSettings, WordsSettings> change) =>
         app.Store.Save(app.Store.Current with { Words = change(app.Store.Current.Words) });

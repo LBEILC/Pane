@@ -1,0 +1,33 @@
+/* AI 结果卡片（<pane-ai-card>）。照 WinUI 的 Views/Controls/AiCard.xaml：
+ *   标题行列间 8：图标 16 text-2、动作名 sm 半粗 text-1、模型 xs text-3 靠右
+ *   原文：上 8、左边 2 宽竖线、左内边距 10、sm、行高 19、text-2、最多三行
+ *   结果：上 8；启动器 16 / 行高 27、最少两行；超级面板（.compact）14 / 行高 24、没有最小高度；光标 2 宽
+ *   等待：三个 6 的主题色圆点（间距 5）依次亮起 +「正在等待回复」sm text-3，间距 10
+ *   底部：上 12 一条分隔线，下面 8 是按键提示（组间 14、行距 4） */
+pane-ai-card { display: block; font-family: var(--font-ui); }
+.ai-head { display: flex; align-items: center; gap: 8px; }
+.ai-icon { display: grid; place-items: center; color: var(--text-2); }
+.ai-icon svg { width: 16px; height: 16px; }
+.ai-title { font-size: var(--text-sm); font-weight: 600; color: var(--text-1); }
+.ai-model { margin-left: auto; font-size: var(--text-xs); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-src { margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--stroke); font-size: var(--text-sm); line-height: 19px; color: var(--text-2);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ai-src[hidden] { display: none; }
+.ai-body { position: relative; }
+.ai-out { margin-top: 8px; max-height: 300px; overflow-y: auto; scrollbar-width: none; font-size: var(--text-lg); line-height: 27px; min-height: 54px; color: var(--text-1); user-select: text; white-space: pre-wrap; }
+pane-ai-card.compact .ai-out { font-size: var(--text-md); line-height: 24px; min-height: 0; }
+.ai-out[hidden] { display: none; }
+.ai-out.streaming::after { content: ""; display: inline-block; width: 2px; height: 1.05em; margin-left: 2px; vertical-align: -0.15em; background: var(--text-1); animation: ai-caret 0.9s steps(2, start) infinite; }
+@keyframes ai-caret { to { visibility: hidden; } }
+.ai-wait { position: absolute; top: 8px; left: 0; display: flex; align-items: center; gap: 10px; height: 27px; font-size: var(--text-sm); color: var(--text-3); pointer-events: none; }
+pane-ai-card.compact .ai-wait { height: 24px; }
+.ai-wait[hidden] { display: none; }
+.ai-dots { display: inline-flex; gap: 5px; }
+.ai-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); opacity: 0.3; animation: ai-dot 1.2s ease-in-out infinite; }
+.ai-dots i:nth-child(2) { animation-delay: 0.2s; }
+.ai-dots i:nth-child(3) { animation-delay: 0.4s; }
+@keyframes ai-dot { 30% { opacity: 1; } 60%, 100% { opacity: 0.3; } }
+.ai-problem { display: grid; justify-items: start; gap: 10px; margin-top: 8px; }
+.ai-problem[hidden] { display: none; }
+.ai-problem-text { font-size: var(--text-md); line-height: 22px; color: var(--text-1); }
+.ai-foot { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--stroke); gap: 4px 14px; }

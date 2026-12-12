@@ -19,7 +19,7 @@ function Assert-Path([string]$Root,[string]$Relative) {
     }
 }
 # 白名单和扫描规则的唯一政策来源：docs/internal.md。
-$allow='^(src/|tests/|scripts/|public/docs/|\.github/workflows/|README\.md$|README\.en\.md$|LICENSE$|LICENSE-EXCEPTION\.md$|THIRD_PARTY_NOTICES\.md$|SECURITY\.md$|\.gitignore$|\.gitattributes$)'
+$allow='^(src/|tests/|scripts/|public/docs/|\.github/(workflows|ISSUE_TEMPLATE)/|README\.md$|README\.en\.md$|LICENSE$|LICENSE-EXCEPTION\.md$|THIRD_PARTY_NOTICES\.md$|SECURITY\.md$|\.gitignore$|\.gitattributes$)'
 $ignored=@(Paths $repo @('ls-files','-z','-ci','--exclude-standard'))
 $files=@{}
 foreach($entry in (Paths $repo @('ls-files','--stage','-z'))) {
@@ -34,6 +34,9 @@ foreach($entry in (Paths $repo @('ls-files','--stage','-z'))) {
     $files[$target]=$path
 }
 . (Join-Path $PSScriptRoot 'forbidden-scan.ps1')
+# 公开组件库（docs/components/）从原型同步而来：有原型目录时先确认两份一致，不导出过期或漂移的组件。
+$componentSync=Join-Path $PSScriptRoot 'sync-public-components.ps1'
+if((Test-Path -LiteralPath $componentSync) -and (Test-Path -LiteralPath (Join-Path $repo 'prototype/components.html'))){& $componentSync -Check}
 # 截图解码器静态链接，公开构建须同时交付对应源码和随安装包分发的许可。
 foreach($name in @('decode.c','identify.c','quirc.c','version_db.c','quirc.h','quirc_internal.h','LICENSE')) {
     if(!$files.ContainsKey("src/Pane.Native/quirc/$name")){throw "公开清单缺少 quirc 文件：$name"}
@@ -114,15 +117,17 @@ foreach($path in ($files.Keys | Sort-Object)){
     [IO.File]::WriteAllBytes($to,$payload[$path])
 }
 $all=@(@($files.Keys)+$old | Sort-Object -Unique)
-$pathspec=[IO.Path]::GetTempFileName()
+. (Join-Path $PSScriptRoot 'remove-tree.ps1')
+$work=New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('Pane-Export-'+[guid]::NewGuid().ToString('N')))
 try {
     # 用 NUL 分隔路径表传给 git，避免公开文件增多后超过 Windows 命令行长度限制；删除项同样进入索引。
+    $pathspec=Join-Path $work.FullName 'paths'
     [IO.File]::WriteAllText($pathspec,($all -join [char]0),[Text.UTF8Encoding]::new($false))
     Git $destination @('add',"--pathspec-from-file=$pathspec",'--pathspec-file-nul') | Out-Null
     if(!$Message){$Message='Initial public release'}
     if(Git $destination @('diff','--cached','--name-only')){Git $destination @('commit','--quiet','-m',$Message,"--pathspec-from-file=$pathspec",'--pathspec-file-nul') | Write-Host}else{Write-Host '公开副本内容未变化，无需提交'}
 } finally {
-    Remove-Item -LiteralPath $pathspec -Force -ErrorAction SilentlyContinue
+    Remove-PaneTemporaryItem $work.FullName 'Pane-Export-'
 }
 Git $destination @('config','--local','pane.publicExport','1') | Out-Null
 if(!$SkipTests){

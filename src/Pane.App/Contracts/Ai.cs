@@ -2,7 +2,11 @@
 // 范围：翻译、单轮提问、对文字的预设动作；不保存对话历史。界面开发期间用 DesignData/AiSample。
 namespace Pane.Contracts;
 
-public enum AiStatus { NotConfigured, Ready, NeedsSignIn }
+/// <summary>
+/// CloudUnavailable（PANE-35，2026-12-02 设计加）：设置里选了「Pane 云 AI」但现在用不了，原因在 <see cref="IAiService.CloudProblem"/>
+/// （停用了「Pane 云」、没登录 Pane 云）。服务不自动改用自定义接口，界面提示用户启用、登录或切换。
+/// </summary>
+public enum AiStatus { NotConfigured, Ready, NeedsSignIn, CloudUnavailable }
 
 /// <summary>预设动作：一条提示词模板，变量只有 {text} 和 {lang}。Glyph 是 Lucide 图标名。</summary>
 public sealed record AiAction(string Id, string Name, string Glyph, string PromptTemplate);
@@ -47,6 +51,14 @@ public interface IAiService
     /// </summary>
     IAsyncEnumerable<string> ChatAsync(IReadOnlyList<AiChatMessage> messages, string? modelId, CancellationToken cancellationToken)
         => throw new NotSupportedException("AI 对话还没接上"); // 不翻译：异常
+
+    // ---- 2026-12-02 加：Pane 云 AI（PANE-35，任务 183）。默认实现只为了在工程实现前能编译 ----
+
+    /// <summary>
+    /// 选了「Pane 云 AI」时现在用不了的原因（<see cref="Status"/> 为 CloudUnavailable 时有值）；没选或能用时为 null。
+    /// 只会是 CloudOff / SignInRequired（点数不足要等请求结果才知道，见 <see cref="AiCloudException"/>）。变化时触发 <see cref="StatusChanged"/>。
+    /// </summary>
+    AiCloudProblem? CloudProblem => null;
 }
 
 public enum AiChatRole { User, Assistant }
@@ -111,3 +123,23 @@ public sealed class AiQuotaException(string message) : AiException(message);
 /// 界面显示「当前模型不支持识别图片」类的说明和「去设置」；消息是给用户看的中文原因。
 /// </summary>
 public sealed class AiUnsupportedInputException(string message, Exception? inner = null) : AiException(message, inner);
+
+/// <summary>
+/// Pane 云 AI 用不了的原因（PANE-35）：
+/// InsufficientPoints：点数不足（服务端 402 insufficient_points；也用于「自定义接口」里填的 sk-pane- 密钥额度用完）；
+/// ModelNotAllowed：当前来源不能用这个模型（只有会员赠额时选了需要点数包的模型，403 model_not_allowed）；
+/// CloudOff：「Pane 云」能力已停用；SignInRequired：没登录 Pane 云或登录已失效。
+/// </summary>
+public enum AiCloudProblem { InsufficientPoints, ModelNotAllowed, CloudOff, SignInRequired }
+
+/// <summary>
+/// Pane 云 AI 的失败（PANE-35）。界面按 <see cref="Problem"/> 取文案和按钮（充值、启用 Pane 云、登录、改用自定义接口），不显示 Message；
+/// Message 只写日志。<see cref="Cloud"/> 为 false 表示请求走的是「自定义接口」里填的 sk-pane- 密钥（只可能是 InsufficientPoints），
+/// 界面不提「改用自定义接口」。服务不因为这些错误自动改用别的接入方式。
+/// </summary>
+public sealed class AiCloudException(AiCloudProblem problem, bool cloud = true, string? message = null)
+    : AiException(message ?? problem.ToString())
+{
+    public AiCloudProblem Problem { get; } = problem;
+    public bool Cloud { get; } = cloud;
+}

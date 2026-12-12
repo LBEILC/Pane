@@ -20,6 +20,7 @@ using Microsoft.UI.Xaml.Media;
 using Pane.Contracts;
 using Pane.DesignData;
 using Pane.Hosting;
+using Pane.Services.Launcher;
 using Pane.Views.Controls;
 using Pane.Views.Launcher;
 using Windows.Foundation;
@@ -62,9 +63,13 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     static Settings.LauncherSettings Options => ((App)Application.Current).Store.Current.Launcher;
     // AI 停用（issue 8；055 起由「能力」页开关）：动作行、附件动作里的 AI 条目都不出现
     static bool AiOn => ((App)Application.Current).Store.Current.Ai.Enabled && ModuleGate.On(Contracts.ModuleIds.Ai);
+    // 翻译（ai:translate、翻译关键字）2026-12-09 起看「翻译」能力（任务 196）：AI 停用、翻译开着时照样出
+    static bool TranslateOn => ModuleGate.On(Contracts.ModuleIds.Translation);
+    static bool ActionOn(string actionId) => actionId == "translate" ? TranslateOn : AiOn;
     DateTimeOffset hiddenAt = DateTimeOffset.MinValue;
 
     readonly ILauncherSearch search;
+    readonly LauncherAppOpener appOpener;
     readonly IAiService ai;
     readonly ISelectionActions output;
     readonly ILauncherAttachmentActions attachmentActions;
@@ -82,8 +87,13 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     string shownQuery = "";
     // 首选项（PANE-22，issue 99）：按使用频率排出来、没有算式时默认选中的那一项；不单独成组，留在原来的组里排第一
     string? preferredId;
+    // 电源组（PANE-50）排在应用前面时默认选中的那一格（搜到的那条电源命令）
+    string? powerPick;
     // 板块折叠（PANE-23，issue 101）：这次打开期间点组名 / 「展开 N 项」改过的，键是 LauncherSectionKeys，true = 折叠；呼出时清掉，照设置
     readonly Dictionary<string, bool> foldOverride = [];
+    // 临时自动展开（PANE-45，issue 115）：这次画的普通搜索里，直达 / 定时 / 算式 / 应用 / 系统设置都没画出结果行，
+    // 折叠着的动作行、文件、备忘录就按展开画（见 LauncherFold）。每次 Render 重算，不写设置
+    bool noPrimaryResults;
     AiRequest? cardRequest;
     string cardTitle = "";
     // 附加操作（050，issue 10）：正在列谁的操作；每行对应的操作
@@ -94,7 +104,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     /// 操作列表的一行：Pin 是界面自己做的固定 / 取消固定（issue 27）；否则 Action 为服务给的操作，为空是「打开」。
     /// Action = CopyFile（PANE-31）也是界面自己加、自己做的（文件、文件夹都有），走 ISelectionActions.CopyFilesAsync，不交给服务。
     /// </summary>
-    readonly record struct MenuEntry(LauncherItemAction? Action = null, bool Pin = false, bool Hotkey = false, bool Admin = false);
+    readonly record struct MenuEntry(LauncherItemAction? Action = null, bool Pin = false, bool Hotkey = false, bool Admin = false, bool Tray = false);
     /// <summary>应用快捷键（122）：Ctrl+K「设置快捷键」，宿主加进设置并打开 设置 → 快捷键。</summary>
     public event Action<LauncherItem>? SetAppHotkey;
 
@@ -124,6 +134,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         ILauncherAttachmentActions attachmentActions, IClipboardHistory clipboard)
     {
         this.search = search;
+        appOpener = new(search, () => CloseRequested?.Invoke(this, EventArgs.Empty),
+            (title, error) => ((App)Application.Current).ReportFailure(title, error, useTrayFallback: true));
         this.ai = ai;
         this.output = output;
         this.attachmentActions = attachmentActions;
@@ -417,8 +429,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         else
         {
             if (attachmentTarget is { } target) items.AddRange(TargetItems(target));
-            foreach (var act in AiOn ? ai.Actions : [])
-                items.Add(new("ai:" + act.Id, LauncherItemKind.Ai, LauncherGroups.Ai, act.Name,
+            foreach (var act in ((App)Application.Current).Store.Current.Ai.Actions.Where(x => ActionOn(x.Id)))
+                items.Add(new("ai:" + act.Id, LauncherItemKind.Ai, LauncherGroups.Ai, act.Label,
                     act.Id == "translate" ? Strings.Launcher_AttachmentTranslateDescription : Strings.Launcher_AttachmentActionDescription, new(act.Glyph)));
             items.Add(new("web-search", LauncherItemKind.Action, LauncherGroups.Other, Strings.Launcher_WebSearch, Strings.Launcher_DefaultSearchEngine, new("globe")));
             // 复制后几秒内呼出带进来的文字也能直接搜文件（issue 46）：用第一行，在文件窗口里搜
@@ -446,7 +458,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         var actions = ((App)Application.Current).Store.Current.Ai.Actions;
         foreach (var id in Options.ActionRow)
         {
-            if (!AiOn && id.StartsWith("ai:", StringComparison.Ordinal)) continue;
+            if (id.StartsWith("ai:", StringComparison.Ordinal) && !ActionOn(id[3..])) continue;
             (string name, string glyph)? a = id switch
             {
                 "ai:translate" => (Strings.Common_Translate, "translate"),
@@ -539,7 +551,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         var key = q[..space];
         if (Options.SearchEngines.Any(e => string.Equals(e.Keyword, key, StringComparison.OrdinalIgnoreCase))) return null;
         bool Has(string[] keys) => keys.Any(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
-        if (AiOn && Has(Options.TranslateKeywords)) return ("ai:translate", text);
+        if (TranslateOn && Has(Options.TranslateKeywords)) return ("ai:translate", text);
         if (AiOn && Has(Options.AskKeywords)) return ("ai:ask", text);
         if (Has(Options.FilesKeywords)) return ("files", text);
         if (ModuleGate.On(Contracts.ModuleIds.Memo) && Has(Options.MemoKeywords)) return ("memo", text);   // 备忘录（123）：「bw 内容」直接存一条
@@ -698,10 +710,12 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         var q = query.Trim();
         var keep = keepSelection && selected >= 0 && selected < rows.Count && selected != DefaultSelection() ? rows[selected].Item.Id : null;
         shownQuery = q;
+        noPrimaryResults = false;   // 只在下面普通搜索那一支、画完主结果后才算（PANE-45）
         rows = [];
         sections = [];
         webEngine = null;
         preferredId = null;
+        powerPick = null;
         LauncherSection Section(string label, LauncherSectionKind kind) { var s = new LauncherSection(label, kind, []); sections.Add(s); return s; }
         void Add(LauncherSection s, LauncherItem item, LauncherCell cell, string? number = null) { var r = new LauncherRow(item, rows.Count, cell, number); rows.Add(r); s.Rows.Add(r); }
         // 可自定义的板块（PANE-23）：隐藏的由调用方直接跳过；折叠的只出组名和「展开 N 项」一行，返回 null，调用方不再往里加；
@@ -814,8 +828,10 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
                 var s = Section(Strings.Common_Open, LauncherSectionKind.List);
                 foreach (var item in opens) Add(s, item, item.Kind is LauncherItemKind.File or LauncherItemKind.Folder ? LauncherCell.File : LauncherCell.Command);
             }
+            // 电源（PANE-50，issue 108）：搜到电源命令时单独一组，一行格子列全部电源动作，「定时关机…」挪进这一行最后一格
+            var power = LauncherPower.Row(result.Items, q, ModuleGate.On(Contracts.ModuleIds.PowerTimer));
             // 定时关机（058）：「30 分钟后关机」这类说法排在最前、列表样式，默认选中
-            var timers = result.Items.Where(i => i.Group == LauncherGroups.Timer).ToList();
+            var timers = result.Items.Where(i => i.Group == LauncherGroups.Timer && !(power.Count > 0 && i.Id == LauncherPower.Panel)).ToList();
             if (timers.Count > 0)
             {
                 var s = Section(Strings.Launcher_Group_Timer, LauncherSectionKind.List);
@@ -829,15 +845,39 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
             // 界面再按 Preferred 稳定排一次：服务补出来的文件首选项接在结果末尾，也要排到文件组最前、不被「文件最多显示」挤掉
             preferredId = result.Preferred;
             List<LauncherItem> First(IEnumerable<LauncherItem> list) => [.. list.OrderBy(i => i.Id == preferredId ? 0 : 1)];
-            var apps = First(result.Items.Where(i => i.Kind is LauncherItemKind.App or LauncherItemKind.Command && i.Group is not (LauncherGroups.Settings or LauncherGroups.Timer))).Take(MaxApps).ToList();
+            var ranked = First(result.Items);
+            var apps = ranked.Where(i => i.Kind is LauncherItemKind.App or LauncherItemKind.Command && i.Group is not (LauncherGroups.Settings or LauncherGroups.Timer)
+                && !(power.Count > 0 && LauncherPower.IsPower(i))).Take(MaxApps).ToList();
+            // 电源组放哪：服务排得比第一个应用靠前（或者首选项就是电源命令、没有应用）就放在应用前面并默认选中搜到的那一格；
+            // 否则（「s」「power」先搜到的是 SmartGit、PowerShell）放在应用后面，默认仍选应用
+            int firstPower = ranked.FindIndex(LauncherPower.IsPower);
+            bool powerFirst = power.Count > 0 && (apps.Count == 0 || firstPower >= 0 && firstPower < ranked.IndexOf(apps[0]));
+            powerPick = powerFirst ? (firstPower >= 0 ? ranked[firstPower].Id : power[0].Id) : null;
+            void AddPower()
+            {
+                var s = Section(Strings.Launcher_Group_Power, LauncherSectionKind.Tiles);
+                foreach (var item in power) Add(s, item, LauncherCell.Command);
+            }
+            if (powerFirst) AddPower();
             if (apps.Count > 0 && Mode(Pane.Settings.LauncherSectionKeys.Applications) != Pane.Settings.LauncherSectionMode.Hidden
                 && Board(Pane.Settings.LauncherSectionKeys.Applications, Strings.Launcher_Group_Applications, LauncherSectionKind.Tiles, apps.Count) is { } appSection)
                 foreach (var item in apps) Add(appSection, item, item.Kind == LauncherItemKind.App ? LauncherCell.App : LauncherCell.Command);
+            if (power.Count > 0 && !powerFirst) AddPower();
             // 系统设置和组件（037）：名字长，排成列表，在应用后面、动作行前面
             var settings = First(result.Items.Where(i => i.Kind == LauncherItemKind.Command && i.Group == LauncherGroups.Settings)).Take(MaxSettings).ToList();
             if (settings.Count > 0 && Mode(Pane.Settings.LauncherSectionKeys.Settings) != Pane.Settings.LauncherSectionMode.Hidden
                 && Board(Pane.Settings.LauncherSectionKeys.Settings, Strings.Launcher_Group_Settings, LauncherSectionKind.List, settings.Count) is { } settingSection)
                 foreach (var item in settings) Add(settingSection, item, LauncherCell.Command);
+            // 临时自动展开（PANE-45，issue 115）：上面一条主结果都没画出来（应用隐藏、没搜到，或者只剩折叠行）时，
+            // 后面折叠着的动作行 / 文件 / 备忘录这次按展开画，省得再按一次「展开 N 项」；Mode 读这个标记
+            bool calcShown = Mode(Pane.Settings.LauncherSectionKeys.Calculation) != Pane.Settings.LauncherSectionMode.Hidden;
+            noPrimaryResults = !LauncherFold.HasPrimaryResults([
+                (Pane.Settings.LauncherSectionMode.Shown, opens.Count),
+                (Pane.Settings.LauncherSectionMode.Shown, timers.Count),
+                (Pane.Settings.LauncherSectionMode.Shown, power.Count),
+                (calcShown ? Pane.Settings.LauncherSectionMode.Shown : Pane.Settings.LauncherSectionMode.Hidden, result.Items.Count(i => i.Kind == LauncherItemKind.Calculation)),
+                (Mode(Pane.Settings.LauncherSectionKeys.Applications), apps.Count),
+                (Mode(Pane.Settings.LauncherSectionKeys.Settings), settings.Count)]);
             var actions = ActionItems();
             if (actions.Count > 0 && Mode(Pane.Settings.LauncherSectionKeys.Actions) != Pane.Settings.LauncherSectionMode.Hidden
                 && Board(Pane.Settings.LauncherSectionKeys.Actions, string.Format(Strings.Launcher_AttachmentTarget, (object?)((q.Length > 24 ? q[..24] + "…" : q))), LauncherSectionKind.Tiles, actions.Count, Strings.Settings_Launcher_ActionRow) is { } actionSection)
@@ -901,7 +941,10 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         // 首选项（PANE-22；原来的「最佳结果」）：没有算式时默认选它；它在折叠的板块里时没有这一行，照常往下找
         int best = preferredId is null ? -1 : Find(r => r.Item.Id == preferredId && r.IsResult);
         if (best >= 0 && Find(r => r.Cell == LauncherCell.Calc) < 0) return best;
-        int i = Find(r => r.Cell is LauncherCell.Calc or LauncherCell.App or LauncherCell.Command or LauncherCell.Attachment);
+        // 电源组排在应用前面时（PANE-50）：选中搜到的那一格（「重启」选重启），不是这一行的第一格
+        int pick = powerPick is null ? -1 : Find(r => r.Item.Id == powerPick && r.Cell == LauncherCell.Command);
+        if (pick >= 0 && Find(r => r.Cell == LauncherCell.Calc) < 0) return pick;
+        int i =Find(r => r.Cell is LauncherCell.Calc or LauncherCell.App or LauncherCell.Command or LauncherCell.Attachment);
         if (i < 0) i = Find(r => r.Cell == LauncherCell.File);
         if (i < 0) i = Find(r => r.Cell != LauncherCell.Expand);
         return i < 0 ? 0 : i;
@@ -917,14 +960,12 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
                 .ToDictionary(x => x[0], x => Enum.Parse<Pane.Settings.LauncherSectionMode>(x[1], true))
             : null;
 
-    Pane.Settings.LauncherSectionMode Mode(string key)
-    {
-        var mode = SettingMode(key);
-        if (mode == Pane.Settings.LauncherSectionMode.Hidden || !foldOverride.TryGetValue(key, out var folded)) return mode;
-        return folded ? Pane.Settings.LauncherSectionMode.Collapsed : Pane.Settings.LauncherSectionMode.Shown;
-    }
+    // 这次怎么画：隐藏 > 这次点过组名的 > 没有主结果时临时展开（PANE-45） > 设置
+    Pane.Settings.LauncherSectionMode Mode(string key) =>
+        LauncherFold.Effective(key, SettingMode(key), foldOverride.TryGetValue(key, out var folded) ? folded : null, noPrimaryResults);
 
-    // 点组名、在「展开 N 项」上按 Enter：这次打开期间切换折叠；重画后展开的选中这一组第一项，折叠的选中「展开」那一行
+    // 点组名、在「展开 N 项」上按 Enter：这次打开期间切换折叠；重画后展开的选中这一组第一项，折叠的选中「展开」那一行。
+    // 临时自动展开的组读出来是展开，点组名就记成「折叠」，之后不再被自动展开（PANE-45）
     void ToggleFold(string key)
     {
         if (lastResult is not { } r || menuItem is not null) return;
@@ -970,6 +1011,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
             LauncherCell.Command when item.Kind == LauncherItemKind.Web => (item.Hotkey is null ? string.Format(Strings.Launcher_SearchTarget, (object?)(item.Title)) : item.Title, [(["Enter"], Strings.Common_Search), (["Tab"], Strings.Launcher_FillInput)]),
             LauncherCell.Command when item.Group == LauncherGroups.Timer => (item.Title.TrimEnd('…'), [(["Enter"], item.Id == "power:panel" ? Strings.Common_Open : item.Id == "power:cancel" ? Strings.Common_Execute : Strings.Timer_Go)]),
             LauncherCell.Command when item.Group == LauncherGroups.Settings => (string.Format(Strings.Launcher_OpenTarget, (object?)(item.Title)), [(["Enter"], Strings.Common_Open)]),
+            // 电源命令（锁屏、睡眠、重启、关机、注销、休眠）要按两次（013、PANE-50）：提示栏先写出来，免得第一次按下去以为没反应
+            LauncherCell.Command when NeedsConfirm(item) => (item.Title, [(["Enter"], Strings.Launcher_PressTwice)]),
             LauncherCell.Command => (item.Title, [(["Enter"], Strings.Common_Execute)]),
             LauncherCell.File => (string.Format(Strings.Launcher_OpenTarget, (object?)(item.Title)), [(["Enter"], Strings.Common_Open), (["Tab"], Strings.Launcher_ViewInFiles), (["Ctrl", "+", "K"], Strings.Launcher_MoreActions)]),
             LauncherCell.More when item.Id == "recent:more" => (Strings.Launcher_ViewRecentInFiles, [(["Enter"], Strings.Launcher_OpenFiles)]),
@@ -981,6 +1024,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
             LauncherCell.Attachment when item.Id == "search-files" => (string.Format(Strings.Launcher_SearchFilesTarget, (object?)(FileQuery(attachment))), [(["Enter"], Strings.Launcher_OpenFiles)]),
             _ => (item.Title, [(["Enter"], Strings.Common_Execute)]),
         };
+        // 能固定的命令（196）有操作列表：先占「Ctrl+K 更多操作」，放不下 Tab 兜底时让给它
+        if (row.Cell == LauncherCell.Command && PinnableCommand(item) && keys.Length < 3) keys = [.. keys, (["Ctrl", "+", "K"], Strings.Launcher_MoreActions)];
         // Tab 兜底的行，提示放得下（不到三个）时加「Tab 搜文件」；应用行已有三个，不加
         if (TabFallback && keys.Length < 3 && !keys.Any(k => k.Item1 is ["Tab"]) && row.Cell is LauncherCell.Calc or LauncherCell.Command or LauncherCell.Action
             && item.Id != "terminal:hint" && !IsKeywordDirect(item) && item.Group is not (LauncherGroups.Terminal or LauncherGroups.Completion or LauncherGroups.Timer or LauncherGroups.Direct)
@@ -1012,8 +1057,9 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         var text = attachment is { } a ? AttachmentText(a) : q;
         if (actionId == "ask" && q.Length == 0 && attachment is null) return;
         if (text.Length == 0 && actionId != "ask") return;
-        var act = ai.Actions.FirstOrDefault(x => x.Id == actionId);
-        var title = actionId == "ask" ? Strings.Launcher_AskAi : act?.Name ?? actionId;
+        if (!ActionOn(actionId)) return;
+        var act = ((App)Application.Current).Store.Current.Ai.Actions.FirstOrDefault(x => x.Id == actionId);
+        var title = actionId == "ask" ? Strings.Launcher_AskAi : act?.Label ?? actionId;
         var glyph = actionId == "ask" ? "ai" : act?.Glyph ?? "ai";
         // 原型：问 AI 带附件时显示「附件：…」；预设动作显示被处理的原文
         var source = actionId == "ask" ? (attachment is not null ? string.Format(Strings.Launcher_AttachmentText, text) : null) : text;
@@ -1401,10 +1447,11 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         return null;
     }
 
-    // 关机、重启：第一次 Enter 只把副标题换成确认提示，3 秒内再按一次才执行（013 约定由界面确认）
+    // 电源命令（锁屏、睡眠、重启、关机、注销、休眠）：第一次 Enter 只把副标题换成确认提示，3 秒内再按一次才执行
+    // （013 约定由界面确认；2026-12-09 用户定锁屏、睡眠也按两次，和电源一组统一）
     LauncherRow? armed;
     Microsoft.UI.Dispatching.DispatcherQueueTimer? armTimer;
-    static bool NeedsConfirm(LauncherItem item) => item.Kind == LauncherItemKind.Command && item.Id is "command:shutdown" or "command:restart" or "command:logoff";
+    static bool NeedsConfirm(LauncherItem item) => LauncherPower.IsPower(item);
 
     LauncherRow? failed;
 
@@ -1519,6 +1566,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         // 应用：Ctrl+Shift+Enter 以管理员身份运行，Ctrl+Enter 打开所在文件夹（和终端、文件窗口一致，050）
         if (ctrl && row.Cell == LauncherCell.App && search is ILauncherItemActions direct)
         {
+            if (shift && item.Kind == LauncherItemKind.App) { await appOpener.OpenAsync(item, LauncherItemAction.RunAsAdmin); return; }
             try { await direct.RunAsync(item, shift ? LauncherItemAction.RunAsAdmin : LauncherItemAction.OpenLocation, CancellationToken.None); }
             catch (Exception e) { MenuFailed(row, e); return; }
             CloseRequested?.Invoke(this, EventArgs.Empty);
@@ -1566,14 +1614,14 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         }
 
         // 截图（165 / 171）：收起启动器、交给截图服务；宿主先立即藏起启动器再冻结（166），搜索记忆由服务照常记下
-        // 延时截图（PANE-26，任务 174 加命令 Id = delay-screenshot）：同样收起启动器，交给服务倒计时
+        // 延时截图（PANE-26，任务 174 加命令 Id = delay-screenshot）：同样收起启动器；任务 194 起以延时模式打开截图层（先框选再倒计时）
         if (item.Id is "screenshot" or "delay-screenshot" && item.Kind == LauncherItemKind.Command)
         {
             try { await search.ExecuteAsync(item, CancellationToken.None); } catch (Exception) { }
             CloseRequested?.Invoke(this, EventArgs.Empty);
             var service = ((App)Application.Current).Screenshot;
             if (item.Id == "screenshot") service?.Request(ScreenshotSource.Launcher);
-            else service?.RequestDelayed(ScreenshotSource.Launcher);
+            else ((App)Application.Current).RequestDelay(ScreenshotSource.Launcher);   // 任务 194：以延时模式打开截图层
             return;
         }
         // 「最近文件」命令（PANE-30，任务 178 加命令 Id = recent-files）：打开文件窗口、不带输入，列出最近打开过的文件；服务照常记搜索记忆
@@ -1608,6 +1656,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
             return;
         }
         if (NeedsConfirm(item) && !Confirmed(row)) return;
+        if (item.Kind == LauncherItemKind.App) { await appOpener.OpenAsync(item); return; }
         if (item.Kind == LauncherItemKind.Ai) { RunAi(item.Id.StartsWith("ai:", StringComparison.Ordinal) ? item.Id[3..] : item.Id); return; }
         try
         {
@@ -1644,8 +1693,9 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     {
         if (aiMode || menuItem is not null || index < 0 || index >= rows.Count) return;
         var row = rows[index];
-        if (row.Cell is not (LauncherCell.App or LauncherCell.File)) return;
-        bool pinnable = row.Item.Kind == LauncherItemKind.App;   // 首页图块也是应用；命令、文件不能固定
+        bool command = PinnableCommand(row.Item);
+        if (row.Cell is not (LauncherCell.App or LauncherCell.File) && !command) return;
+        bool pinnable = row.Item.Kind == LauncherItemKind.App || command;   // 2026-12-09（任务 196）：命令也能固定；文件不能
         IReadOnlyList<LauncherItemAction> list = [];
         if (search is ILauncherItemActions actions)
         {
@@ -1658,7 +1708,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
         Disarm();
         menuItem = row.Item;
-        bool hotkey = pinnable && row.Item.Id.StartsWith("app:", StringComparison.Ordinal) && SetAppHotkey is not null;   // 应用快捷键（122）：只给应用
+        bool hotkey = pinnable && (command || row.Item.Id.StartsWith("app:", StringComparison.Ordinal)) && SetAppHotkey is not null;   // 应用快捷键（122）；命令同样（196）
+        bool tray = command && TrayFeature(row.Item.Id) is not null;
         // 复制文件（PANE-31）：文件、文件夹由界面自己加，排在「复制路径」前面（服务没给「复制路径」时排在最后）
         if (IsFileRow(row) && !list.Contains(LauncherItemAction.CopyFile))
         {
@@ -1669,7 +1720,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         }
         // 打开新窗口（PANE-32）：服务只在应用已有窗口时给，排在「打开」正下方
         bool newWindow = list.Contains(LauncherItemAction.NewWindow);
-        menuEntries = [new(), .. newWindow ? [new MenuEntry(LauncherItemAction.NewWindow)] : Array.Empty<MenuEntry>(), .. pinnable ? [new MenuEntry(Pin: true)] : Array.Empty<MenuEntry>(), .. hotkey ? [new MenuEntry(Hotkey: true)] : Array.Empty<MenuEntry>(), .. list.Where(a => a != LauncherItemAction.NewWindow).SelectMany(a => a == LauncherItemAction.RunAsAdmin && pinnable ? [new MenuEntry(a), new MenuEntry(Admin: true)] : new[] { new MenuEntry(a) })];   // 「总是以管理员身份运行」紧跟在「以管理员身份运行」后面（146）
+        menuEntries = [new(), .. newWindow ? [new MenuEntry(LauncherItemAction.NewWindow)] : Array.Empty<MenuEntry>(), .. pinnable ? [new MenuEntry(Pin: true)] : Array.Empty<MenuEntry>(), .. hotkey ? [new MenuEntry(Hotkey: true)] : Array.Empty<MenuEntry>(), .. tray ? [new MenuEntry(Tray: true)] : Array.Empty<MenuEntry>(), .. list.Where(a => a != LauncherItemAction.NewWindow).SelectMany(a => a == LauncherItemAction.RunAsAdmin && pinnable ? [new MenuEntry(a), new MenuEntry(Admin: true)] : new[] { new MenuEntry(a) })];   // 「总是以管理员身份运行」紧跟在「以管理员身份运行」后面（146）
         var s = new LauncherSection(row.Item.Title, LauncherSectionKind.List, []);
         sections = [s];
         rows = [];
@@ -1693,6 +1744,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     static (string Title, string Glyph) MenuLabel(MenuEntry entry, LauncherItem item) => entry.Pin
         ? IsPinned(item) ? (Strings.Launcher_UnpinFromHome, "pin-off") : (Strings.Launcher_PinToHome, "pin")
         : entry.Hotkey ? (Strings.Launcher_SetAppHotkey, "keyboard")
+        : entry.Tray ? InTray(item) ? (Strings.Launcher_HideFromTray, "eye-off") : (Strings.Launcher_ShowInTray, "eye")
         : entry.Admin ? (IsAlwaysAdmin(item) ? Strings.Launcher_StopAlwaysRunAsAdmin : Strings.Launcher_AlwaysRunAsAdmin, "shield")
         : entry.Action switch
     {
@@ -1726,8 +1778,14 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         if (menuItem is not { } item || row.Index >= menuEntries.Count) return;
         if (menuEntries[row.Index].Pin) { await TogglePin(row, item); return; }
         if (menuEntries[row.Index].Admin) { await ToggleAlwaysAdmin(row, item); return; }
+        if (menuEntries[row.Index].Tray) { await ToggleTray(row, item); return; }
         if (menuEntries[row.Index].Hotkey) { menuItem = null; Disarm(); CloseRequested?.Invoke(this, EventArgs.Empty); SetAppHotkey?.Invoke(item); return; }
         var action = menuEntries[row.Index].Action;
+        if (item.Kind == LauncherItemKind.App && action is null or LauncherItemAction.NewWindow or LauncherItemAction.RunAsAdmin)
+        {
+            await appOpener.OpenAsync(item, action);
+            return;
+        }
         if (action == LauncherItemAction.EditAliases) { EnterAlias(item); return; }
         if (action == LauncherItemAction.CopyFile) { await CopyFileFromMenu(row, item); return; }
         if (action == LauncherItemAction.Uninstall && !Confirmed(row)) return;
@@ -1770,6 +1828,47 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         int back = rows.FindIndex(r => r.Item.Id == item.Id);
         if (back >= 0) Select(back);
         FootWhat.Text = pin ? Strings.Launcher_PinnedToHome : Strings.Launcher_UnpinnedFromHome;
+    }
+
+    // ---------------- 命令可固定、托盘菜单（2026-12-09，任务 196） ----------------
+    // 能固定的命令：Pane 能力、系统命令、系统设置页；网页搜索、终端、定时说法（power:shutdown@…）这类临时结果不算
+    static readonly HashSet<string> PaneCommandIds = ["screenshot", "delay-screenshot", "record-screen", "rename", "recent-files", "power:panel"];
+    internal static bool PinnableCommand(LauncherItem item) => item.Kind == LauncherItemKind.Command
+        && (item.Id.StartsWith("command:", StringComparison.Ordinal) || item.Id.StartsWith("system:", StringComparison.Ordinal) || PaneCommandIds.Contains(item.Id));
+
+    /// <summary>命令对应托盘菜单里的哪一项（PaneFeatureIds）；不在托盘清单里的给 null。</summary>
+    internal static string? TrayFeature(string id) => id switch
+    {
+        "command:app-library" => Settings.PaneFeatureIds.AppLibrary,
+        "command:clipboard" => Settings.PaneFeatureIds.Clipboard,
+        "command:memo" => Settings.PaneFeatureIds.Memo,
+        "screenshot" => Settings.PaneFeatureIds.Screenshot,
+        "delay-screenshot" => Settings.PaneFeatureIds.DelayScreenshot,
+        "record-screen" => Settings.PaneFeatureIds.Record,
+        "power:panel" => Settings.PaneFeatureIds.Timer,
+        "rename" => Settings.PaneFeatureIds.Rename,
+        _ => null,
+    };
+
+    static IReadOnlyList<string> TrayItems => ((App)Application.Current).Store.Current.General.TrayItems ?? Settings.PaneFeatureIds.Default;
+    static bool InTray(LauncherItem item) => TrayFeature(item.Id) is { } id && TrayItems.Contains(id);
+
+    // 在托盘菜单中显示 / 不显示：加到最后或去掉。同「固定到首页」：不收起，回到结果选回这一项，提示栏说一声
+    async Task ToggleTray(LauncherRow row, LauncherItem item)
+    {
+        if (TrayFeature(item.Id) is not { } id) return;
+        var store = ((App)Application.Current).Store;
+        bool show = !TrayItems.Contains(id);
+        string[] next = show ? [.. TrayItems, id] : [.. TrayItems.Where(x => x != id)];
+        try { store.Save(store.Current with { General = store.Current.General with { TrayItems = next } }); }
+        catch (Exception e) { ShowFailure(row, App.FailureReason(e) ?? Strings.Settings_SaveFailed); return; }
+        menuItem = null;
+        Disarm();
+        await Refresh(Input.Text);
+        if (menuItem is not null) return;
+        int back = rows.FindIndex(r => r.Item.Id == item.Id);
+        if (back >= 0) Select(back);
+        FootWhat.Text = show ? Strings.Launcher_ShownInTray : Strings.Launcher_HiddenFromTray;
     }
 
     // 总是以管理员身份运行（146，issue 92）：存进 LauncherSettings.AdminApps，之后 Enter、点击、图块、应用快捷键都提权启动。

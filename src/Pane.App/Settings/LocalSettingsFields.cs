@@ -5,9 +5,11 @@ namespace Pane.Settings;
 // 导出时剔除，导入时从当前文件取回；新增本机专属设置只维护这里。
 internal static class LocalSettingsFields
 {
-    internal static readonly string[][] Paths=[["SyncOptions"],[nameof(PaneSettings.RemoteAppExclusionMigrated)],
+    internal static readonly string[][] Paths=[[nameof(PaneSettings.LocalHotkeys)],["SyncOptions"],[nameof(PaneSettings.RemoteAppExclusionMigrated)],
         [nameof(PaneSettings.LauncherSwitchesRestored)],[nameof(PaneSettings.LauncherSwitchesRestoredAt)],
-        ["Storage"],["General","StartWithWindows"],["Launcher","Position"],["Clipboard","PanelHeight"]];
+        ["Storage"],["General","StartWithWindows"],["Launcher","Position"],["Launcher","StartTarget"],["Clipboard","PanelHeight"],["Clipboard","PanelWidth"],
+        ["Clipboard","FileCacheMegabytes"],["Clipboard","FileCacheDays"],
+        ["Screenshot","Ocr"],["Ai","Translation"]];
     internal static void Apply(JsonObject target,JsonObject? local)
     {
         foreach(var path in Paths){

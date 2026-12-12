@@ -54,6 +54,6 @@ function Assert-ReleasePatch([string]$Patch,[string]$Baseline,[string]$Manifest,
         Assert-ForbiddenFiles -Files @(Get-ChildItem -LiteralPath $output -File -Recurse | ForEach-Object {$_.FullName}) -Rules $Rules
     } finally {
         . (Join-Path $PSScriptRoot 'remove-tree.ps1')
-        Remove-LinkSafeTree $work.FullName
+        Remove-PaneTemporaryItem $work.FullName 'Pane-Scan-'
     }
 }

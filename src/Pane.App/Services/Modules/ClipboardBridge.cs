@@ -1,4 +1,5 @@
 using Pane.Contracts;
+using Pane.Localization;
 namespace Pane.Services.Modules;
 
 // 视图保留这个稳定代理，模块重建后不会继续引用已释放的历史服务。
@@ -16,6 +17,8 @@ internal sealed class ClipboardBridge : IClipboardHistory
     public event EventHandler? Changed;
     public string? StorageProblem => target?.StorageProblem;
     public IReadOnlyList<ClipEntry> Snapshot() => target?.Snapshot() ?? [];
+    public Task CopyAsync(string id, CancellationToken token) =>
+        target?.CopyAsync(id, token) ?? throw new InvalidOperationException(string.Format(Strings.Module_NotEnabled, Strings.Common_Clipboard));
     public Task PasteAsync(string id, bool plainText, nint window, CancellationToken token) =>
         target?.PasteAsync(id, plainText, window, token) ?? Task.CompletedTask;
     public void SetPinned(string id, bool pinned) => target?.SetPinned(id, pinned);
@@ -26,6 +29,8 @@ internal sealed class ClipboardBridge : IClipboardHistory
         target?.PasteAsAsync(id, kind, window, token) ?? Task.CompletedTask;
     public void UpdateText(string id, string text) => target?.UpdateText(id, text);
     public IReadOnlyList<ClipTag> Tags() => target?.Tags() ?? [];
+    public ClipTag CreateTag(string name, int? color) => target?.CreateTag(name, color)
+        ?? throw new ArgumentException(string.Format(Strings.Module_NotEnabled, Strings.Common_Clipboard));
     public void SetTags(string id, IReadOnlyList<string> tags) => target?.SetTags(id, tags);
     public void UpdateTag(string name, string newName, int? color) => target?.UpdateTag(name, newName, color);
     public void DeleteTag(string name) => target?.DeleteTag(name);

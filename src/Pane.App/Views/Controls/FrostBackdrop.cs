@@ -40,6 +40,8 @@ public sealed partial class FrostBackdrop : Grid
     FrameworkElement? host;  // 徽章本身（跟着它的显隐换图 / 还原）
     long hostToken;
     int generation;          // 快照是异步的：徽章中途收起或又显示，旧的结果作废
+    readonly List<(UIElement Part, long Token)> partTokens = [];   // 图标各层的显隐
+    readonly List<Image> images = [];                               // 图标里的图片（加载完要重拍）
 
     public FrostBackdrop()
     {
@@ -51,11 +53,19 @@ public sealed partial class FrostBackdrop : Grid
     [DllImport("Pane.Effect.dll")]
     static extern int CreateSaturation(nint source, float amount, int blur, out nint result);
 
+    // 跟着徽章显隐换图；图标内容变了（网站图标、应用图标加载完，某一层显隐变了）且徽章还显示着就重拍，免得快照停在占位图上
     void Watch()
     {
         if (host != null || Parent is not FrameworkElement parent) return;
         host = parent;
         hostToken = host.RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => Sync());
+        if (Source is not Panel icon) return;
+        foreach (var part in icon.Children)
+        {
+            partTokens.Add((part, part.RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => Refresh())));
+            if (part is Image image) { image.ImageOpened += OnImageOpened; images.Add(image); }
+            else if (part is Border { Child: Image inner }) { inner.ImageOpened += OnImageOpened; images.Add(inner); }
+        }
     }
 
     void Unwatch()
@@ -63,7 +73,14 @@ public sealed partial class FrostBackdrop : Grid
         if (host is null) return;
         host.UnregisterPropertyChangedCallback(VisibilityProperty, hostToken);
         host = null;
+        foreach (var (part, token) in partTokens) part.UnregisterPropertyChangedCallback(VisibilityProperty, token);
+        partTokens.Clear();
+        foreach (var image in images) image.ImageOpened -= OnImageOpened;
+        images.Clear();
     }
+
+    void OnImageOpened(object sender, RoutedEventArgs e) => Refresh();
+    void Refresh() { if (host is { Visibility: Visibility.Visible }) Sync(); }
 
     bool Showing => host is null || host.Visibility == Visibility.Visible;
 
@@ -71,32 +88,50 @@ public sealed partial class FrostBackdrop : Grid
     {
         int mine = ++generation;
         Clear();   // 先还原原图标：快照要拍到它
-        if (!IsLoaded || Source is not FrameworkElement icon || !Showing) return;
+        if (!IsLoaded || Source is not FrameworkElement icon || !Showing) { Reveal(); return; }
+        // 快照好之前徽章先不露面，和模糊一起出现：免得先看到一个底下边缘锐利的徽章、过几帧才糊掉
+        if (host != null) host.Opacity = 0;
         try
         {
-            // 等这一帧排好版（徽章刚从收起变显示时尺寸还是 0）
-            await Task.Delay(1);
-            if (mine != generation || icon.ActualWidth <= 0 || ActualWidth <= 0) return;
+            // 徽章刚从收起变显示时还没排版、尺寸是 0：等它这一次排好（不用 Task.Delay，那要白等一个约 15 毫秒的计时器周期）
+            if (ActualWidth <= 0) await Laid();
+            if (mine != generation) return;
+            if (icon.ActualWidth <= 0 || ActualWidth <= 0) { Reveal(); return; }
             var shot = new RenderTargetBitmap();
             await shot.RenderAsync(icon);
             var pixels = await shot.GetPixelsAsync();
-            if (mine != generation || shot.PixelWidth == 0) return;
+            if (mine != generation) return;
+            if (shot.PixelWidth == 0) { Reveal(); return; }
             var at = TransformToVisual(icon).TransformPoint(new Windows.Foundation.Point(0, 0));   // 徽章在图标里的位置
             var whole = pixels.ToArray();
             var holed = (byte[])whole.Clone();
             Hollow(holed, shot.PixelWidth, shot.PixelHeight, shot.PixelWidth / icon.ActualWidth, at.X, at.Y, ActualWidth, ActualHeight, CornerRadius.TopLeft);
-            var image = await Load(whole, shot.PixelWidth, shot.PixelHeight);
-            var cut = await Load(holed, shot.PixelWidth, shot.PixelHeight);
-            if (image is null || cut is null || mine != generation) { image?.Dispose(); cut?.Dispose(); return; }
+            // 完整的和挖空的两张一起编码、载入
+            var loads = await Task.WhenAll(Load(whole, shot.PixelWidth, shot.PixelHeight), Load(holed, shot.PixelWidth, shot.PixelHeight));
+            var (image, cut) = (loads[0], loads[1]);
+            if (image is null || cut is null || mine != generation) { image?.Dispose(); cut?.Dispose(); if (mine == generation) Reveal(); return; }
             Build(icon, at, image, cut);
+            Reveal();
         }
         catch (Exception)
         {
-            if (mine == generation) Clear();   // 拍不下来：原图标照常显示
+            if (mine == generation) { Clear(); Reveal(); }   // 拍不下来：原图标照常显示，徽章照常出
         }
     }
 
-    static async Task<LoadedImageSurface?> Load(byte[] bgra, int width, int height)
+    void Reveal() { if (host != null) host.Opacity = 1; }
+
+    // 等下一次尺寸变化（排好版）；最多等 100 毫秒，排不出来就按失败处理（徽章照常出，不磨砂）
+    Task Laid()
+    {
+        var done = new TaskCompletionSource();
+        void Once(object s, SizeChangedEventArgs e) { SizeChanged -= Once; done.TrySetResult(); }
+        SizeChanged += Once;
+        _ = Task.Delay(100).ContinueWith(_ => DispatcherQueue.TryEnqueue(() => { SizeChanged -= Once; done.TrySetResult(); }));
+        return done.Task;
+    }
+
+    internal static async Task<LoadedImageSurface?> Load(byte[] bgra, int width, int height)
     {
         using var stream = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
@@ -111,8 +146,27 @@ public sealed partial class FrostBackdrop : Grid
         return null;
     }
 
+    /// <summary>高斯模糊画刷（Pane.Effect 的 D2D 高斯模糊，宿主玻璃同款），源参数名 "Source"。建不出来时抛异常。</summary>
+    internal static CompositionEffectBrush BlurBrush(Compositor c, float amount)
+    {
+        nint ptr = 0;
+        try
+        {
+            var parameter = new CompositionEffectSourceParameter("Source");
+            using (var source = WinRT.MarshalInterface<Windows.Graphics.Effects.IGraphicsEffectSource>.CreateMarshaler(parameter))
+                Marshal.ThrowExceptionForHR(CreateSaturation(source.ThisPtr, amount, 1, out ptr));
+            var effect = WinRT.MarshalInterface<Windows.Graphics.Effects.IGraphicsEffect>.FromAbi(ptr);
+            using var factory = c.CreateEffectFactory(effect);
+            return factory.CreateBrush();
+        }
+        finally
+        {
+            if (ptr != 0) Marshal.Release(ptr);
+        }
+    }
+
     // 把快照里徽章那块（图标坐标 x,y,w,h、圆角 r，单位 DIP）挖成透明；边缘按覆盖率渐变，和合成层圆角裁切的抗锯齿对得上
-    static void Hollow(byte[] bgra, int width, int height, double scale, double x, double y, double w, double h, double r)
+    internal static void Hollow(byte[] bgra, int width, int height, double scale, double x, double y, double w, double h, double r)
     {
         int x0 = Math.Max(0, (int)Math.Floor(x * scale)), x1 = Math.Min(width, (int)Math.Ceiling((x + w) * scale));
         int y0 = Math.Max(0, (int)Math.Floor(y * scale)), y1 = Math.Min(height, (int)Math.Ceiling((y + h) * scale));
@@ -147,21 +201,7 @@ public sealed partial class FrostBackdrop : Grid
         }
 
         // 高斯模糊：精灵比图标四周各大 Pad，快照缩回图标那么大放在中间，边缘往外晕开的部分也在
-        nint ptr = 0;
-        CompositionEffectBrush blurBrush;
-        try
-        {
-            var parameter = new CompositionEffectSourceParameter("Source");
-            using (var source = WinRT.MarshalInterface<Windows.Graphics.Effects.IGraphicsEffectSource>.CreateMarshaler(parameter))
-                Marshal.ThrowExceptionForHR(CreateSaturation(source.ThisPtr, (float)BlurAmount, 1, out ptr));
-            var effect = WinRT.MarshalInterface<Windows.Graphics.Effects.IGraphicsEffect>.FromAbi(ptr);
-            using var factory = c.CreateEffectFactory(effect);
-            blurBrush = Keep(factory.CreateBrush());
-        }
-        finally
-        {
-            if (ptr != 0) Marshal.Release(ptr);
-        }
+        var blurBrush = Keep(BlurBrush(c, (float)BlurAmount));
         var padded = iconSize + new Vector2(Pad * 2);
         var inner = Snapshot(image);
         inner.TransformMatrix = Matrix3x2.CreateScale(iconSize / padded) * Matrix3x2.CreateTranslation(Pad, Pad);

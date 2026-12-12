@@ -221,7 +221,7 @@ public sealed partial class SettingsView
                     if (i == chords.Count && chords.Count > 0) break;
                     int at = i;
                     var k = at < chords.Count ? chords[at] : default;
-                    var box = new HotkeyBox(new Settings.Hotkey((KeyModifiers)(int)k.Modifiers, k.VirtualKey), SmallProto, KbdProto, FillProto.Background, FillProto.BorderBrush, Accent()) { AllowBareKeys = true };
+                    var box = new HotkeyBox(new Settings.Hotkey((KeyModifiers)(int)k.Modifiers, k.VirtualKey), SmallProto, KbdProto, FillProto.Background, FillProto.BorderBrush, Accent()) { Use = HotkeyUse.SendKeysAction };
                     TrackRecording(box);
                     box.Changed += (_, v) =>
                     {
@@ -347,19 +347,26 @@ public sealed partial class SettingsView
             }
             // 只在同一个列表里查重：程序专用手势和全局一样是允许的（这个程序里用专用的）
             ?? (BindingsOf(config, d.App).Select((g, i) => (g, i)).FirstOrDefault(x => x.i != d.Index && G.GestureMatcher.Same(x.g.Pattern, pattern)) is { g: { } same } ? string.Format(Strings.Settings_Gestures_DuplicatePattern, (object?)(same.Name)) : null);
+        if(!config.Settings.EnabledButtons.HasFlag(d.Button))error??=TriggerProblem((int)d.Button);
         if (error != null) { d.Error = error; Render(); return; }
         var name = d.Name.Trim().Length > 0 ? d.Name.Trim() : CommandText(d.Command);
         var binding = new G.GestureBinding(name, pattern, d.Command, d.Modifier != G.GestureModifier.None && d.ExecuteOnModifier);
         var (index, appIndex) = (d.Index, d.App);
-        draft = null;
         static IReadOnlyList<G.GestureBinding> Put(IReadOnlyList<G.GestureBinding> list, int index, G.GestureBinding b) =>
             index < 0 ? [.. list, b] : list.Select((g, i) => i == index ? b : g).ToArray();
         // 选的触发键在「触发键」里没开（默认只开右键）时一并打开，否则这条手势永远不会触发（issue 66）
         G.GestureConfig Enable(G.GestureConfig x) => x.Settings.EnabledButtons.HasFlag(binding.Pattern.Button) ? x
             : x with { Settings = x.Settings with { EnabledButtons = x.Settings.EnabledButtons | binding.Pattern.Button } };
-        if (appIndex < 0) SaveGestures(x => Enable(x) with { Global = Put(x.Global, index, binding) });
-        else SaveGestures(x => Enable(x) with { Apps = x.Apps.Select((r, j) => j == appIndex ? r with { Bindings = Put(r.Bindings, index, binding) } : r).ToArray() });
+        // 先存、不重建：存好了编辑器收回成被顶替的那一行（2026-12-10，同取消），新加的那条接着长出来；存不进去照旧整页重建，错误显示在「基本」里
+        if (appIndex < 0) SaveGestures(x => Enable(x) with { Global = Put(x.Global, index, binding) }, render: false);
+        else SaveGestures(x => Enable(x) with { Apps = x.Apps.Select((r, j) => j == appIndex ? r with { Bindings = Put(r.Bindings, index, binding) } : r).ToArray() }, render: false);
+        if (gestureError != null) { draft = null; Render(); return; }
+        int at = index >= 0 ? index : BindingsOf(app.GestureConfig, appIndex).Count - 1;
+        Collapse("gesture", () => { draft = null; if (index < 0) appearing.Add(GestureId(appIndex, at)); Render(); });
     }
+
+    // 刚存好的新手势（Appear 用）：全局的 appIndex = -1
+    static string GestureId(int appIndex, int index) => $"gesture:{appIndex}:{index}";
 
     // 单选的小标签（复用 ToggleChip：选中的那个点了不响应）
     FrameworkElement Choices((string Key, string Label)[] options, string value, Action<string> pick)

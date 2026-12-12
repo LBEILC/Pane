@@ -38,6 +38,7 @@ public sealed partial class App : Application
     GlassPanel? settings,current;
     GestureOverlay? gestures;
     bool closing,ready;
+    internal bool IsShuttingDown => closing;
     string? pendingAck;
     int cycleIndex=-1;
     bool cycleHiding,cycleRecorded;
@@ -51,6 +52,8 @@ public sealed partial class App : Application
         var again=queue.CreateTimer();again.Interval=TimeSpan.FromSeconds(2);again.IsRepeating=false;
         again.Tick+=(t,_)=>{t.Stop();GC.Collect(2,GCCollectionMode.Forced,true);};again.Start();
     }
+    internal Task WaitForHotkeyRegistration() => Task.WhenAll(shell?.FlushAsync() ?? Task.CompletedTask,
+        gestureService?.FlushPolicyAsync() ?? Task.CompletedTask);
     bool recordingHotkey;
     public void SetHotkeysSuspended(bool suspended)
     {
@@ -61,9 +64,10 @@ public sealed partial class App : Application
     void RefreshShortcutSuspension()
     {
         if(closing)return;
-        bool suspended=recordingHotkey || screenshot?.Busy==true;
+        bool suspended=recordingHotkey || screenshot?.OverlayActive==true;
         shell?.SetHotkeysSuspended(suspended);
         gestureService?.SetHotkeysSuspended(suspended);
+        RefreshMouse(true);
     }
     protected override async void OnLaunched(LaunchActivatedEventArgs args){
         if(SetupEntry.Active){
@@ -89,12 +93,14 @@ public sealed partial class App : Application
             aiService=new Pane.Services.Ai.AiService(Store);AiSetup=aiService;Ai=demo?new Pane.DesignData.AiSample():aiService;aiService.SetModuleEnabled(false);
             Glass=new GlassParameters(Store.Current.General);
             CreateScreenshotView=CreateScreenshotOverlay;   /* 设计：截图层（Views/Screenshot） */
-            Store.Changed+=(_,_)=>{Glass.Apply(Store.Current.General);shell?.Apply(ModuleShellSettings());ApplySuperSettings();folderJump?.Apply(Store.Current.FolderJump with { Enabled=Store.Current.FolderJump.Enabled && screenshot?.Busy!=true });screenshot?.Apply(Store.Current.Screenshot);};
+            Store.Changed+=(_,_)=>{Glass.Apply(Store.Current.General);shell?.Apply(ModuleShellSettings());ApplySuperSettings();RefreshMouse();folderJump?.Apply(Store.Current.FolderJump with { Enabled=Store.Current.FolderJump.Enabled && screenshot?.OverlayActive!=true });screenshot?.Apply(HotkeyPolicy.Screenshot(Store.Current));};
             if(Enum.TryParse<ThemeMode>(Environment.GetEnvironmentVariable("PANE_THEME"),true,out var theme))Glass.Apply(Glass.Current with {Theme=theme});
             int startupLevel=MemoryStartupLevel();
             if(!demo&&startupLevel>=5){
                 shell=new ShellHost(Command,ModuleShellSettings());
-                shell.AppExists=id=>launcherSearch?.FindHotkeyApp(id)!=null;
+                shell.AppBindings.MouseState=MouseAppState;
+                shell.AppExists=id=>launcherSearch?.HasHotkeyItem(id)==true;
+                shell.WinVRegistrationChanged+=_=>queue.TryEnqueue(()=>RefreshMouse());
                 shell.PressApp=id=>queue.TryEnqueue(()=>PressAppHotkey(id));
                 shell.HotkeyOccupied+=(_,conflict)=>{if(controlsEnabled)File.AppendAllText(output+".hotkey-conflicts",$"{conflict.Target};{conflict.Error}\n");HotkeyOccupied?.Invoke(this,conflict);};}
             await StartWinV();
@@ -112,21 +118,24 @@ public sealed partial class App : Application
     }
     SetupHost? setupHost;
     // 显示、动画和诊断控制仍逐帧推进；完全收起后等事件重新叫醒。
-    bool VisualFrames=>panels.Values.Any(p=>p.Active)||(settings?.Active??false)||secondaries.Values.Any(p=>p.Active)||(gestures?.Active??false);
+    bool VisualFrames=>panels.Values.Any(p=>p.Active)||(settings?.Active??false)||secondaries.Values.Any(p=>p.Active)||(gestures?.Active??false)||CapturePanelsActive;
     bool NeedsFrames=>!closing&&(!ready||controlsEnabled||pendingAck!=null||cycleIndex>=0||VisualFrames);
     void WatchFrames(GlassPanel panel)=>panel.TickRequested+=WakeFrames;
     void WakeFrames(){if(!queue.HasThreadAccess){queue.TryEnqueue(WakeFrames);return;}if(!closing&&timer is {IsRunning:false})timer.Start();}
     void Command(string command)=>Command(command,null);
     // 测试宿主可注入前台句柄；产品入口始终读取系统前台窗口。
     void Command(string command,nint? foregroundOverride){
-        if(screenshot?.Busy==true && command.StartsWith("hotkey-",StringComparison.Ordinal))return;
+        if(closing)return;
+        if(screenshot?.OverlayActive==true && command.StartsWith("hotkey-",StringComparison.Ordinal))return;
         string? moduleId=command.StartsWith("show-",StringComparison.Ordinal)?command[5..]:
             command.StartsWith("hotkey-",StringComparison.Ordinal)?command[7..]:command=="pause-gestures"?Pane.Contracts.ModuleIds.Gestures:null;
         if(moduleId=="super")moduleId=Pane.Contracts.ModuleIds.SuperPanel;
         if(moduleId!=null&&Modules!=null&&Modules.Modules.Any(m=>m.Id==moduleId)&&!AllowModule(moduleId))return;
         if(command=="hotkey-words"){_ = ReadWordsSelection();return;}
-        if(command=="hotkey-memo"){ToggleMemo();return;}   /* 备忘录（123）：热键打开并新建一条，开着时再按收起 */
-        if(command=="show-memo"){foreach(var p in panels.Values)p.Hide();ShowMemo(null,create:true);return;}   /* 启动器命令「备忘录」 */
+        if(command=="hotkey-memo"){ToggleMemo(create:true);return;}   /* 「新建备忘录」热键（123 的呼出热键）：打开并新建一条，开着时再按收起 */
+        if(command=="hotkey-memo-open"){ToggleMemo(create:false);return;}   /* 198：「打开备忘录」热键，只打开，开着时再按收起 */
+        if(command=="show-memo"){foreach(var p in panels.Values)p.Hide();ShowMemo(null,create:false);return;}   /* 198：启动器命令「备忘录」、托盘、应用库只打开 */
+        if(command=="show-memo-new"){foreach(var p in panels.Values)p.Hide();ShowMemo(null,create:true);return;}   /* 198：启动器命令「新建备忘录」 */
         if(command.StartsWith("hotkey-",StringComparison.Ordinal)){
             string name=command[7..];command="show-"+name;
             nint foreground=foregroundOverride??Native.GetForegroundWindow();
@@ -144,7 +153,7 @@ public sealed partial class App : Application
         if(command=="exit"){Shutdown();return;}
         if(command=="hide"){foreach(var p in panels.Values)p.Hide();settings?.Hide();HideSecondaries();gestures?.HideAll();return;}
         if(command=="show-settings"){
-            if(settings==null){var view=new SettingsView();if(controlsEnabled)TrackSettings(view);settings=new(Strings.Common_Settings,view,view,Glass,true);WatchFrames(settings);settings.Hidden+=(_,_)=>{var old=settings;if(controlsEnabled&&old!=null){retiredSettings.Add(new WeakReference(old.View));retiredHosts.Add(new WeakReference(old));}settings=null;if(current==old)current=null;old?.Dispose();(Fonts as Pane.Services.FontCatalog)?.ClearCache();ReclaimAfterSettings();};settings.Prepare();}current=settings;
+            if(settings==null){var view=new SettingsView();if(controlsEnabled)TrackSettings(view);settings=new(Strings.Common_Settings,view,view,Glass,true) { RecordingFunctionKey=()=>view.RecordingFunctionKey,RecordingMouseKey=()=>view.RecordingMouseKey };WatchFrames(settings);settings.Hidden+=(_,_)=>{var old=settings;if(controlsEnabled&&old!=null){retiredSettings.Add(new WeakReference(old.View));retiredHosts.Add(new WeakReference(old));}settings=null;if(current==old)current=null;old?.Dispose();(Fonts as Pane.Services.FontCatalog)?.ClearCache();ReclaimAfterSettings();};settings.Prepare();}current=settings;
         }else if(command.StartsWith("show-")&&panels.TryGetValue(command[5..],out var panel)){
             // 启动器开着时呼出剪贴板：启动器不收起，剪贴板叠在上面，选的条目交给启动器（2026-11-08）
             var keep=command=="show-clipboard"?ClipboardOverLauncher(panel):null;
@@ -158,17 +167,17 @@ public sealed partial class App : Application
         current.Show(activate:!demo&&Environment.GetEnvironmentVariable("PANE_VERIFY")!="1");
     }
     readonly Dictionary<string,string> controlPaths=[];
-    static readonly (string Name,string Command)[] showCommands=[("launcher","show-launcher"),("clipboard","show-clipboard"),("super","show-super"),("settings","show-settings")];
+    static readonly (string Name,string Command)[] showCommands=[("launcher","show-launcher"),("clipboard","show-clipboard"),("super","show-super"),("settings","show-settings"),("app-library","show-app-library")];
     // 控制文件每 8ms 轮询，路径在实例生命周期内不变，不必每次分配新字符串。
     bool Take(string command,out string text){if(!controlPaths.TryGetValue(command,out var path)){path=output+"."+command;controlPaths.Add(command,path);}text="";if(!File.Exists(path))return false;try{text=File.ReadAllText(path);File.Delete(path);return true;}catch(IOException e) when((e.HResult&0xffff) is 32 or 33){return false;}}
     void Ack(string suffix){if(controlsEnabled)File.WriteAllText(output+"."+suffix,"done");}
-    bool Settled=>panels.Values.All(p=>p.Settled)&&(settings?.Settled??true)&&SecondariesSettled&&(gestures?.Settled??true);
+    bool Settled=>panels.Values.All(p=>p.Settled)&&(settings?.Settled??true)&&SecondariesSettled&&(gestures?.Settled??true)&&CapturePanelsSettled;
     void Tick(){
         if(closing)return;
         if(clipboardService?.Ready.IsFaulted==true)throw new InvalidOperationException("剪贴板历史初始化失败"); // 不翻译：日志异常
         if(controlsEnabled&&Take("exit",out _)){Shutdown();return;}
         DrainTrail();
-        foreach(var panel in panels.Values)panel.Tick();settings?.Tick();TickSecondaries();gestures?.Tick();
+        foreach(var panel in panels.Values)panel.Tick();settings?.Tick();TickSecondaries();gestures?.Tick();TickCapturePanels();
         if(!ready&&panels.Values.All(p=>p.Prepared)&&(gestures?.Panel.Prepared??true)&&wallpaperReady&&(clipboardService?.Ready.IsCompletedSuccessfully??true)){ready=true;if(!demo&&Environment.GetEnvironmentVariable("PANE_VERIFY")!="1"&&Environment.GetEnvironmentVariable("PANE_OBSERVE")!="1"&&LaunchArguments.Parse(Environment.GetCommandLineArgs().Skip(1).ToArray())==LaunchCommand.Show)Command("show-launcher");_ = NotifyPreviousCrashAsync();ShowImportResult();if(controlsEnabled)File.WriteAllText(output+".ready",$"pid={Environment.ProcessId};panels={panels.Count};prepared=1;demo={(demo?1:0)};hotkeys={shell?.RegisteredCount??0};tray={(shell?.TrayCreated==true?1:0)};theme={(Glass.Dark?"Dark":"Light")}\n"+(shell==null?"":string.Join("\n",shell.Diagnostics))+"\n"+ModuleDiagnostics());}
         if(ready && demo && controlsEnabled && Take("screenshot-test",out _)) _=RunScreenshotProbe();
         if(ready)DesignOpen();
@@ -230,12 +239,13 @@ public sealed partial class App : Application
         Clean(()=>shell?.Dispose());
         Clean(()=>(FolderJump as IDisposable)?.Dispose());
         if(shell?.CleanupSucceeded==false||ReleaseProbeEnabled&&gestureService!=null&&gestureService.Statistics().UnhookSucceeded!=1)Environment.ExitCode=1;
+        Clean(()=>residentSync?.DisposeAsync().AsTask().GetAwaiter().GetResult());
         Clean(()=>clipboardService?.Dispose());if(clipboardSource?.Removed==false||clipboardService?.StorageFailures>0)Environment.ExitCode=1;
         if(controlsEnabled&&clipboardSource!=null)Clean(()=>File.WriteAllText(output+".clipboard-stopped",$"registered={clipboardSource.Registered};removed={clipboardSource.Removed};notifications={clipboardSource.Notifications};failures={clipboardSource.Failures};storageFailures={clipboardService?.StorageFailures}"));
         Clean(()=>(FileIcons as IDisposable)?.Dispose());
         Clean(()=>(EngineIcons as IDisposable)?.Dispose());
-        Clean(()=>(WebSuggestions as IDisposable)?.Dispose());Clean(()=>aiService?.Dispose());Clean(()=>launcherSearch?.Dispose());Clean(CloseEmptyIsland);Clean(()=>settings?.Dispose());foreach(var w in secondaries.Values.ToArray())Clean(w.Dispose);
-        foreach(var panel in panels.Values)Clean(panel.Dispose);
+        Clean(()=>(WebSuggestions as IDisposable)?.Dispose());Clean(()=>(translationService as IDisposable)?.Dispose());Clean(()=>aiService?.Dispose());Clean(()=>library?.Dispose());Clean(()=>launcherSearch?.Dispose());Clean(CloseEmptyIsland);Clean(()=>settings?.Dispose());foreach(var w in secondaries.Values.ToArray())Clean(w.Dispose);
+        foreach(var panel in panels.Values)Clean(panel.Dispose);DisposeCapturePanels(Clean);
         if(Notes is Services.Memo.NoteStore memo)Clean(()=>memo.Completion.GetAwaiter().GetResult());
         Clean(()=>gestures?.Dispose());Clean(()=>background?.Close());Clean(()=>Glass?.Dispose());Clean(()=>manager?.Dispose());
         if(controlsEnabled)Clean(()=>File.WriteAllText(output+".stopped",Environment.ExitCode!=0?"cleanup-failed":"hotkeys=0;tray=0;panels=0"));Exit();

@@ -25,7 +25,7 @@ internal sealed partial class SyncService
             if (notes != null) notes.Changed -= NotesChanged;
             notes = value;
             if (value != null) value.Changed += NotesChanged;
-            Restart(true);
+            SelectWorker(true);
         }
     }
 
@@ -95,6 +95,7 @@ internal sealed partial class SyncService
         {
             var wire = new JsonObject { ["c"]=Name, ["id"]=id, ["base"]=record.Base };
             if (record.Body == null) { wire["deleted"]=true; return wire; }
+            if (engine.IsFree && record.NoteBaseHash != null) wire["baseTextHash"] = record.NoteBaseHash;
             var body = record.Body.DeepClone().AsObject();
             if (body["definition"] != null)
             {
@@ -129,6 +130,7 @@ internal sealed partial class SyncService
         {
             string? origin = (string?)body["conflictDevice"];
             if (origin == null || origin == engine.localDeviceId) return null;
+            if (engine.IsFree) return origin;
             return engine.OtherDevices.FirstOrDefault(d => d.Id == origin)?.Name ?? "其他电脑";
         }
 
@@ -169,8 +171,10 @@ internal sealed partial class SyncService
             string id = (string)wire["id"]!, device = (string?)wire["dev"] ?? "";
             long seq = (long)wire["seq"]!;
             var local = j.Records.GetValueOrDefault(id);
-            if (!initial && local != null && local.Base >= seq) return;
-            var remote = new SyncRecord { Category=Name, Base=seq, Device=device };
+            string? op = engine.IsFree ? (string?)wire["opId"] : null;
+            if (op != null && local?.Operation == op || op == null && !initial && local != null && local.Base >= seq) return;
+            bool fork = op != null && local?.Writer != null && ((long?)wire["parents"]?[local.Writer] ?? 0) < local.Base;
+            var remote = new SyncRecord { Category=Name, Base=seq, Device=device, Operation=op, Writer=op == null ? null : device, WriterName=(string?)wire["writerName"] };
             if ((bool?)wire["deleted"] != true)
             {
                 var body = JsonNode.Parse(SyncCrypto.Decrypt(key,Name,id,(string)wire["data"]!))!.AsObject();
@@ -216,13 +220,39 @@ internal sealed partial class SyncService
                     result["tags"] = new JsonArray(current.Tags.Select(n => (JsonNode?)JsonValue.Create(n)).ToArray());
                 }
                 JsonObject? copy = null;
-                if (local?.Dirty == true)
+                string copyVersion = op ?? seq.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (fork && local != null)
                 {
-                    if (initial && local.Base == seq && wire["dev"] != null) return;
+                    if (result == null && local.Body != null) result = local.Body;
+                    else if (result != null && local.Body is {} left)
+                    {
+                        bool localFirst = string.CompareOrdinal(local.Operation, op) < 0;
+                        string? basis = (string?)wire["baseTextHash"];
+                        bool leftEdited = TextHash(left) != basis, rightEdited = remote.NoteBaseHash != basis;
+                        if ((string?)left["text"] != (string?)result["text"] && leftEdited && rightEdited)
+                        {
+                            copy = (localFirst ? result : left).DeepClone().AsObject();
+                            copy["conflictDevice"] = localFirst ? remote.WriterName : local.WriterName;
+                            copyVersion = localFirst ? op! : local.Operation!;
+                            result = localFirst ? left : result;
+                        }
+                        else
+                        {
+                            long leftAt = (long)left["modified"]!, rightAt = (long)result["modified"]!;
+                            var latest = leftAt > rightAt || leftAt == rightAt && localFirst ? left : result;
+                            var text = leftEdited ? left["text"] : result["text"];
+                            if (JsonNode.DeepEquals(latest["text"],text)) result = latest;
+                            else { result = latest.DeepClone().AsObject(); result["text"] = text?.DeepClone(); }
+                        }
+                    }
+                }
+                else if (local?.Dirty == true)
+                {
+                    if (op == null && initial && local.Base == seq && wire["dev"] != null) return;
                     if (local.Body != null && result == null) result = local.Body;
                     else if (local.Body != null && result != null)
                     {
-                        result = Merge(local,result,remote.NoteBaseHash,device,out copy);
+                        result = Merge(local,result,remote.NoteBaseHash,op == null ? device : remote.WriterName ?? device,out copy);
                     }
                 }
                 if (!store.ApplySynced(id,current,result == null ? null : Materialize(id,result),out var saved)) continue;
@@ -230,14 +260,16 @@ internal sealed partial class SyncService
                 if (copy != null)
                 {
                     // 同一服务端版本的冲突重试时使用同一个副本 id。
-                    string copyId = SyncCrypto.Id(key,Name,id + "/" + seq);
+                    string copyId = SyncCrypto.Id(key,Name,id + "/" + copyVersion);
                     if (store.ApplySynced(copyId,null,Materialize(copyId,copy),out saved)) await saved;
                     if (!j.Records.TryGetValue(copyId,out var previousCopy))
                         Local(j,copyId,Name,engine.localDeviceId).Body = copy;
-                    else if (previousCopy.Base == 0 && previousCopy.Body != null)
+                    else if (op == null && previousCopy.Base == 0 && previousCopy.Body != null)
                         previousCopy.Body["conflictDevice"] = device;
                 }
                 remote.Dirty = !JsonNode.DeepEquals(result,remote.Body);
+                if (fork && ReferenceEquals(result,local?.Body) && local != null && !local.Dirty && remote.Body != null)
+                { remote.Operation=local.Operation; remote.Writer=local.Writer; remote.WriterName=local.WriterName; remote.Base=local.Base; remote.Dirty=false; }
                 remote.Body = result;
                 j.Records[id] = remote;
                 return;

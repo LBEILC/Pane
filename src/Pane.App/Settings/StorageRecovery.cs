@@ -15,18 +15,22 @@ internal static partial class StorageRecovery
     static partial void RecoverImport(string data);
     static partial void RecoverLegacyNotes(string data);
     public static void RecoverAll(string data){Recover(data);RecoverLegacyNotes(data);RecoverImport(data);}
-    static string Root(string data)=>Path.Combine(data,".storage-move");
+    internal static string Root(string data)=>Path.Combine(data,".storage-move");
+    internal static string RollbackCopy(string data)=>Path.Combine(Root(data),Guid.NewGuid().ToString("N"));
     static string History(string data)=>Path.Combine(data,"clipboard","history.json");
     public static void Begin(string data,StorageMoveFile[] files,string? memoSource=null,string? memoTarget=null)
     {
-        string root=Root(data);Directory.CreateDirectory(root);
+        string root=Root(data),pending=Path.Combine(root,"pending.json");
+        if(File.Exists(pending))throw new IOException("上次存储搬迁尚未恢复");
+        Directory.CreateDirectory(root);
         string settings=Path.Combine(data,"settings.json"),history=History(data);
         bool s=File.Exists(settings),h=File.Exists(history);
         if(s)File.Copy(settings,Path.Combine(root,"settings.bak"),true);
         if(h)File.Copy(history,Path.Combine(root,"history.bak"),true);
         if(File.Exists(memoSource))File.Copy(memoSource,Path.Combine(root,"memo-source.bak"),true);
+        else File.Delete(Path.Combine(root,"memo-source.bak"));
         if(File.Exists(memoTarget))File.Copy(memoTarget,Path.Combine(root,"memo-target.bak"),true);
-        string pending=Path.Combine(root,"pending.json");
+        else File.Delete(Path.Combine(root,"memo-target.bak"));
         using(var stream=new FileStream(pending+".tmp",FileMode.Create,FileAccess.Write,FileShare.None)){
             JsonSerializer.Serialize(stream,new(s,h,files,memoSource,memoTarget),StorageMoveJson.Default.StorageMoveJournal);stream.Flush(true);
         }

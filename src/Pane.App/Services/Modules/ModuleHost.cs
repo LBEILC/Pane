@@ -132,8 +132,11 @@ internal static class ModuleSettings
     public static PaneSettings Normalize(PaneSettings value, IReadOnlyList<ModuleInfo> infos)
     {
         var values = new Dictionary<string, bool>(value.Modules ?? [], StringComparer.Ordinal);
+        // 「翻译」2026-12-09 从「AI」拆出（任务 196）：旧设置没有这一项时继承 AI 原来的启用状态
+        // （AI 开着的老用户翻译照常可用；停用过 AI 的不会突然多出翻译入口）
+        bool aiBefore = value.Modules?.GetValueOrDefault(ModuleIds.Ai, true) ?? !value.Ai.Disabled;
         foreach (var info in infos)
-            if (!values.ContainsKey(info.Id)) values[info.Id] = value.Modules == null ? info.Id switch
+            if (!values.ContainsKey(info.Id)) values[info.Id] = info.Id == ModuleIds.Translation ? aiBefore : value.Modules == null ? info.Id switch
             {
                 ModuleIds.Clipboard => value.Clipboard.Enabled,
                 ModuleIds.SuperPanel => value.SuperPanel.Enabled,

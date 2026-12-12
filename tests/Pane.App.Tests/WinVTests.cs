@@ -172,7 +172,7 @@ internal static class WinVTests
             var old = JsonSerializer.Deserialize("{\"Hotkey\":{\"Modifiers\":2,\"VirtualKey\":32},\"UToolsHotkeyReleased\":true}", SettingsJson.Default.LauncherSettings);
             Check(old?.Hotkey.VirtualKey == 32, "旧 uTools 字段忽略且正常读配置");
         }
-        finally { SetupFiles.Delete(root); }
+        finally { TestTemp.Delete(root, "Pane-018-030-"); }
         Console.WriteLine($"PASS winv assertions={count}; realRegistry=0; explorer=0; realHotkeys=0");
         return count;
     }

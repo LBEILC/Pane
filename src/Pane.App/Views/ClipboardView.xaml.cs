@@ -91,22 +91,20 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         chipHighlight = new SlidingHighlight(ChipHighlightLayer, size => size.Height / 2);
         Chips.ItemsSource = chips;
         BuildChips();
-        // 面板收起时不跟着历史变化重建列表，下次呼出（OnShowing）再渲染；标签选择开着时只刷新标签行，编辑时不动
-        history.Changed += (_, _) => DispatcherQueue.TryEnqueue(() =>
-        {
-            if (!visible) return;
-            tagColors = null;
-            if (mode == ClipMode.Tags) { if (modeTarget is { } t) modeTarget = Fresh(t.Id) ?? t; RenderTags(opSel); }
-            else if (mode == ClipMode.None) Render(keepSelection: true);
-        });
         Sections.RightTapped += OnListRightTapped;
         OpList.PointerMoved += (_, e) => { if (OpFrom(e.OriginalSource) is { } op && ops.IndexOf(op) is var i and >= 0 && i != opSel) OpSelect(i, scroll: false); };
         OpList.Tapped += (_, e) => { if (OpFrom(e.OriginalSource) is { } op) RunOp(op); };
         WireGrips();
+        // 拖动左右边缘改宽度时（issue 124）条目跟着换行变高，选中块按新位置和尺寸直接对齐，不做滑动
+        ListContent.SizeChanged += (_, e) => { if (Math.Abs(e.PreviousSize.Width - e.NewSize.Width) > 0.5) Rehighlight(); };
         hintsTimer = DispatcherQueue.CreateTimer();
         hintsTimer.IsRepeating = false;
         hintsTimer.Tick += (_, _) => ShowHints(hintsWant);
         Scroller.ViewChanged += (_, _) => { if (NearBottom()) AppendMore(); };
+        Scroller.SizeChanged += (_, e) =>
+        {
+            if (!showing && !InMode && e.NewSize.Height > e.PreviousSize.Height && NearBottom()) AppendMore();
+        };
         Sections.PointerMoved += OnListPointerMoved;
         Sections.Tapped += OnListTapped;
         Chips.Tapped += OnChipTapped;
@@ -130,8 +128,15 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         var h = Settings_.PanelHeight;
         return h > 0 ? Math.Max(MinHeightDip, h) : DefaultHeight;
     }
-    internal static double PanelWidth => PanelWidthOf(Settings_.Width);
-    internal static double PanelWidthOf(ClipWidth w) => w switch { ClipWidth.Compact => 320, ClipWidth.Wide => 456, _ => 372 };
+    // 宽度（issue 124，2026-12-10）：左右边缘可拖动自由调宽，存在 ClipboardSettings.PanelWidth（0 = 沿用三档）；
+    // 打开时夹到所在屏幕工作区的 90%（maxWidth，打开时按光标所在屏幕算），最窄紧凑档 320
+    static double maxWidth = double.PositiveInfinity;
+    static double PanelWidth => Settings_.EffectiveWidth(maxWidth);
+    internal static double PanelWidthOf(ClipWidth w) => ClipboardSettings.PresetWidth(w);
+    /// <summary>当前面板宽度（DIP）：打开时按设置定，拖动左右边缘时跟着变。</summary>
+    double width = ClipboardSettings.PresetWidth(ClipWidth.Standard);
+    /// <summary>条目内容列宽：面板宽减列表两边 8、条目两边 12、类型图标 28 和间距 10。</summary>
+    double RowWidth => width - 78;
     public Size PreferredSize => new(PanelWidth, StoredHeight());
     double openHeight;
     bool showing;
@@ -140,32 +145,42 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
     double ContentHeight()
     {
         if (Settings_.HeightMode != ClipHeightMode.Fit || !IsLoaded) return StoredHeight();
-        Root.Measure(new Size(PanelWidth, double.PositiveInfinity));
+        Root.Measure(new Size(width, double.PositiveInfinity));
         return Math.Clamp(Math.Ceiling(Root.DesiredSize.Height), MinFitHeight, StoredHeight());
     }
 
     // opening：打开时按内容定；开着时只在内容变多（超过现在的高度）时长高
     void FitToContent(bool opening)
     {
-        if (Settings_.HeightMode != ClipHeightMode.Fit) { if (opening) SizeRequested?.Invoke(this, PreferredSize); return; }
+        if (Settings_.HeightMode != ClipHeightMode.Fit) { if (opening) SizeRequested?.Invoke(this, new Size(width, StoredHeight())); return; }
         var h = ContentHeight();
         if (!opening && h <= openHeight + 0.5) return;
         openHeight = h;
-        SizeRequested?.Invoke(this, new Size(PanelWidth, h));
+        SizeRequested?.Invoke(this, new Size(width, h));
     }
     public event EventHandler<Size>? SizeRequested;
     /// <summary>拖动上下边缘：新高度（DIP）和是不是上边缘（上边缘变高时面板下边不动）。宿主转给 GlassPanel.ResizeTo。</summary>
     public event EventHandler<(double Height, bool FromTop)>? HeightDragged;
+    /// <summary>拖动左右边缘（issue 124）：新宽度（DIP）和是不是左边缘（左边缘变宽时面板右边不动）。宿主转给 GlassPanel.ResizeWidthTo，再把实际宽度交回 ApplyWidth。</summary>
+    public event EventHandler<(double Width, bool FromLeft)>? WidthDragged;
     public event EventHandler? CloseRequested;
     // 拖动（2026-11-25）：搜索行底下的拖动底面；搜索框和按钮不在里面，按在它们上面不拖
     public UIElement? DragRegion => MoveArea;
 
     public void OnShowing(PanelShowContext context)
     {
+        reclaimTimer?.Stop();
+        if (!visible) history.Changed += OnHistoryChanged;
         visible = true;
         showing = true;
+        HookFileTransfer();
         if (InMode) LeaveQuiet();
-        Root.Width = PanelWidth;   // 宽度三档（PANE-24）
+        // 宽度三档（PANE-24）或拖出来的自定义宽度（issue 124），夹到光标所在屏幕工作区的 90%
+        if (context.AnchorPhysical is { } at) maxWidth = GlassPanel.WorkAreaWidthAt((int)at.X, (int)at.Y) * ClipboardSettings.MaxPanelWidthFraction;
+        ApplyWidth(PanelWidth);
+        // 设计预览：PANE_DESIGN_CLIP_WIDTH=680 按拖出来的自定义宽度打开（不写设置），截宽 / 窄两头的样子
+        if (double.TryParse(Environment.GetEnvironmentVariable("PANE_DESIGN_CLIP_WIDTH"), out var designWidth))
+            ApplyWidth((Settings_ with { PanelWidth = designWidth }).EffectiveWidth(maxWidth));
         BuildChips();
         ShowHints(false);
         if (IsLoaded) BuildFoot();
@@ -196,27 +211,79 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         if (selected >= 0) Select(selected, scroll: selected > 0);
         // 设计预览：选中第 N 条，看操作按钮
         if (int.TryParse(Environment.GetEnvironmentVariable("PANE_DESIGN_SELECT"), out var n)) Select(n);
+        // 设计预览（只在演示模式，PANE-55）：PANE_DESIGN_CLIP_MENU=1 打开选中条目的操作列表；PANE_DESIGN_CLIP_HINTS=1 展开按键提示浮层；
+        // PANE_DESIGN_CLIP_COPY_NOW=1 第一次呼出 0.8 秒后对选中条目按一次 Ctrl+C（假数据，不碰真实剪贴板），再呼出看它挪到最前
+        if (Environment.GetEnvironmentVariable("PANE_DEMO") != "1") return;
+        if (Environment.GetEnvironmentVariable("PANE_DESIGN_CLIP_MENU") == "1") OpenMenu();
+        if (Environment.GetEnvironmentVariable("PANE_DESIGN_CLIP_HINTS") == "1") ShowHints(true);
+        if (Environment.GetEnvironmentVariable("PANE_DESIGN_CLIP_COPY_NOW") == "1" && !designCopied)
+        {
+            designCopied = true;
+            var t = DispatcherQueue.CreateTimer();
+            t.Interval = TimeSpan.FromMilliseconds(800);
+            t.IsRepeating = false;
+            t.Tick += (_, _) => HandleKey(new(PanelKey.Copy));
+            t.Start();
+        }
     }
+    static bool designCopied;
 
     public void OnHidden()
     {
         // 收起后放掉行和缩略图，常驻只留服务里的文本和元数据
         visible = false;
+        history.Changed -= OnHistoryChanged;
+        if (transferHooked is { } transfer) transfer.Progress -= OnFileProgress;
+        transferHooked = null;
+        hintsTimer.Stop();
         highlight.Hide();
         Sections.ItemsSource = null;
+        ClipRow.ClearSourceIcons();
+        if (InMode) LeaveQuiet();
+        OpList.ItemsSource = null;
+        ops.Clear();
+        Editor.Text = "";
         sections = [];
         rows = [];
         matched = [];
         more = null;
         frozen = [];
         selected = -1;
+        if (needsRowCollection)
+        {
+            // XAML 行的大部分开销在原生堆，托管分配不足以及时触发回收。等关闭动画和卸载回调结束。
+            if (reclaimTimer == null)
+            {
+                reclaimTimer = DispatcherQueue.CreateTimer();
+                reclaimTimer.Interval = TimeSpan.FromMilliseconds(350);
+                reclaimTimer.IsRepeating = false;
+                reclaimTimer.Tick += (_, _) =>
+                {
+                    if (visible) return;
+                    needsRowCollection = false;
+                    GC.Collect(2, GCCollectionMode.Forced, blocking: false);
+                };
+            }
+            reclaimTimer.Start();
+        }
     }
+
+    Microsoft.UI.Dispatching.DispatcherQueueTimer? reclaimTimer;
+    bool needsRowCollection;
+
+    void OnHistoryChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (!visible) return;
+        tagColors = null;
+        if (mode == ClipMode.Tags) { if (modeTarget is { } t) modeTarget = Fresh(t.Id) ?? t; RenderTags(opSel); }
+        else if (mode == ClipMode.None) Render(keepSelection: true);
+    });
 
     // ---------------- 渲染 ----------------
 
     void OnTextChanged(object sender, TextChangedEventArgs e)
     {
-        if (suppressText) return;
+        if (!visible || suppressText) return;
         if (mode == ClipMode.Tags) { RenderTags(0); return; }
         // 打开时已经按这段文字同步画过（PANE-24），只跳过紧接着到的这一次
         if (renderedText is { } done) { renderedText = null; if (mode == ClipMode.None && Input.Text == done) return; }
@@ -236,7 +303,9 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         var (q, qTags, qDevs) = ParseQuery(Input.Text);
         var keep = keepSelection ? SelectedRow?.Entry.Id : null;
         var keepMore = keepSelection && more is not null && selected == more.Index;
-        var count = keepSelection ? Math.Max(Batch, rows.Count) : Batch;
+        // 每行至少有 20 DIP 上下留白、24 DIP 元信息和 4 DIP 间距。按整窗高度估算可覆盖首屏。
+        var firstPage = (int)Math.Min(Batch, Math.Ceiling(StoredHeight() / 48));
+        var count = keepSelection ? Math.Max(firstPage, rows.Count) : firstPage;
         query = q;
         var all = history.Snapshot();
         if (!keepSelection) frozen = [];
@@ -262,7 +331,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         lineStart = filter == "pinned" ? 0 : shown.Count;
         more = fold ? new ClipMoreRow(shown.Count, pins.Count - PinPeek, pinsOpen) : null;
         // 展开行接在已固定区末尾，已固定区一次建完（选中序列里展开行前面的行都得在）
-        count = Math.Max(count, shown.Count);
+        count = Math.Max(count, shown.Count + 1);
         if (keep is not null) count = Math.Max(count, matched.FindIndex(e => e.Id == keep) + 1);
 
         rows = [];
@@ -314,7 +383,8 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
             case "files" when e.Kind != ClipKind.Files: return false;
         }
         if (q.Length == 0) return true;
-        var hay = (e.Files is { } f ? string.Join(" ", f.Select(System.IO.Path.GetFileName)) : e.Text ?? "") + " " + e.Source;
+        var hay = (e.FileItems is { } items ? string.Join(" ", items.Select(i => i.Name))
+            : e.Files is { } f ? string.Join(" ", f.Select(System.IO.Path.GetFileName)) : e.Text ?? "") + " " + e.Source;
         return hay.Contains(q, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -325,11 +395,12 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
 
     void Append(int until)
     {
+        if (until > rows.Count) needsRowCollection = true;
         for (var i = rows.Count; i < until; i++)
         {
             // 编号只给时间线：Alt+1 是时间线第一条（「已固定」筛选下从第一条起）
             var n = i - lineStart;
-            var row = new ClipRow(matched[i], IndexOf(i), n is >= 0 and < 9 ? n + 1 : 0, query, this);
+            var row = new ClipRow(matched[i], IndexOf(i), n is >= 0 and < 9 ? n + 1 : 0, query, this, RowWidth);
             rows.Add(row);
             var group = GroupOf(row.Entry);
             if (sections.Count == 0 || i == 0 || TagFilter is null && GroupOf(rows[i - 1].Entry) != group)
@@ -444,7 +515,10 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         var win = Down(VirtualKey.LeftWindows) || Down(VirtualKey.RightWindows);
         var mods = (ctrl ? KeyModifiers.Ctrl : 0) | (alt ? KeyModifiers.Alt : 0) | (shift ? KeyModifiers.Shift : 0) | (win ? KeyModifiers.Win : 0);
         // 可改的快捷键（PANE-24）先认设置里的组合；固定的键（↑↓、Enter、Esc、Alt+1～9、操作列表里的数字）再照原来
+        // 搜索框里有选中文字时 Ctrl+C 仍是复制那段文字（PANE-55）：不当成「复制条目」，交给输入框
+        bool textCopy = mods == KeyModifiers.Ctrl && e.Key == VirtualKey.C && Input.SelectionLength > 0;
         PanelKeyPress? press =
+            textCopy ? null :
             KeyBindings(Settings_).FirstOrDefault(b => b.Modifiers == mods && b.VirtualKey == (ushort)e.Key) is { VirtualKey: > 0 } bound ? new(bound.Key) :
             alt && !ctrl && e.Key >= VirtualKey.Number1 && e.Key <= VirtualKey.Number9 ? new(PanelKey.Quick, e.Key - VirtualKey.Number1 + 1) :
             // 操作列表里数字键直接执行（不带修饰键）
@@ -467,6 +541,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         (ClipKeyActions.PinPanel, PanelKey.PinPanel), (ClipKeyActions.Tags, PanelKey.Tags), (ClipKeyActions.Edit, PanelKey.Edit),
         (ClipKeyActions.Words, PanelKey.Words), (ClipKeyActions.Send, PanelKey.Send), (ClipKeyActions.Delete, PanelKey.Delete),
         (ClipKeyActions.NextFilter, PanelKey.NextFilter), (ClipKeyActions.PrevFilter, PanelKey.PrevFilter), (ClipKeyActions.PinToScreen, PanelKey.PinToScreen),
+        (ClipKeyActions.Copy, PanelKey.Copy),   // PANE-55：排最后，原生绑定表还没加大时多出的这一项被丢掉，不挤掉旧键
     ];
 
     internal static IReadOnlyList<PanelKeyBinding> KeyBindings(ClipboardSettings c) =>
@@ -510,6 +585,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
             case PanelKey.Delete: if (!InMode && SelectedRow is { } d) Delete(d); break;
             case PanelKey.NextFilter or PanelKey.PrevFilter: StepFilter(press.Key == PanelKey.NextFilter ? 1 : -1); break;
             case PanelKey.PinToScreen: if (!InMode && SelectedRow is { } ps) PinEntry(ps.Entry); break;
+            case PanelKey.Copy: if (SelectedRow is { } cr) _ = CopyEntry(cr.Entry); break;
             case PanelKey.Escape:
                 if (Input.Text.Length > 0) Input.Text = string.Empty;
                 else CloseRequested?.Invoke(this, EventArgs.Empty);
@@ -616,10 +692,33 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         if (entry.Kind == ClipKind.Image) plainText = false;
         // 叠在启动器上打开的：不粘贴，交给启动器（宿主收起剪贴板、焦点回启动器）
         if (ForLauncher) { UseInLauncher?.Invoke(this, entry); return; }
+        // 别的电脑来的文件还没收到（187）：先获取，面板留着显示进度
+        if (FetchInsteadOfPaste(entry)) return;
         var id = entry.Id;
         AfterUse();
         try { await history.PasteAsync(id, plainText, Target, CancellationToken.None); }
         catch (Exception e) { ((App)Application.Current).ReportFailure(Strings.Common_Paste, e); } // 面板已收起：屏幕中间提示
+    }
+
+    /// <summary>
+    /// 只复制、不粘贴（PANE-55，issue 127；docs/design.md「剪贴板只复制（Ctrl+C）」）：写回系统剪贴板，面板收起（钉住时留着），不切窗口、不发 Ctrl+V，
+    /// 用户自己到目标位置粘贴。反馈是屏幕中间的「已复制」（同截图里复制颜色、文字）；不在面板里停留，免得紧接着的 Ctrl+V 落进搜索框。
+    /// 服务还没实现（NotSupportedException）时提示「复制失败：当前版本暂不支持该动作」，不崩。
+    /// </summary>
+    async Task CopyEntry(ClipEntry entry)
+    {
+        // 别的电脑来的文件还没收到（187）：同粘贴，先获取，面板留着显示进度
+        if (FetchInsteadOfPaste(entry)) return;
+        var id = entry.Id;
+        AfterUse();
+        var app = (App)Application.Current;
+        try
+        {
+            await history.CopyAsync(id, CancellationToken.None);
+            app.Notice(Strings.Common_Copied);
+        }
+        catch (NotSupportedException) { app.ReportFailure(Strings.Common_Copy, new NotSupportedException(Strings.SuperPanel_ActionNotReady)); }
+        catch (Exception e) { app.ReportFailure(Strings.Common_Copy, e); }
     }
 
     // ---------------- 钉住面板（2026-11-25，docs/design.md「剪贴板钉住与拖动」） ----------------
@@ -741,7 +840,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
                 when && Settings_.KeyFor(action) is { } h ? [([.. HotkeyBox.Names(h).SelectMany((n, i) => i == 0 ? new[] { n } : ["+", n])], label)] : [];
             compact = [(["Enter"], Strings.Common_Paste), .. Opt(ClipKeyActions.PlainPaste, shift), (["Alt", "+", "1~9"], Strings.Clipboard_QuickPaste),
                 .. Opt(ClipKeyActions.More, Strings.Launcher_MoreActions), .. Opt(ClipKeyActions.Send, Strings.Clipboard_SendToLauncher, send)];
-            full = [(["↑", "↓"], Strings.Clipboard_Select), .. compact, .. Opt(ClipKeyActions.Tags, Strings.Clipboard_Tags), .. Opt(ClipKeyActions.Edit, Strings.Common_Edit),
+            full = [(["↑", "↓"], Strings.Clipboard_Select), .. compact, .. Opt(ClipKeyActions.Copy, Strings.Common_Copy), .. Opt(ClipKeyActions.Tags, Strings.Clipboard_Tags), .. Opt(ClipKeyActions.Edit, Strings.Common_Edit),
                 .. Opt(ClipKeyActions.Pin, Strings.Clipboard_Pin), .. Opt(ClipKeyActions.Words, Strings.Words_Open, words),
                 .. Opt(ClipKeyActions.PinPanel, Strings.Clipboard_PinPanel), .. Opt(ClipKeyActions.Delete, Strings.Common_Delete),
                 .. Opt(ClipKeyActions.NextFilter, Strings.Clipboard_NextFilter), .. Opt(ClipKeyActions.PinToScreen, Strings.Clipboard_PinToScreen, screen)];
@@ -781,8 +880,36 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
                 HeightDragged?.Invoke(this, (grip.FromTop ? dragStart - d : dragStart + d, grip.FromTop));
             };
             grip.Completed += (_, _) => { openHeight = ActualHeight; SaveHeight(Math.Round(ActualHeight)); };   // 随内容时拖出来的是上限
-            grip.Reset += (_, _) => { SaveHeight(0); openHeight = DefaultHeight; SizeRequested?.Invoke(this, new Size(PanelWidth, DefaultHeight)); };
+            grip.Reset += (_, _) => { SaveHeight(0); openHeight = DefaultHeight; SizeRequested?.Invoke(this, new Size(width, DefaultHeight)); };
         }
+        // 拖动左右边缘改宽度（issue 124）：同上下边缘，实时改（不走弹簧），松手存 PanelWidth；双击归零回到设置里选的档位
+        foreach (var grip in new[] { LeftGrip, RightGrip })
+        {
+            grip.Started += (_, _) => widthStart = width;
+            grip.Dragged += (_, dx) => WidthDragged?.Invoke(this, (PanelResize.Dragged(widthStart, dx / (XamlRoot?.RasterizationScale ?? 1), grip.FromLeft), grip.FromLeft));
+            grip.Completed += (_, _) => { if (Math.Abs(width - widthStart) >= 0.5) SaveWidth(Math.Round(width)); };   // 只点了一下没拖：不把档位变成自定义宽度
+            grip.Reset += (_, _) => { SaveWidth(0); WidthDragged?.Invoke(this, (PanelWidth, grip.FromLeft)); };
+        }
+    }
+
+    double widthStart;
+    void Rehighlight()
+    {
+        var el = InMode ? opSel >= 0 ? OpList.ContainerFromIndex(opSel) as FrameworkElement : null : selected >= 0 ? ElementAt(selected) : null;
+        if (el is not null) highlight.MoveTo(el, animate: false);
+    }
+    /// <summary>宿主改好面板宽度后交回实际宽度（DIP）：内容跟着排，之后新画的条目（缩略图）按新列宽算。</summary>
+    public void ApplyWidth(double w)
+    {
+        if (!(w > 0)) return;
+        width = w;
+        Root.Width = w;
+    }
+
+    static void SaveWidth(double w)
+    {
+        var app = (App)Application.Current;
+        app.Store.Save(app.Store.Current with { Clipboard = app.Store.Current.Clipboard with { PanelWidth = w } });
     }
 
     static void SaveHeight(double h)

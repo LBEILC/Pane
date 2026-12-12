@@ -61,7 +61,7 @@ internal static class Program
                         rows.Add($"PASS {(cancel ? "cancel" : "select")}; dialog=real; owner=matched; uiTicks={ticks}; pathMatched=true");
                     }
                 }
-                finally { Directory.Delete(folder); }
+                finally { TestTemp.Delete(folder, "Pane-folder-035-"); }
                 rows.Add("PASS folder picker; input=0; clipboard=0");
             }
             catch (Exception error) { rows.Add(error.ToString()); Environment.ExitCode = 1; }

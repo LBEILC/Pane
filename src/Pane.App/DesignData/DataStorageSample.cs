@@ -1,11 +1,12 @@
 // 「数据」分区的假数据（设计负责人，082）。真实服务没接上时（演示模式，SettingsView.DataStorage 为空）设置页用它。
 // 设计预览：PANE_DESIGN_DATA=unavailable 显示「用户选的位置不可用」，=moved 显示已改到别的盘。
+// 备忘录位置（198）：PANE_DESIGN_MEMO_FOLDER=unavailable / moved 同上，=confirm 设置页直接显示「已有 .md 文件」的确认；选的文件夹名里带「笔记」时检查结果报 12 个 .md。
 using Pane.Contracts;
 
 namespace Pane.DesignData;
 
 // 导入导出（083）：PANE_DESIGN_IMPORT=done / failed 显示上次导入的结果；=preview 设置页直接打开一份导入预览。
-public sealed class DataStorageSample : IDataStorage, IDataTransfer
+public sealed class DataStorageSample : IDataStorage, IDataTransfer, IMemoLocation
 {
     public static readonly DataStorageSample Instance = new();
 
@@ -27,6 +28,7 @@ public sealed class DataStorageSample : IDataStorage, IDataTransfer
             new(StorageCategory.Settings, 46_080, 2, @"C:\Users\你\AppData\Roaming\Pane"), // 不翻译：演示数据
             new(StorageCategory.Usage, 21_504, 2, @"C:\Users\你\AppData\Roaming\Pane"), // 不翻译：演示数据
             new(StorageCategory.Clipboard, 1_342_177_280, 1_284, Default),
+            new(StorageCategory.Memo, 48_640, 37, memo.Path),
             new(StorageCategory.Cache, cache, cache > 0 ? 932 : 0, @"C:\Users\你\AppData\Roaming\Pane"), // 不翻译：演示数据
             new(StorageCategory.Logs, logs, logs > 0 ? 6 : 0, @"C:\Users\你\AppData\Roaming\Pane\logs"), // 不翻译：演示数据
         ]);
@@ -59,6 +61,39 @@ public sealed class DataStorageSample : IDataStorage, IDataTransfer
     }
 
     public event EventHandler? Changed;
+
+    // ---------------- 备忘录位置（198）----------------
+
+    const string MemoDefault = @"C:\Users\你\AppData\Roaming\Pane\备忘录"; // 不翻译：演示数据
+    const string MemoOther = @"D:\OneDrive\笔记\Pane"; // 不翻译：演示数据
+
+    MemoLocation memo = Environment.GetEnvironmentVariable("PANE_DESIGN_MEMO_FOLDER") switch
+    {
+        "unavailable" => new(MemoDefault, true, MemoOther, true),
+        "moved" => new(MemoOther, false, MemoOther, false),
+        _ => new(MemoDefault, true, null, false),
+    };
+
+    public MemoLocation Memo => memo;
+
+    public async Task<MemoFolderCheck> CheckMemoFolderAsync(string folder, CancellationToken cancellationToken)
+    {
+        await Task.Delay(150, cancellationToken);
+        return new(null, folder.Contains("笔记", StringComparison.Ordinal) ? 12 : 0); // 不翻译：演示数据
+    }
+
+    public async Task MoveMemoAsync(string? folder, IProgress<double>? progress, CancellationToken cancellationToken)
+    {
+        for (int i = 1; i <= 20; i++) { await Task.Delay(60, cancellationToken); progress?.Report(i / 20.0); }
+        memo = folder is null || string.Equals(folder, MemoDefault, StringComparison.OrdinalIgnoreCase) ? new(MemoDefault, true, null, false) : new(folder, false, folder, false);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task ReuseMemoAsync(IProgress<double>? progress, CancellationToken cancellationToken)
+    {
+        if (memo.Configured is not { } configured) return;
+        await MoveMemoAsync(configured, progress, cancellationToken);
+    }
 
     // ---------------- 导入导出（083）----------------
 

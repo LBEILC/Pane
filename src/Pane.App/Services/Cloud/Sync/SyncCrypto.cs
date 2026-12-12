@@ -18,7 +18,7 @@ internal static class SyncCrypto
         aes.Encrypt(packet.AsSpan(1,12), plaintext, packet.AsSpan(13,plaintext.Length), packet.AsSpan(13+plaintext.Length), Encoding.UTF8.GetBytes(aad));
         return packet;
     }
-    static byte[] Open(byte[] key, string aad, byte[] packet)
+    internal static byte[] Open(byte[] key, string aad, byte[] packet)
     {
         if (packet.Length < 29 || packet[0] != 1) throw new CryptographicException();
         var bytes = new byte[packet.Length - 29];

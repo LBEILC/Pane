@@ -28,7 +28,11 @@ internal interface IClipboardImages
     (int Width,int Height) Save(byte[] png,string full,string thumbnail);
     (int Width,int Height)? Thumbnail(string path,string thumbnail)=>null;
 }
-internal sealed record StoredClip(ClipEntry Entry,string Fingerprint,string? FormatId=null, ClipReplica? Replica=null, string? SyncHash=null);
+internal sealed record StoredClip(ClipEntry Entry,string Fingerprint,string? FormatId=null, ClipReplica? Replica=null, string? SyncHash=null)
+{
+    // 与 Files、FileItems 同序，只在本机索引里保存。
+    public long[]? FileWriteTimes { get; init; }
+}
 internal sealed record ClipboardIndex(int Version,ClipTag[] Tags,StoredClip[] Entries, ClipLedger? Ledger=null);
 [JsonSerializable(typeof(ClipboardIndex))]
 [JsonSerializable(typeof(StoredClip[]))]
@@ -94,6 +98,7 @@ internal sealed partial class ClipboardHistory:IClipboardHistory,IDisposable
                 Directory.CreateDirectory(directory);
                 StoredClip[] loaded;
                 lock(sync){var state=this.storage.LoadIndex(index);ledger=state.Ledger??new();tags.AddRange(state.Tags);loaded=state.Entries;entries.AddRange(loaded);imageDirectory=StorageLocation.Resolve(settings).Path;Trim();if(entries.Count!=loaded.Length)Schedule();}
+                lock (sync) RestoreFileStates();
                 log.Write("loaded",count:loaded.Length);
                 try{Cleanup(loaded,true);}catch(Exception e){log.Write("cleanup-failed",e,"startup-cleanup");}
                 source.Captured+=Capture;settings.Changed+=SettingsChanged;SettingsChanged(this,EventArgs.Empty);
@@ -124,27 +129,41 @@ internal sealed partial class ClipboardHistory:IClipboardHistory,IDisposable
         else if(content.Png is {Length:>0}){if(!s.RecordImages)return;kind=ClipKind.Image;fingerprint="i:"+Hash(content.Png);}
         else if(!string.IsNullOrEmpty(content.Text)){if(!s.RecordText)return;kind=ClipboardClassifier.Classify(content.Text);fingerprint="t:"+Hash(Encoding.UTF8.GetBytes(content.Text));}
         else return;
+        CloudLink.LocalCopy();
         lock(sync){
             if(stopping||!settings.Current.Clipboard.Enabled)return;
             var now=CloudLink.Time.GetUtcNow();
             string? activeOwner=ActiveOwner;
             string? hash=kind==ClipKind.Image ? (activeOwner!=null ? ClipboardPixels.Hash(content.Png!) : null) : fingerprint[2..];
-            if (kind!=ClipKind.Files && activeOwner!=null && hash!=null && MoveEcho(activeOwner,hash,now,content.Program))
+            if (kind!=ClipKind.Files && activeOwner!=null && hash!=null && MoveEcho(activeOwner,hash,now,content,s.Dedupe && s.DedupeScope==ClipDedupeScope.History))
             {
                 Schedule(false);
             }
             else
             {
-                var latest=entries.MaxBy(e=>e.Entry.CopiedAt);
                 var formatId=fingerprint.StartsWith("t:",StringComparison.Ordinal)?content.Formats?.Save(directory):null;
-                var owner=CaptureOwner(content.Program,kind);
-                if(s.Dedupe&&latest?.Fingerprint==fingerprint && (owner==null || Within(now,latest.Replica?.CopiedAt??latest.Entry.CopiedAt)) && latest.Replica?.Origin==null && latest.Replica?.Owner==owner){entries[entries.IndexOf(latest)]=latest with{Replica=latest.Replica?.Copied(now),SyncHash=hash,FormatId=formatId,Entry=latest.Entry with{CopiedAt=now,Rich=formatId!=null,Source=content.Screenshot?content.Source:latest.Entry.Source}};Trim();}
+                var owner=kind == ClipKind.Files && (content.Exclude || content.History == 0 || content.Cloud == 0)
+                    ? null : CaptureOwner(content.Program,kind);
+                var match = s.Dedupe ? FindDuplicate(s.DedupeScope, kind, fingerprint, hash, owner, now, content) : null;
+                if (match != null)
+                {
+                    var entry = match.Entry;
+                    if (kind == ClipKind.Image && !File.Exists(entry.ContentPath))
+                        entry = SaveCapturedImage(entry, content.Png!);
+                    entries[entries.IndexOf(match)] = match with
+                    {
+                        Replica = match.Replica?.Copied(now), Fingerprint = fingerprint, SyncHash = hash, FormatId = formatId,
+                        FileWriteTimes = kind == ClipKind.Files ? null : match.FileWriteTimes,
+                        Entry = entry with { CopiedAt = now, Rich = formatId != null, FileItems = null,
+                            Source = content.Screenshot ? content.Source : entry.Source }
+                    };
+                }
                 else {
-                    string id=Guid.NewGuid().ToString("N");string? full=null,thumb=null;int? width=null,height=null;
-                    if(kind==ClipKind.Image){Directory.CreateDirectory(imageDirectory);full=Path.Combine(imageDirectory,id+".png");thumb=Path.Combine(imageDirectory,id+".thumb.png");var size=images.Save(content.Png!,full,thumb);width=size.Width;height=size.Height;}
-                    entries.Add(new(new(id,kind,kind==ClipKind.Image?null:content.Text,kind==ClipKind.Files?content.Files?.ToArray():null,
-                        thumb==null?null:new(thumb),width,height,content.Source,content.Icon==null?null:new("app",content.Icon),now,false,full){Rich=formatId!=null},fingerprint,formatId,owner==null?null:ClipReplica.Create(owner,content.Program,now),hash));
-                    Trim();
+                    string id=Guid.NewGuid().ToString("N");
+                    var entry = new ClipEntry(id,kind,kind==ClipKind.Image?null:content.Text,kind==ClipKind.Files?content.Files?.ToArray():null,
+                        null,null,null,content.Source,content.Icon==null?null:new("app",content.Icon),now,false){Rich=formatId!=null};
+                    if (kind == ClipKind.Image) entry = SaveCapturedImage(entry, content.Png!);
+                    entries.Add(new(entry,fingerprint,formatId,owner==null?null:ClipReplica.Create(owner,content.Program,now),hash));
                     if(kind==ClipKind.Files){
                         string thumbnail=Path.Combine(imageDirectory,id+".thumb.png");
                         pendingThumbnails.Add(thumbnail);
@@ -152,11 +171,46 @@ internal sealed partial class ClipboardHistory:IClipboardHistory,IDisposable
                         thumbnailTasks.Add(Task.Run(()=>CreateFileThumbnail(id,content.Files!.ToArray(),thumbnail)));
                     }
                 }
+                Trim();
                 Schedule();
             }
         }
         Changed?.Invoke(this,EventArgs.Empty);
     }
+    StoredClip? FindDuplicate(ClipDedupeScope scope, ClipKind kind, string fingerprint, string? hash, string? owner, DateTimeOffset now, ClipboardContent content)
+    {
+        if (scope != ClipDedupeScope.History)
+        {
+            var latest = entries.MaxBy(c => c.Entry.CopiedAt);
+            return latest?.Fingerprint == fingerprint && latest.Replica?.Origin == null && latest.Replica?.Owner == owner &&
+                (owner == null || Within(now, latest.Replica?.CopiedAt ?? latest.Entry.CopiedAt)) ? latest : null;
+        }
+
+        bool Matches(StoredClip clip)
+        {
+            if (clip.Replica?.Owner != owner || clip.Entry.Kind != kind) return false;
+            if (clip.Replica?.Origin == null && clip.Fingerprint == fingerprint) return true;
+
+            // 缺少本机指纹的云记录按文字或像素指纹核对。缓存路径不能标识远端文件版本。
+            if (clip.Replica == null || kind == ClipKind.Files || hash == null || clip.SyncHash != hash) return false;
+            if (clip.Replica.Origin == null && !clip.Fingerprint.StartsWith("cloud:", StringComparison.Ordinal)) return false;
+            return kind == ClipKind.Image || clip.Entry.Text == content.Text;
+        }
+
+        return entries.Where(Matches).MaxBy(c => c.Entry.CopiedAt);
+    }
+
+    ClipEntry SaveCapturedImage(ClipEntry entry, byte[] png)
+    {
+        Directory.CreateDirectory(imageDirectory);
+        string full = Path.Combine(imageDirectory, entry.Id + ".png");
+        string thumb = Path.Combine(imageDirectory, entry.Id + ".thumb.png");
+        var size = images.Save(png, full, thumb);
+        downloads.Remove(entry.Id);
+        return entry with { ContentPath = full, Thumbnail = new(thumb), ImageWidth = size.Width, ImageHeight = size.Height,
+            Original = ClipOriginal.Local };
+    }
+
     static string Hash(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes));
     void Trim(){var remove=entries.Where(e=>!e.Entry.Pinned&&e.Entry.Tags.Count==0).OrderByDescending(e=>e.Entry.CopiedAt).Skip(settings.Current.Clipboard.Limit).ToHashSet();entries.RemoveAll(remove.Contains);TrimImages();}
     void Schedule(bool localChange=true){dirty=true;signal.Set();if(localChange)CloudLink.Wake?.Invoke();}
@@ -164,19 +218,65 @@ internal sealed partial class ClipboardHistory:IClipboardHistory,IDisposable
     void Change(string id,Func<ClipEntry,ClipEntry> update,bool pin=false){lock(sync){int i=entries.FindIndex(e=>e.Entry.Id==id);if(i<0)return;entries[i]=entries[i] with{Replica=pin?entries[i].Replica?.PinnedNow():entries[i].Replica,Entry=update(entries[i].Entry)};Trim();Schedule();}Changed?.Invoke(this,EventArgs.Empty);}
     public void Delete(string id){lock(sync){if(entries.Find(e=>e.Entry.Id==id)?.Replica is {} r && r.Owner==ActiveOwner)TrackDeletion(r);entries.RemoveAll(e=>e.Entry.Id==id);Schedule();}Changed?.Invoke(this,EventArgs.Empty);}
     public void ClearUnpinned(){lock(sync){if(ActiveOwner is {} owner)ledger.Clear[owner]=ClipReplica.Now();entries.RemoveAll(e=>!e.Entry.Pinned&&e.Entry.Tags.Count==0);Schedule();}Changed?.Invoke(this,EventArgs.Empty);}
-    public Task PasteAsync(string id,bool plainText,nint targetWindow,CancellationToken cancellationToken)=>Paste(id,plainText,null,targetWindow,cancellationToken);
-    public Task PasteAsAsync(string id,ClipPasteAs kind,nint targetWindow,CancellationToken cancellationToken)=>Paste(id,false,kind,targetWindow,cancellationToken);
-    async Task Paste(string id,bool plainText,ClipPasteAs? kind,nint targetWindow,CancellationToken cancellationToken)
+    public Task PasteAsync(string id,bool plainText,nint targetWindow,CancellationToken cancellationToken)=>WriteEntry(id,plainText,null,targetWindow,cancellationToken);
+    public Task PasteAsAsync(string id,ClipPasteAs kind,nint targetWindow,CancellationToken cancellationToken)=>WriteEntry(id,false,kind,targetWindow,cancellationToken);
+    public Task CopyAsync(string id,CancellationToken cancellationToken)=>WriteEntry(id,false,null,null,cancellationToken);
+    async Task WriteEntry(string id,bool plainText,ClipPasteAs? kind,nint? pasteTarget,CancellationToken cancellationToken)
     {
-        await Ready.ConfigureAwait(false);
+        await Ready.WaitAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         ClipEntry entry;RichFormats? formats=null;
+        bool fetchOriginal;
         lock(sync){
             var clip=entries.First(e=>e.Entry.Id==id);entry=clip.Entry;
+            fetchOriginal=clip.Replica?.Origin!=null && entry.Kind==ClipKind.Image && !plainText &&
+                kind==null && !File.Exists(entry.ContentPath);
+            if (clip.Replica?.Origin != null && entry.FileItems != null)
+            {
+                string root = ClipboardFileCache.Root(settings.DirectoryPath, StorageLocation.Resolve(settings));
+                var files = new List<string>();
+                foreach (var file in entry.FileItems.Where(f => f.State == ClipFileState.Ready && ClipboardFileCache.Owned(root, f)))
+                {
+                    try
+                    {
+                        using var parents = ClipFilePaths.Lock(Path.GetDirectoryName(file.LocalPath!)!);
+                        using var checkedFile = ClipFilePaths.OpenSource(file.LocalPath!, true);
+                        if (checkedFile.Length == file.Length) files.Add(file.LocalPath!);
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                }
+                if (files.Count == 0)
+                {
+                    if (pasteTarget.HasValue) return;
+                    throw new FileNotFoundException(Strings.Files_CopyMissing);
+                }
+                entry = entry with { Files = files };
+            }
             if(kind==null&&!plainText&&clip.FormatId!=null)formats=RichFormats.Read(directory,clip.FormatId);
         }
+        if(fetchOriginal)
+        {
+            if(entry.Original==ClipOriginal.NotSynced)
+                throw new IOException(string.Format(Strings.Clipboard_OriginalNotSynced,entry.SourceDevice??Strings.Clipboard_OtherDevice));
+            var fetch=CloudLink.FetchOriginal ?? throw new IOException(Strings.Clipboard_ImageMissing);
+            var result=await fetch(id,cancellationToken).ConfigureAwait(false);
+            if(!result.Ok)throw new IOException(result.Error switch
+            {
+                "blob_expired" => Strings.Clipboard_OriginalExpired,
+                "quota_exceeded" => Strings.Clipboard_OriginalQuota,
+                "network" => Strings.Cloud_Error_Network,
+                _ => Strings.Clipboard_ImageMissing
+            });
+            lock(sync)entry=entries.First(e=>e.Entry.Id==id).Entry;
+        }
+        if(entry.Kind==ClipKind.Image && (fetchOriginal || !pasteTarget.HasValue) && !File.Exists(entry.ContentPath))
+            throw new FileNotFoundException(Strings.Clipboard_ImageMissing);
         cancellationToken.ThrowIfCancellationRequested();
         if(kind.HasValue)entry=PasteRepresentation(entry,kind.Value);
-        await writer.PasteAsync(entry,plainText,targetWindow,cancellationToken,formats).ConfigureAwait(false);
+        if(pasteTarget is {} window)
+            await writer.PasteAsync(entry,plainText,window,cancellationToken,formats).ConfigureAwait(false);
+        else
+            await writer.WriteReceived(entry,formats,cancellationToken).ConfigureAwait(false);
         if(settings.Current.Clipboard.MoveToTopAfterPaste)Change(id,e=>e with{CopiedAt=DateTimeOffset.UtcNow});
     }
     void CreateFileThumbnail(string id,string[] files,string thumbnail)
@@ -209,6 +309,7 @@ internal sealed partial class ClipboardHistory:IClipboardHistory,IDisposable
             var keep=entries.Concat(snapshot).SelectMany(e=>new[]{e.Entry.ContentPath,e.Entry.Thumbnail?.Path,e.Entry.SourceIcon?.ImagePath})
                 .Where(p=>p!=null).ToHashSet(StringComparer.OrdinalIgnoreCase);
             keep.UnionWith(pendingThumbnails);
+            ReconcileCache(snapshot, startup);
             var formatIds=entries.Concat(snapshot).Select(c=>c.FormatId).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach(var path in Directory.EnumerateFiles(directory,"*.rich"))
                 if(Guid.TryParseExact(Path.GetFileNameWithoutExtension(path),"N",out _)&&!formatIds.Contains(Path.GetFileNameWithoutExtension(path)))File.Delete(path);

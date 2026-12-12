@@ -5,6 +5,7 @@ namespace Pane.Contracts;
 /// <summary>能力的稳定标识，存进 settings.json，不能改。显示名称和说明由界面资源给出。</summary>
 public static class ModuleIds
 {
+    public const string AppLibrary = "app-library";
     public const string Launcher = "launcher";
     public const string Clipboard = "clipboard";
     public const string Gestures = "gestures";
@@ -17,10 +18,11 @@ public static class ModuleIds
     public const string Memo = "memo";   // 备忘录（2026-11-25，123，Contracts/Notes.cs）
     public const string Cloud = "cloud";   // Pane 云：账号、云同步、会员下载（2026-11-24，docs/cloud.md「总体」，Contracts/Cloud.cs）
     public const string Screenshot = "screenshot";   // 截图（2026-11-27，165，Contracts/Screenshot.cs）
+    public const string Translation = "translation";   // 翻译（2026-12-09 从「AI」拆出，PANE-47，任务 196，Contracts/Translation.cs）：翻译窗口、各处翻译入口、截图与贴图翻译
 }
 
 /// <summary>「能力」页的分组。</summary>
-public enum ModuleCategory { Search, Clipboard, Mouse, Ai, Files, System, Sync }
+public enum ModuleCategory { Search, Clipboard, Mouse, Ai, Files, System, Sync, Translate }
 
 /// <summary>
 /// Required = 硬依赖：对方没启用就不能启用自己（启用时界面问一句「同时启用 X？」）。

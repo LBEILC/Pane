@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Pane.Contracts;
+using Pane.Settings;
+using Gestures = Pane.Gestures;
 namespace Pane.Services;
 
 // 014 在 WM_CLIPBOARDUPDATE 中传入序列号调用 TryConsume(sequence)。
@@ -20,6 +22,7 @@ public static class ClipboardHistorySuppression
 }
 internal interface ISelectionPlatform
 {
+    string? Program(nint window)=>null;
     string Target(nint window)=>"fixture";
     string Diagnostics=>"";
     nint Foreground {get;}
@@ -38,12 +41,13 @@ internal sealed class SelectionReader(ISelectionPlatform platform,Func<bool> fal
     public async Task<SelectionResult> ReadAsync(CancellationToken cancellationToken)
     {
         nint window=platform.Foreground;
+        string? program=platform.Program(window);
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);deadline.CancelAfter(600);
         try {
-            if(!await gate.WaitAsync(0,deadline.Token)){logger?.Write($"target={platform.Target(window)} gate=busy result=Timeout length=0 totalMs=0");return new(null,window,SelectionFailure.Timeout);}
+            if(!await gate.WaitAsync(0,deadline.Token)){logger?.Write($"target={platform.Target(window)} gate=busy result=Timeout length=0 totalMs=0");return new(null,window,SelectionFailure.Timeout){Program=program};}
             var token=deadline.Token;var work=Sta.Run(()=>{try{return Read(window,token);}finally{gate.Release();}});
-            return await work.WaitAsync(deadline.Token);
-        }catch(OperationCanceledException){cancellationToken.ThrowIfCancellationRequested();return new(null,window,SelectionFailure.Timeout);}
+            return (await work.WaitAsync(deadline.Token)) with { Program=program };
+        }catch(OperationCanceledException){cancellationToken.ThrowIfCancellationRequested();return new(null,window,SelectionFailure.Timeout){Program=program};}
     }
     SelectionResult Read(nint window,CancellationToken token)
     {
@@ -89,6 +93,7 @@ internal static class Sta
 }
 internal sealed class WindowsSelectionPlatform : ISelectionPlatform
 {
+    public string? Program(nint window) => Gestures.WindowTargets.Describe(window, default, default).ExePath is { Length: > 0 } path ? path : null;
     public string Diagnostics=>Marshal.PtrToStringUni(SelectionNative.PaneSelectionDiagnostics())??"";
     public string Target(nint window){var cls=new StringBuilder(256);SelectionNative.GetClassName(window,cls,cls.Capacity);SelectionNative.GetWindowThreadProcessId(window,out uint pid);string name="unknown";try{using var p=Process.GetProcessById((int)pid);name=p.ProcessName+".exe";}catch(ArgumentException){}catch(System.ComponentModel.Win32Exception){}return name+" class="+cls;}
     public nint Foreground=>SelectionNative.GetForegroundWindow();
@@ -103,6 +108,47 @@ internal sealed class WindowsSelectionPlatform : ISelectionPlatform
 internal sealed class SelectionActions(Action<string,Clipboard.ClipboardWriteMode>? write=null,Func<Clipboard.IPastePlatform>? paste=null,
     Func<string, Clipboard.ClipboardWriteMode, bool>? writeFiles=null) : ISelectionActions
 {
+    public Task SendKeysAsync(IReadOnlyList<Hotkey> keys, nint window, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (keys.Count is < 1 or > SuperCustomAction.MaxKeys || keys.Any(k => k is null || k.VirtualKey is 0 or > 255))
+            throw new ArgumentException(null, nameof(keys));
+        var command = new Gestures.HotkeyCommand(keys.Select(k =>
+            new Gestures.KeyChord((Gestures.KeyModifiers)k.Modifiers, k.VirtualKey)).ToArray());
+        var platform = paste?.Invoke() ?? new Clipboard.WindowsPastePlatform();
+        var handle = window != 0 && platform.Exists(window) ? window : platform.Foreground;
+        var target = Gestures.WindowTargets.Describe(handle, default, default);
+        return Task.Run(() =>
+        {
+            if (platform.Higher(handle) == true) throw new InvalidOperationException(Strings.SuperPanel_KeysElevated);
+            using var executor = new Gestures.CommandExecutor(new Gestures.WindowsSystem(() => { }));
+            executor.Execute(command, target);
+        }, cancellationToken);
+    }
+
+    public async Task OpenCustomAsync(SuperCustomAction action, SuperActionContext context, CancellationToken cancellationToken)
+    {
+        using var script = await Sta.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var start = SuperOpenTarget.Prepare(action, context);
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var process = Process.Start(start);
+                if (!start.UseShellExecute) return process; // 只有脚本由指定解释器运行，需要读取退出码。
+                process?.Dispose();
+                return null;
+            }
+            catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode is 2 or 3)
+            { throw new FileNotFoundException(Strings.SuperPanel_OpenTargetMissing, e); }
+        });
+        if (script != null)
+        {
+            await script.WaitForExitAsync(cancellationToken);
+            if (script.ExitCode != 0) throw new InvalidOperationException(string.Format(Strings.SuperPanel_ScriptExit, script.ExitCode));
+        }
+    }
     public Task SearchWebAsync(string text,CancellationToken token){token.ThrowIfCancellationRequested();Process.Start(new ProcessStartInfo("https://www.bing.com/search?q="+Uri.EscapeDataString(text)){UseShellExecute=true})?.Dispose();return Task.CompletedTask;}
     public Task CopyAsync(string text,CancellationToken token)=>Sta.Run(()=>{token.ThrowIfCancellationRequested();Write(text);return true;});
     public async Task CopyFilesAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken)

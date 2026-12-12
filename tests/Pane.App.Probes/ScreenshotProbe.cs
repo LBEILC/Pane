@@ -144,7 +144,7 @@ public sealed partial class App
         service.Apply(settings);
         nint message=ScreenshotMessageWindow();
         check(keys.All(k=>service.ProblemOf(k)==null) && changes==2 && bindings[5]==0x80 && bindings[6]==0x81 && bindings[7]==0x82,"改键后占用清除");
-        service.Busy=true;
+        service.OverlayActive=true;
         void Press() { for(int id=5;id<=7;id++) SendMessageW(message,0x312,id,0); }
         Press();
         check(received.SequenceEqual([1,1,1]),"截图层开着时三个管理事件均送达");
@@ -287,13 +287,13 @@ public sealed partial class App
         foreach(int build in new[]{19041,19045,21999,22000})
         {
             calls.Clear();
-            bool enabled=Hosting.GlassPanel.ConfigureDwm(build,1,2,Set);
+            bool enabled=Hosting.GlassPanel.WindowPair.ConfigureDwm(build,1,2,Set,false);
             check(enabled==(build>=22000),$"build {build} 主机背景可用性");
             (nint,int)[] expected=build>=22000 ? [(1,33),(1,34),(1,3),(2,33),(2,34),(2,3),(1,17)] : [(1,3),(2,3)];
             check(calls.SequenceEqual(expected),$"build {build} 双窗口 DWM 属性与顺序");
         }
         rejectBackdrop=true;
-        check(!Hosting.GlassPanel.ConfigureDwm(22000,1,2,Set),"DWM 拒绝背景时回退");
+        check(!Hosting.GlassPanel.WindowPair.ConfigureDwm(22000,1,2,Set,false),"DWM 拒绝背景时回退");
         using var compositor=new Compositor();
         int attempts=0;
         CompositionBrush Reject(Compositor c,float saturation,float blur)
@@ -323,6 +323,89 @@ public sealed partial class App
             check(scene.ApplyMaterial(false,true,1.6f,0,Reject) && attempts==2,"关闭透明时不创建效果");
         }
     }
+    async Task ProbeDelay194(Action<bool,string> check)
+    {
+        Diagnostics.SetupProbe.RequireHiddenDesktop();
+        nint messageWindow=0;
+        using var service=new ScreenshotService(Store.DirectoryPath,true) {
+            BindShortcut=(hwnd,_,_,_)=>{messageWindow=hwnd; return true;},
+            UnbindShortcut=(_,_)=>true
+        };
+        service.Apply(new(DelayHotkey:new(KeyModifiers.Ctrl,0x86)));
+        check(((IScreenshotService)service).DelayAreaSupported,"服务支持选区延时截图");
+        using var sample=await DesignData.ScreenshotSample.CreateAsync(null,cancellation.Token);
+        Native.GetCursorPos(out var cursor);
+        var monitor=sample.Monitors.OrderBy(m=>m.Bounds.Contains(cursor.X,cursor.Y)).First().Bounds;
+        var area=new ScreenRect(monitor.X+24,monitor.Y+32,96,64);
+        List<ScreenshotCountdown> ticks=[];
+        List<ScreenshotSource> requests=[];
+        int intents=0;
+        bool borderVisible=true, borderDestroyed=true, barReady=true, cleanAtRequest=true;
+        var completed=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        const string borderClass="PaneLongShotBorder";
+        nint border=0;
+        service.DelayRequested+=(_,_)=>intents++;
+        service.Countdown+=(_,e)=>{
+            ticks.Add(e);
+            if (e.Area==null) return;
+            if (e.Remaining>0) {
+                border=FindWindowExW(0,0,borderClass,null);
+                borderVisible &= border!=0 && Native.IsWindowVisible(border);
+            } else {
+                borderDestroyed &= border!=0 && !ScreenshotRecordNative.IsWindow(border) && FindWindowExW(0,0,borderClass,null)==0;
+            }
+            if (delayArea!=null) OnScreenshotCountdown(service,e);
+        };
+        service.Requested+=(_,source)=>{
+            requests.Add(source);
+            cleanAtRequest &= ticks[^1].Remaining==0 && borderDestroyed && delayBarPanel is {} bar &&
+                !Native.IsWindowVisible(bar.Visual) && !Native.IsWindowVisible(bar.Input);
+            completed.TrySetResult();
+        };
+
+        void Hotkey(int id)=>SendMessageW(messageWindow,0x312,id,0);
+        Hotkey(3);
+        service.OverlayActive=true;
+        Hotkey(3);
+        service.RequestDelayed(ScreenshotSource.Tray,area);
+        service.OverlayActive=false;
+        check(intents==2 && ticks.Count==0 && requests.Count==0,"空闲及截图层打开时延时键都发模式请求，截图层打开时不能启动倒计时");
+
+        // 宿主在开始前记下选区。关闭捕获排除，直接观察归零后倒计时条两个 HWND 的可见性。
+        delayArea=area;
+        service.RequestDelayed(ScreenshotSource.Launcher,area);
+        barReady=delayBarPanel is {} bar && Native.IsWindowVisible(bar.Visual) && Native.IsWindowVisible(bar.Input);
+        delayBarPanel?.SetCaptureExclusion(false);
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        check(ticks.Select(t=>t.Remaining).SequenceEqual([3,2,1,0]) && ticks.All(t=>t.Monitor==monitor && t.Area==area),
+            "每次通知带原选区和选区所在屏，按 3、2、1、0 结束");
+        check(requests.SequenceEqual([ScreenshotSource.Launcher]) && barReady && cleanAtRequest,
+            "归零后才请求重新冻结，来源正确，倒计时条的输入窗和视觉窗已隐藏");
+
+        ticks.Clear();
+        service.RequestDelayed(ScreenshotSource.Tray,area);
+        service.Request(ScreenshotSource.Hotkey);
+        check(ticks.Select(t=>t.Remaining).SequenceEqual([3,0]) && requests.SequenceEqual([ScreenshotSource.Launcher,ScreenshotSource.Hotkey]) &&
+            cleanAtRequest,"截图请求让选区倒计时立即归零再冻结");
+        foreach(var (name,cancel) in new (string,Action)[] {
+            ("再调选区",()=>service.RequestDelayed(ScreenshotSource.Tray,area)),
+            ("再调整屏",()=>service.RequestDelayed(ScreenshotSource.Tray)),
+            ("临时 Esc",()=>Hotkey(4)), ("显式取消",service.CancelDelayed), ("延时热键",()=>Hotkey(3)) })
+        {
+            ticks.Clear();
+            service.RequestDelayed(ScreenshotSource.Tray,area);
+            cancel();
+            check(ticks.SequenceEqual([new(3,monitor,area),new(-1,monitor,area)]) && requests.Count==2 && intents==2,
+                name+"取消选区倒计时，只发 -1");
+        }
+        check(borderVisible && borderDestroyed,"每次选区倒计时都显示真实边框，0 和 -1 通知时窗口均已销毁");
+        ticks.Clear();
+        service.RequestDelayed(ScreenshotSource.Tray);
+        service.RequestDelayed(ScreenshotSource.Tray,area);
+        check(ticks.Select(t=>t.Remaining).SequenceEqual([3,-1]) && ticks.All(t=>t.Area==null) && requests.Count==2,
+            "整屏兼容入口保留空选区，选区请求可取消整屏倒计时");
+    }
+
     async Task ProbeScreenshot174(string fixture,List<string> log,Action<bool,string> check)
     {
         var token=cancellation.Token;
@@ -369,10 +452,10 @@ public sealed partial class App
         service.RequestDelayed(ScreenshotSource.Tray);
         SendMessageW(ScreenshotMessageWindow(),0x312,4,0);
         check(sequence[^1]==-1 && esc.SequenceEqual(["+","-","+","-","+","-","+","-"]),"Esc 全程配对释放");
-        service.Busy=true;
+        service.OverlayActive=true;
         service.RequestDelayed(ScreenshotSource.Tray);
         check(esc.Count==8,"截图打开时忽略延时");
-        service.Busy=false;
+        service.OverlayActive=false;
         escapeAvailable=false;
         service.RequestDelayed(ScreenshotSource.Tray);
         check(sequence[^1]==3 && !bindings.ContainsKey(4),"Esc 已占用时继续倒计时");
@@ -408,7 +491,7 @@ public sealed partial class App
         log.Add("OCR languages="+string.Join(",",Windows.Media.Ocr.OcrEngine.AvailableRecognizerLanguages.Select(l=>l.LanguageTag)));
         watch.Restart();
         string? recognized=await service.RecognizeTextAsync(mixed,token);
-        log.Add($"OCR 1920x1080 {watch.Elapsed.TotalMilliseconds:F2} ms, text={recognized?.Replace("\n"," / ")}");
+        log.Add($"OCR 1920x1080 {watch.Elapsed.TotalMilliseconds:F2} ms, characters={recognized?.Length}");
         check(recognized!=null && recognized.Contains("截图测试") && recognized.Contains("Hello Pane"),"混排本机 OCR");
         using(var absent=new ScreenshotService(Store.DirectoryPath,false){CreateRecognizer=()=>null})
             check(await absent.RecognizeTextAsync(mixed,token)==null,"无本机识别语言");
@@ -437,6 +520,19 @@ public sealed partial class App
         string[] expected=["Pane","截图","東京","café"];
         var grid=Solid(600,400);
         check((await service.ScanQrAsync(grid,token)).Count==0,"无码返回空");
+        var random=new Random(128);
+        for(int trial=0;trial<12;trial++)
+        {
+            var texture=Solid(192,128);
+            int tileWidth=random.Next(2,17), tileHeight=random.Next(2,17);
+            var tile=new byte[tileWidth*tileHeight];
+            random.NextBytes(tile);
+            for(int y=0;y<texture.Height;y++)
+                for(int x=0;x<texture.Width;x++)
+                    Array.Fill(texture.Pixels,tile[(y%tileHeight)*tileWidth+x%tileWidth],
+                        (y*texture.Width+x)*4,3);
+            check((await service.ScanQrAsync(texture,token)).Count==0,"随机周期纹理返回空 "+trial);
+        }
         for(int n=0;n<4;n++)
         {
             DrawQr(grid,n,30+n%2*260,30+n/2*180,5);
@@ -522,13 +618,21 @@ public sealed partial class App
     sealed class FixtureWheel(nint hwnd) : ScreenshotLongShotInput
     {
         internal Native.Point Cursor;
+        internal nint? Hit, Active;
         internal int Moves, Wheels;
         internal uint ManualWheel;
         internal override bool Move(Native.Point p) { Cursor=p; Moves++; return true; }
         internal override bool Position(out Native.Point p) { p=Cursor; return true; }
-        internal override nint At(Native.Point p) => hwnd;
-        internal override nint Foreground => hwnd;
-        internal override bool Scroll() { SendMessageW(hwnd,0x20a,unchecked((int)0xff880000),0); Wheels++; return true; }
+        internal override nint At(Native.Point p) => Hit ?? hwnd;
+        internal override nint Foreground => Active ?? hwnd;
+        internal override bool SendWheel(nint target,Native.Point center,bool horizontal,int delta,bool fallback)
+        {
+            if(target!=hwnd) throw new InvalidOperationException("滚轮目标超出夹具");
+            Wheels++;
+            if(fallback) return ScreenshotLongShotNative.ShiftWheel(hwnd,center,-delta);
+            SendMessageW(hwnd,horizontal ? 0x20eu : 0x20au,delta<<16,0);
+            return true;
+        }
         internal override int ReadActivity(nint border,out uint down)
         {
             int activity=base.ReadActivity(border,out down);
@@ -621,6 +725,394 @@ public sealed partial class App
         }
     }
 
+    enum Scene185 { Plain, Chat, Columns, Popup, Rounded, Arrows, Floating, Inset, Blink, Frozen }
+
+    // 先按完整文档的坐标绘制正文。屏幕装饰独立在视口坐标绘制，参考图只保留首次露出的像素。
+    sealed class Page185(LongShotDirection direction, Scene185 scene, int step)
+    {
+        internal bool Horizontal => direction is LongShotDirection.Left or LongShotDirection.Right;
+        internal bool Reverse => direction is LongShotDirection.Up or LongShotDirection.Left;
+        internal int Axis => Horizontal ? 240 : 120;
+        int Cross => Horizontal ? 120 : 240;
+        internal int Top => scene is Scene185.Frozen or Scene185.Popup ? 9 : 0;
+        internal int Bottom => scene is Scene185.Frozen or Scene185.Popup ? 7 : 0;
+        int Left => scene is Scene185.Chat or Scene185.Columns or Scene185.Popup ? Cross / 4 : 0;
+        int Right => scene is Scene185.Columns or Scene185.Popup ? Cross / 6 : 0;
+        const uint Ground = 0xff374251;
+        static uint Ink(int a,int c)
+        {
+            uint n = unchecked((uint)(a + 97) * 2654435761u ^ (uint)(c + 31) * 2246822519u);
+            return 0xff000000 | (n ^ (n >> 15)) & 0xffffff;
+        }
+        uint Content(int m,int c,int local,int frame)
+        {
+            uint color=Ink(m,c);
+            int x=c-(Cross-(scene==Scene185.Inset ? 41 : 12)), y=local-(14+frame*8);
+            if(scene==Scene185.Blink && c>=20 && c<38 && local>=14 && local<28) return Ink(frame,0);
+            if(scene==Scene185.Arrows && x>=0 && x<10 &&
+                (local<9 && Math.Abs(x-5)<=local/2 || local>=Axis-9 && Math.Abs(x-5)<=(Axis-local)/2)) return Ground;
+            if(scene is Scene185.Rounded or Scene185.Arrows or Scene185.Floating or Scene185.Inset &&
+                x>=0 && x<10 && y>=0 && y<29)
+            {
+                int round=Math.Max(0,Math.Abs(x-5)-2)+Math.Max(0,Math.Abs(y-14)-10);
+                if(round>5) return color;
+                int alpha=scene==Scene185.Floating ? (frame%3)*(x+1)*9 : 255-round*24;
+                uint result=0xff000000;
+                for(int shift=0;shift<24;shift+=8)
+                    result|=(uint)((((color>>shift)&255)*(255-alpha)+168*alpha)/255)<<shift;
+                return result;
+            }
+            return color;
+        }
+        static uint Side(int m,int c,int axis,int breadth) =>
+            m==0 || m==axis-1 || c==0 || c==breadth-1 ? Ground : Ink(m+10003,c);
+        internal ScreenshotImage Draw(int frames,bool golden=false,bool trim=false,int orthogonal=0)
+        {
+            int travel=frames*step;
+            int axis=Axis+(golden ? travel : 0), skip=trim ? Left : 0, breadth=Cross-(trim ? Left+Right : 0);
+            int w=Horizontal ? axis : breadth, h=Horizontal ? breadth : axis;
+            byte[] bytes=new byte[w*h*4];
+            var p=MemoryMarshal.Cast<byte,uint>(bytes.AsSpan());
+            for(int y=0;y<h;y++) for(int x=0;x<w;x++)
+            {
+                int m=Horizontal ? x : y, c=(Horizontal ? y : x)+skip;
+                int source=golden ? m : m+(Reverse ? 3*step-travel : travel);
+                // 倒向金样的物理左/上端对应当前视口起点。
+                if(golden && Reverse) source+=3*step-travel;
+                int seed=golden && Reverse ? m-travel : m;
+                uint color;
+                if(c<Left || c>=Cross-Right)
+                {
+                    color=seed>=0 && seed<Axis ? Side(seed,c,Axis,Cross) : Ground;
+                    // 分栏外框有自己连续的线色，延伸时仍能与只保留一份的侧栏图区分。
+                    if(scene==Scene185.Columns && (c==1 || c==Cross-2)) color=0xff809080;
+                }
+                else if(m<Top)
+                {
+                    int tick=scene==Scene185.Frozen && m==2 && c<7 && (!golden || Reverse) ? frames : 0;
+                    color=Ink(m+5000+tick,c);
+                }
+                else if(m>=axis-Bottom)
+                {
+                    int tick=scene==Scene185.Frozen && m==axis-3 && c<7 && (!golden || !Reverse) ? frames : 0;
+                    color=Ink(m-axis+8000+tick,c);
+                }
+                else
+                {
+                    int f=frames, local=m;
+                    if(golden)
+                    {
+                        int beyond=Reverse ? travel+Top-m : m-(Axis-Bottom)+1;
+                        f=Math.Max(0,(beyond+step-1)/step);
+                        local=Reverse ? m-(frames-f)*step : m-f*step;
+                    }
+                    color=Content(source,c+orthogonal,local,f);
+                }
+                p[y*w+x]=color;
+            }
+            return new(w,h,bytes);
+        }
+    }
+
+    async Task ProbeFourWay(nint hwnd,List<string> log,Action<bool,string> check)
+    {
+        Native.GetWindowRect(hwnd,out var r);
+        var area=new ScreenRect(r.Left,r.Top,240,120);
+        var input=new FixtureWheel(hwnd);
+        using var service=new ScreenshotService(Store.DirectoryPath,false) { ScrollInput=input };
+        service.Apply(new());
+        string prefix=output+"-page.png.";
+        void Put(int i,ScreenshotImage image)=>File.WriteAllBytes(prefix+i,image.Pixels);
+        void Show(int i)=>SendMessageW(hwnd,0x8003,i,0);
+        bool Equal(ScreenshotImage actual,ScreenshotImage expected)=>actual.Width==expected.Width && actual.Height==expected.Height &&
+            actual.Pixels.AsSpan().SequenceEqual(expected.Pixels);
+        async Task Until(Func<bool> condition,string label)
+        {
+            var clock=Stopwatch.StartNew();
+            while(!condition() && clock.ElapsedMilliseconds<5500) await Task.Delay(20);
+            check(condition(),label);
+        }
+        var footerGolden=await ReadLongShotPng(output+"-footer-4.png");
+        var footerFrames=new List<ScreenshotImage>();
+        for(int i=0;i<4;i++)
+        {
+            var frame=await ReadLongShotPng(output+"-footer-"+i+".png");
+            footerFrames.Add(frame);
+            Put(i,frame);
+        }
+        Show(0);
+        SendMessageW(hwnd,0x8004,(int)LongShotDirection.Down,0);
+        using(var automatic=service.StartLongShot(area,hwnd,48,24,54,18)!)
+        {
+            automatic.AutoScroll=true;
+            await Until(()=>automatic.Progress.Status==LongShotStatus.Bottom,"固定输入栏与悬浮按钮自动滚到底");
+            check(Equal(await automatic.ComposeAsync(default),footerGolden),"自动拼接逐像素保留正文、两侧留白及一份底栏");
+            var png=await automatic.SaveAsync(Store.DirectoryPath,default);
+            check(Equal(await ReadLongShotPng(png),footerGolden),"默认保存 PNG 完整保留留白与细边框");
+        }
+        using(var doc=new ScreenshotLongShotDocument(footerFrames[0],48,24))
+        {
+            check(doc.Accept(footerFrames[1],true)==17 && doc.Accept(footerFrames[3],true)==34,
+                "带悬浮按钮的正文以不同步长连续滚动");
+            var trimmed=doc.Compose(true,default);
+            check(trimmed.Width==200 && trimmed.Height==footerGolden.Height,"开启裁剪时移除两侧各 20 像素留白");
+            for(int y=0;y<trimmed.Height;y++)
+                if(!trimmed.Pixels.AsSpan(y*800,800).SequenceEqual(footerGolden.Pixels.AsSpan((y*240+20)*4,800)))
+                    throw new InvalidOperationException("固定输入栏裁边后第 "+y+" 行不符");
+        }
+        foreach(var invalid in new[]{area with {Width=32769,Height=1},area with {Width=1,Height=32769}})
+        {
+            try { using var invalidShot=service.StartLongShot(invalid,hwnd,7,5,9,3); check(false,"超限选区"); }
+            catch(ArgumentOutOfRangeException){check(true,"拒绝超限选区");}
+        }
+        // 窗口路径采集每次绘制的同一张图，再把原始 BGRA 送进产品文档。
+        Marshal.ThrowExceptionForHR(ScreenshotLongShotNative.Open(hwnd,ScreenshotLongShotNative.Rect(area),out var handle));
+        ScreenshotImage Capture(int index,ScreenshotImage expected)
+        {
+            Put(index,expected);
+            Show(index);
+            var buffer=new byte[expected.Pixels.Length];
+            var clock=Stopwatch.StartNew();
+            do
+            {
+                int hr=ScreenshotLongShotNative.Read(handle,buffer,true);
+                Marshal.ThrowExceptionForHR(hr);
+                if(hr==0 && buffer.AsSpan().SequenceEqual(expected.Pixels)) return new(240,120,buffer);
+                Thread.Sleep(8);
+            } while(clock.ElapsedMilliseconds<2500);
+            throw new InvalidOperationException("隐藏窗口采集未取得指定帧 "+index);
+        }
+        try
+        {
+            // 稀疏文字、纯色固定栏，2% 闪烁恰好盖住左边的定位纹理。
+            var legacy=await ReadLongShotPng(output+"-page.png");
+            ScreenshotImage LegacyFrame(int offset,int height,bool blink)
+            {
+                byte[] pixels=new byte[240*height*4];
+                for(int y=0;y<height;y++)
+                {
+                    int line=y<8 ? y : y>=height-6 ? legacy.Height-height+y : y+offset;
+                    Array.Copy(legacy.Pixels,line*960,pixels,y*960,960);
+                    if(blink && y<48)
+                        for(int x=0;x<12;x++) Array.Fill<byte>(pixels,111,(y*240+x)*4,3);
+                }
+                return new(240,height,pixels);
+            }
+            using(var sparse=new ScreenshotLongShotDocument(Capture(0,LegacyFrame(0,120,false)),120,72))
+            {
+                var initial=sparse.Progress.Preview;
+                check(sparse.Accept(Capture(1,LegacyFrame(0,120,true)),false)==0 &&
+                    sparse.Progress.Status==LongShotStatus.Ready && ReferenceEquals(initial,sparse.Progress.Preview),"单独闪烁不锁定");
+                check(sparse.Accept(Capture(1,LegacyFrame(32,120,true)),false)==32 && sparse.Progress.FixedTop==8 &&
+                    sparse.Progress.FixedBottom==6 && Equal(sparse.Compose(false,default),LegacyFrame(0,152,false)),
+                    "闪烁覆盖稀疏正文与固定栏交界仍逐像素一致");
+            }
+            foreach(var dir in Enum.GetValues<LongShotDirection>())
+            foreach(var scene in Enum.GetValues<Scene185>())
+            foreach(int step in (dir is LongShotDirection.Left or LongShotDirection.Right ? new[]{48,80,144} : new[]{24,40,72}))
+            {
+                var page=new Page185(dir,scene,step);
+                string name=$"{dir}/{scene}/{step}";
+                using var doc=new ScreenshotLongShotDocument(Capture(0,page.Draw(0)),240,93,153,120);
+                check(doc.Progress.Direction==LongShotDirection.Down && doc.Progress.Status==LongShotStatus.Ready,name+" 首帧");
+                for(int i=1;i<=3;i++)
+                {
+                    int added=doc.Accept(Capture(i,page.Draw(i)),false);
+                    var p=doc.Progress;
+                    check(added==step && p.Direction==dir && p.FixedTop==page.Top && p.FixedBottom==page.Bottom,
+                        $"{name} 第{i}步 位移={added} 固定区={p.FixedTop}/{p.FixedBottom} 状态={p.Status}");
+                    var whole=page.Draw(i,true);
+                    int length=page.Horizontal ? 153 : 93;
+                    int origin=page.Reverse ? 0 : page.Axis+i*step-length;
+                    var preview=p.Preview!;
+                    check(preview.Width==(page.Horizontal ? length : 240) && preview.Height==(page.Horizontal ? 120 : length) &&
+                        p.Appended==Math.Min(step,length),name+" 预览尺寸");
+                    for(int y=0;y<preview.Height;y++)
+                    {
+                        int at=((y+(page.Horizontal ? 0 : origin))*whole.Width+(page.Horizontal ? origin : 0))*4;
+                        if(!whole.Pixels.AsSpan(at,preview.Width*4).SequenceEqual(preview.Pixels.AsSpan(y*preview.Width*4,preview.Width*4)))
+                            throw new InvalidOperationException($"{name} 第{i}步预览第{y}行不符");
+                    }
+                    var seams=Enumerable.Range(0,i).Select(n=>(page.Reverse ? page.Top+(i-n)*step : page.Axis-page.Bottom+n*step)-origin)
+                        .Where(n=>n>=0 && n<length).Order().ToArray();
+                    check(p.Seams.SequenceEqual(seams),name+" 拼缝");
+                }
+                foreach(bool trim in new[]{false,true})
+                {
+                    var expected=page.Draw(3,true,trim);
+                    check(Equal(doc.Compose(trim,default),expected),name+" 合成 trim="+trim);
+                    string file=prefix+"save.png";
+                    doc.WritePng(file,trim,default);
+                    check(Equal(await ReadLongShotPng(file),expected),name+" PNG trim="+trim);
+                }
+            }
+        }
+        finally { ScreenshotLongShotNative.Close(handle); }
+        foreach(var dir in Enum.GetValues<LongShotDirection>())
+        {
+            bool horizontal=dir is LongShotDirection.Right or LongShotDirection.Left;
+            int step=horizontal ? 48 : 24;
+            var page=new Page185(dir,Scene185.Plain,step);
+            using(var doc=new ScreenshotLongShotDocument(page.Draw(0),48,24))
+            {
+                check(doc.Accept(page.Draw(1),false)==step,"首步锁定 "+dir);
+                var preview=doc.Progress.Preview;
+                check(doc.Accept(page.Draw(5),false)==0 && doc.Progress.Status==LongShotStatus.TooFast &&
+                    ReferenceEquals(preview,doc.Progress.Preview),"过快保留锚点 "+dir);
+                check(doc.Accept(page.Draw(2),false)==step && doc.Progress.Status==LongShotStatus.Stitching,"回到有效重叠 "+dir);
+                check(doc.Accept(page.Draw(2,orthogonal:17),false)==0 && doc.Progress.Direction==dir,"正交滚动不写入 "+dir);
+                check(Equal(doc.Compose(false,default),page.Draw(2,true)),"恢复后逐像素一致 "+dir);
+            }
+            for(int i=0;i<=3;i++) Put(i,page.Draw(i));
+            Show(0);
+            using(var manual=service.StartLongShot(area,hwnd,48,24,54,18)!)
+            {
+                List<long> changes=[];
+                manual.Changed+=(_,p)=>{ if(p.Status==LongShotStatus.Stitching && p.Appended>0) changes.Add(Environment.TickCount64); };
+                for(int i=1;i<=3;i++)
+                {
+                    Show(i);
+                    int extent=page.Axis+i*step;
+                    await Until(()=>(horizontal ? manual.Progress.Width : manual.Progress.Height)==extent,"手动拼接 "+dir);
+                }
+                input.ManualWheel=3;
+                await Until(()=>manual.Progress.Status==LongShotStatus.Bottom,"手动到达边界 "+dir);
+                check(changes.Count>=2 && changes.Zip(changes.Skip(1),(a,b)=>b-a).All(ms=>ms>=100),"拼接回调相隔至少 100 ms "+dir);
+                int wheels=input.Wheels;
+                foreach(int takeover in new[]{0,1,2})
+                {
+                    manual.AutoScroll=true;
+                    if(takeover==0) input.Cursor.Y+=7;
+                    else if(takeover==1) input.Hit=0;
+                    else input.Active=0;
+                    await Until(()=>manual.Progress.Status==LongShotStatus.AutoPaused,"用户接管 "+dir);
+                    input.Hit=input.Active=null;
+                }
+                check(input.Wheels==wheels,"接管后未发送任何输入 "+dir);
+            }
+            foreach(int mode in horizontal ? new[]{0,1,2} : new[]{0})
+            {
+                Show(0);
+                SendMessageW(hwnd,0x8004,(int)dir,mode);
+                using var shot=service.StartLongShot(area,hwnd,48,24,54,18)!;
+                if(dir!=LongShotDirection.Down)
+                {
+                    Show(1);
+                    await Until(()=>shot.Progress.Direction==dir,"手动锁定 "+dir);
+                }
+                shot.AutoScroll=true;
+                await Until(()=>shot.Progress.Status==(mode==2 ? LongShotStatus.AutoBlocked : LongShotStatus.Bottom),
+                    $"{dir} 自动滚动 mode={mode} 到达终态");
+                check(!shot.AutoScroll && Equal(await shot.ComposeAsync(default),page.Draw(mode==2 ? 1 : 3,true)),
+                    $"{dir} 自动滚动逐像素 mode={mode}");
+            }
+        }
+        foreach(var name in Enumerable.Range(0,6).Select(i=>prefix+i).Append(prefix+"save.png")) File.Delete(name);
+    }
+
+    static void Probe185Performance(string directory,bool horizontal,List<string> log,Action<bool,string> check)
+    {
+        static ScreenshotImage Frame(int w,int h,int dx,int dy,byte[] buffer)
+        {
+            var pixels=MemoryMarshal.Cast<byte,uint>(buffer.AsSpan());
+            for(int y=0;y<h;y++)
+                for(int x=0;x<w;x++) pixels[y*w+x]=0xff000000u |
+                    ((uint)(x+dx)*2654435761u ^ (uint)(y+dy)*2246822519u)&0xffffff;
+            return new(w,h,buffer);
+        }
+        {
+            const int w=1920,h=1080;
+            var a=Frame(w,h,0,0,new byte[w*h*4]);
+            var b=Frame(w,h,horizontal ? 384 : 0,horizontal ? 0 : 216,new byte[w*h*4]);
+            var match=ScreenshotLongShotMatch.Find(a,b,null,out _);
+            check(match is { } m && m.Horizontal==horizontal && m.Shift==(horizontal ? 384 : 216),"1080p 位移");
+            double maximum=0,total=0;
+            for(int i=0;i<20;i++)
+            {
+                var start=Stopwatch.GetTimestamp();
+                ScreenshotLongShotMatch.Find(a,b,i%2==0 ? null : match,out _);
+                double ms=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                maximum=Math.Max(maximum,ms); total+=ms;
+            }
+            log.Add($"1080p {(horizontal ? "Right" : "Down")} 匹配 20 帧平均 {total/20:F2} ms，最大 {maximum:F2} ms");
+            check(maximum<=30,"1920×1080 匹配不超过 30 ms");
+        }
+        {
+            const int w=1280,h=1080;
+            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            using var proc=Process.GetCurrentProcess();
+            long baseline=proc.WorkingSet64,peak=baseline;
+            byte[] next=new byte[w*h*4];
+            using var doc=new ScreenshotLongShotDocument(Frame(w,h,0,0,new byte[w*h*4]),120,90,150,70);
+            int step=(horizontal ? w : h)/2;
+            for(int n=1;n<=38;n++)
+            {
+                var previous=doc.Tail.Pixels;
+                int added=doc.Accept(Frame(w,h,horizontal ? step*n : 0,horizontal ? 0 : step*n,next),false);
+                if(added!=step) throw new InvalidOperationException("20 屏性能样本中断");
+                next=previous;
+                proc.Refresh(); peak=Math.Max(peak,proc.WorkingSet64);
+            }
+            var spill=new FileInfo(doc.BackingFile!);
+            log.Add($"20 屏 {(horizontal ? "Right" : "Down")} {doc.Progress.Width}×{doc.Progress.Height}，进程峰值 {proc.PeakWorkingSet64/1048576d:F1} MiB，逐步采样峰值 {peak/1048576d:F1} MiB，较起点增加 {(peak-baseline)/1048576d:F1} MiB，临时文件 {spill.Length/1048576d:F1} MiB");
+            check(spill.Length>0 && doc.Progress.Width*doc.Progress.Height==w*h*20,"20 屏落盘和尺寸");
+            if(horizontal)
+            {
+                for(int n=39;doc.Progress.Status!=LongShotStatus.Limit;n++)
+                {
+                    var previous=doc.Tail.Pixels;
+                    if(doc.Accept(Frame(w,h,n*step,0,next),false)<=0) throw new InvalidOperationException("横向上限前中断");
+                    next=previous;
+                }
+                check(doc.Progress.Width==LongShotLimits.MaxExtent,"最后一条只写剩余宽度");
+                bool refused=false;
+                try { doc.Compose(false,default); } catch(InvalidOperationException){refused=true;}
+                check(refused,"超过复制上限的横图仍走流式 PNG");
+                string file=Path.Combine(directory,"Pane-longshot-"+Guid.NewGuid().ToString("N")+".png");
+                try
+                {
+                    doc.WritePng(file,false,default);
+                    using var fs=File.OpenRead(file);
+                    using var stream=fs.AsRandomAccessStream();
+                    var decoder=Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream).AsTask().GetAwaiter().GetResult();
+                    check(decoder.PixelWidth==doc.Progress.Width && decoder.PixelHeight==h,"横向落盘 PNG 尺寸");
+                    foreach(uint y in new uint[]{0,h/2,h-1})
+                    {
+                        var transform=new Windows.Graphics.Imaging.BitmapTransform {Bounds=new(){X=0,Y=y,Width=decoder.PixelWidth,Height=1}};
+                        var data=decoder.GetPixelDataAsync(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+                            Windows.Graphics.Imaging.BitmapAlphaMode.Straight,transform,Windows.Graphics.Imaging.ExifOrientationMode.IgnoreExifOrientation,
+                            Windows.Graphics.Imaging.ColorManagementMode.DoNotColorManage).AsTask().GetAwaiter().GetResult().DetachPixelData();
+                        for(int x=0;x<doc.Progress.Width;x++)
+                        {
+                            uint expected=0xff000000u | ((uint)x*2654435761u ^ y*2246822519u)&0xffffff;
+                            if(BitConverter.ToUInt32(data,x*4)!=expected) throw new InvalidOperationException("横向落盘 PNG 像素不符");
+                        }
+                    }
+                }
+                finally { File.Delete(file); }
+            }
+        }
+    }
+
+    void ProbeCaptureShortcuts(ScreenshotService capturing,Action<bool,string> check)
+    {
+        var previous=screenshot;
+        screenshot=capturing;
+        try
+        {
+            foreach(var id in new[]{"launcher","clipboard"})
+            {
+                Command("hotkey-"+id,0);
+                check(panels[id].Shown,"后台采集时热键打开 "+id);
+                panels[id].HideImmediately();
+            }
+            Command("hotkey-memo",0);
+            check(secondaries.TryGetValue(SecondaryId.Memo,out var memo) && memo.Shown,"后台采集时热键打开备忘录");
+            memo?.HideImmediately();
+        }
+        finally { screenshot=previous; }
+    }
+
     async Task ProbeLongShot(nint hwnd,List<string> log,Action<bool,string> check)
     {
         static async Task Until(Func<bool> predicate,string name)
@@ -640,12 +1132,44 @@ public sealed partial class App
         try
         {
             var frame=FindWindowExW(0,0,"PaneLongShotBorder",null);
-            check(longShotPanel!=null && longShot!=null && GetWindowDisplayAffinity(longShotPanel.Input,out uint i) && i==0x11 &&
-                GetWindowDisplayAffinity(longShotPanel.Visual,out uint v) && v==0x11,"实际面板两扇顶层窗口都排除采集");
-            check(frame!=0 && GetWindowDisplayAffinity(frame,out uint f) && f==0x11 && (GetWindowLongW(frame,-20)&0x08080028)==0x08080028,
-                "框置顶、分层、穿透、不激活并排除采集");
+            check(longShotPanel!=null && longShot!=null && GetWindowDisplayAffinity(longShotPanel.Input,out uint i) && i==0 &&
+                GetWindowDisplayAffinity(longShotPanel.Visual,out uint v) && v==0 && Native.GetWindowRect(longShotPanel.Visual,out var visual) &&
+                visual.Left>=area.Right,"选区外的玻璃与内容不遮挡采集、远端可见");
+            check(frame!=0 && GetWindowDisplayAffinity(frame,out uint f) && f==0 && (GetWindowLongW(frame,-20)&0x08080028)==0x08080028,
+                "框置顶、分层、穿透、不激活且可被远程桌面捕获");
         }
         finally { EndLongShot(); }
+        // 整屏没有外沿可画，验证原始尺寸、内框暂隐与恢复，不触碰当前交互桌面。
+        var monitor=Hosting.GlassPanel.MonitorFromPoint(new(){X=r.Left,Y=r.Top},2);
+        var info=new Hosting.GlassPanel.MonitorInfo { Size=Marshal.SizeOf<Hosting.GlassPanel.MonitorInfo>() };
+        check(Hosting.GlassPanel.GetMonitorInfoW(monitor,ref info),"整屏夹具显示器");
+        var full=info.Monitor;
+        Marshal.ThrowExceptionForHR(ScreenshotLongShotNative.Open(0,full,out var screen));
+        try
+        {
+            int w=full.Right-full.Left,h=full.Bottom-full.Top;
+            var before=new byte[checked(w*h*4)];
+            var after=new byte[before.Length];
+            Marshal.ThrowExceptionForHR(ScreenshotLongShotNative.Read(screen,before,true));
+            Marshal.ThrowExceptionForHR(ScreenshotLongShotNative.BorderOpen(full,0,out var border));
+            try
+            {
+                int pixel=w/2*4;
+                uint ink=(BitConverter.ToUInt32(before,pixel)^0xffffffu)&0xffffffu;
+                Marshal.ThrowExceptionForHR(ScreenshotLongShotNative.Draw(border,full,8,6,0,ink,0));
+                var frame=FindWindowExW(0,0,"PaneLongShotBorder",null);
+                check(ScreenshotLongShotNative.InsideBorder(border) && Native.IsWindowVisible(frame) &&
+                    Native.GetWindowRect(frame,out var b) && b.Left==full.Left && b.Right==full.Right,"整屏内框位于显示器内");
+                ScreenshotLongShotNative.ShowBorder(border,false);
+                check(!Native.IsWindowVisible(frame) && ScreenshotLongShotNative.ReadsScreen(screen),"整屏回读前隐藏框");
+                Marshal.ThrowExceptionForHR(ScreenshotLongShotNative.Read(screen,after,false));
+                ScreenshotLongShotNative.ShowBorder(border,true);
+                check(Native.IsWindowVisible(frame) && after[pixel+3]==255 && (BitConverter.ToUInt32(after,pixel)&0xffffffu)!=ink,
+                    "原尺寸首行未采入框色，随后恢复边框");
+            }
+            finally { ScreenshotLongShotNative.BorderClose(border); }
+        }
+        finally { ScreenshotLongShotNative.Close(screen); }
         ILongShot Start()=>service.StartLongShot(area,hwnd,120,72)??throw new InvalidOperationException();
         void MoveTo(int y)=>SendMessageW(hwnd,0x8001,y,0);
         var expected=await ReadLongShotPng(output+"-page.png");
@@ -665,7 +1189,8 @@ public sealed partial class App
             shot.FinishRequested+=(_,_)=>finish++;
             SendMessageW(message,0x312,176,0); SendMessageW(message,0x312,1,0);
             check(cancel==1 && finish==1 && requests==0,"会话期间 Esc 和截图热键分流");
-            check(service.StartLongShot(area,hwnd,120,72)==null,"拒绝第二个会话");
+            ProbeCaptureShortcuts(service,check);
+            check(!service.OverlayActive && service.StartLongShot(area,hwnd,120,72)==null,"长截图释放独占交互并拒绝第二个会话");
             var initial=shot.Progress.Preview;
             idleBefore=process.TotalProcessorTime;
             var idle=Stopwatch.StartNew(); await Task.Delay(2500);
@@ -922,7 +1447,7 @@ public sealed partial class App
             }
         }
         try {
-            check((service.RecordSupport&(RecordSupport.SystemAudio|RecordSupport.Microphone))==0,"无声能力");
+            check(!Request(RecordFormat.Mp4).Options.SystemAudio && !Request(RecordFormat.Mp4).Options.Microphone,"默认无声录制");
             check(service.RecordSupport.HasFlag(RecordSupport.Gif),"WIC GIF 编码能力");
             if(suite=="177-perf") {
                 using var p=Process.GetCurrentProcess();
@@ -940,7 +1465,7 @@ public sealed partial class App
             }
             if(synthetic){
                 using(var panel=FloatingPanel("测试",new Views.Screenshot.RecordResultView())) {
-                    check(GetWindowDisplayAffinity(panel.Visual,out var v) && v==0x11 &&
+                    check(panel.SetCaptureExclusion(true) && GetWindowDisplayAffinity(panel.Visual,out var v) && v==0x11 &&
                         GetWindowDisplayAffinity(panel.Input,out var i) && i==0x11,"透明面板的两个窗口均设置采集排除");
                 }
                 int signals=0;service.RecordRequested+=(_,_)=>signals++;
@@ -951,7 +1476,7 @@ public sealed partial class App
                     check(collision.ProblemOf(ScreenshotHotkey.Record)==null,"录屏热键改键");
                     collision.Apply(new(hotkey with {VirtualKey=0x84}));
                 }
-                service.Busy=true;SendMessageW(hwnd,0x312,8,0);service.Busy=false;
+                service.OverlayActive=true;SendMessageW(hwnd,0x312,8,0);service.OverlayActive=false;
                 check(signals==1,"截图层打开仍触发录屏");
                 using(var cd=service.StartRecording(Request(RecordFormat.Gif,3))!) {
                     var counts=new List<int>{cd.Progress.Countdown};int escapes=0;
@@ -963,6 +1488,13 @@ public sealed partial class App
                     check(cd.Progress.Status==RecordingStatus.Cancelled && !Directory.EnumerateFiles(folder).Any(),"取消倒计时没有文件");
                 }
                 using(var discard=service.StartRecording(Request(RecordFormat.Gif))!) {
+                    ProbeCaptureShortcuts(service,check);
+                    int captures=0;
+                    service.Requested+=(_,_)=>captures++;
+                    service.Request(ScreenshotSource.Hotkey);
+                    service.RequestDelayed(ScreenshotSource.Hotkey);
+                    check(!service.OverlayActive && captures==0 && service.StartRecording(Request(RecordFormat.Gif))==null &&
+                        service.StartLongShot(a,0,20,20)==null,"录制释放独占交互但保持采集互斥");
                     SendMessageW(hwnd,0x312,8,0);await Task.Delay(400);discard.Dispose();
                     check(signals==2 && !Directory.EnumerateFiles(folder).Any(),"录制中响应热键，放弃清理暂存文件");
                 }
@@ -1027,6 +1559,120 @@ public sealed partial class App
         } finally {animation.Stop();source?.Close();}
     }
 
+    sealed class AudioMarkerFrame(Func<bool> bright) : IRecordFrameSource
+    {
+        public int Read(byte[] pixels,ref ScreenshotRecordNative.Bounds area)
+        {
+            MemoryMarshal.Cast<byte,uint>(pixels.AsSpan()).Fill(bright()?0xffeeeeee:0xff222222);
+            return 0;
+        }
+        public void Dispose() {}
+    }
+    sealed class ToneInput(int frequency,Func<long,int> gain,Func<bool> available) : IRecordAudioInput
+    {
+        readonly double[] cycle=Enumerable.Range(0,480).Select(i=>Math.Sin(2*Math.PI*i*frequency/48000)).ToArray();
+        public bool Collect()=>available();
+        public void Mix(int[] sum,long first,int count) {
+            for(int i=0;i<count;i++) {
+                var frame=first+i;
+                int sample=(int)(cycle[frame%cycle.Length]*gain(frame));
+                sum[i*2]+=sample;sum[i*2+1]+=sample;
+            }
+        }
+        public void Dispose() {}
+    }
+    [DllImport("winmm", CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern bool PlaySoundW(string? file,nint module,uint flags);
+    static void WriteTestTone(string file)
+    {
+        const int count=48000*2;
+        using var w=new BinaryWriter(File.Create(file));
+        w.Write("RIFF"u8);w.Write(36+count*2);w.Write("WAVEfmt "u8);w.Write(16);
+        w.Write((short)1);w.Write((short)1);w.Write(48000);w.Write(96000);w.Write((short)2);w.Write((short)16);
+        w.Write("data"u8);w.Write(count*2);
+        for(int i=0;i<count;i++) w.Write((short)(Math.Sin(2*Math.PI*i/48)*1024));
+    }
+    async Task ProbeRecording181(List<string> log,Action<bool,string> check)
+    {
+        Diagnostics.SetupProbe.RequireHiddenDesktop();
+        var area=new ScreenRect(32,32,320,180);
+        string folder=Path.Combine(Store.DirectoryPath,"audio181");
+        Directory.CreateDirectory(folder);
+        int opens=0;
+        bool bright=false;
+        Func<bool,IRecordAudioInput?> input=_=>throw new InvalidOperationException("不应打开音频设备");
+        using var service=new ScreenshotService(Store.DirectoryPath,false) {
+            OpenRecordSource=(_,_,_)=>new AudioMarkerFrame(()=>Volatile.Read(ref bright)),
+            OpenRecordAudio=mic=>{Interlocked.Increment(ref opens);return input(mic);}
+        };
+        var support=service.RecordSupport;
+        log.Add($"设备能力 {support}");
+        async Task Take(string name, RecordFormat format, bool system, bool mic, Func<IScreenRecording,Task> run) {
+            var options=new RecordSettings(Format:format,Countdown:0,Cursor:false,Folder:folder,SystemAudio:system,Microphone:mic);
+            using var r=service.StartRecording(new(area,0,options))!;
+            await run(r);
+            var result=await r.StopAsync(default);
+            check(!result.Partial && result.Bytes>0,name+" 录像完整保存");
+            File.Move(result.Path,Path.Combine(folder,name+Path.GetExtension(result.Path)));
+        }
+        await Take("gif",RecordFormat.Gif,true,true,_=>Task.Delay(450));
+        await Take("off",RecordFormat.Mp4,false,false,_=>Task.Delay(750));
+        check(opens==0,"GIF 和两个开关都关的 MP4 不打开设备");
+
+        int missing=0,lost=0;
+        bool attached=true;
+        input=mic=>mic?null:new ToneInput(1000,_=>0,()=>Volatile.Read(ref attached));
+        await Take("silent",RecordFormat.Mp4,true,true,async r=>{
+            r.Changed+=(_,p)=>{
+                if(p.Note==RecordingNote.MicrophoneUnavailable) missing++;
+                if(p.Note==RecordingNote.SystemAudioUnavailable) lost++;
+            };
+            await Task.Delay(650);Volatile.Write(ref attached,false);await Task.Delay(650);
+            check(r.Progress.Status==RecordingStatus.Recording && missing==1 && lost==1,"麦克风拒绝和系统设备中途失效各通知一次，继续录像");
+        });
+        check(missing==1 && lost==1,"收尾不重复通知");
+
+        long resumeFrame=long.MaxValue;
+        static long WallFrame() {
+            long t=Stopwatch.GetTimestamp(),f=Stopwatch.Frequency;
+            return t/f*48000+t%f*48000/f;
+        }
+        input=mic=>new ToneInput(mic?600:1000,frame=>frame>=Volatile.Read(ref resumeFrame)?1800:0,()=>true);
+        await Take("marker",RecordFormat.Mp4,true,true,async r=>{
+            await Task.Delay(900);r.Pause();var frozen=r.Progress.Elapsed;
+            await Task.Delay(1000);
+            check(r.Progress.Status==RecordingStatus.Paused && r.Progress.Elapsed==frozen,"暂停一秒冻结共同时间轴");
+            Volatile.Write(ref resumeFrame,WallFrame());Volatile.Write(ref bright,true);r.Resume();
+            await Task.Delay(1000);
+        });
+        string tone=Path.Combine(folder,"tone.wav");
+        WriteTestTone(tone);
+        input=mic=>mic?throw new InvalidOperationException("真实麦克风禁止用于探针"):WasapiRecordInput.Open(false);
+        try {
+            await Take("loopback",RecordFormat.Mp4,true,false,async r=>{
+                bool failed=false;r.Changed+=(_,p)=>failed|=p.Note==RecordingNote.SystemAudioUnavailable;
+                await Task.Delay(600);
+                check(PlaySoundW(tone,0,0x20003),"默认播放设备播放两秒自造 1 kHz");
+                await Task.Delay(2400);
+                check(!failed,"共享回环持续可用");
+            });
+        } finally {PlaySoundW(null,0,0);File.Delete(tone);}
+
+        // 对照组和双路组共用相同的静态画面与时长。系统路实际采集，麦克风路只返回自造音。
+        input=mic=>mic?new ToneInput(600,_=>1200,()=>true):WasapiRecordInput.Open(false);
+        foreach(bool both in new[]{false,true}) {
+            using var process=Process.GetCurrentProcess();
+            await Take(both?"perf-both":"perf-off",RecordFormat.Mp4,both,both,async r=>{
+                await Task.Delay(600);process.Refresh();
+                var cpu=process.TotalProcessorTime;var watch=Stopwatch.StartNew();long peak=0;
+                for(int i=0;i<25;i++) {await Task.Delay(200);process.Refresh();peak=Math.Max(peak,process.WorkingSet64);}
+                double percent=(process.TotalProcessorTime-cpu).TotalSeconds/watch.Elapsed.TotalSeconds/Environment.ProcessorCount*100;
+                log.Add($"双路={both}，采样 {watch.Elapsed.TotalSeconds:F2} 秒，CPU {percent:F3}%，工作集峰值 {peak/1048576d:F2} MiB");
+            });
+        }
+        log.Add("PASS screenshot-181");
+    }
+
     async Task RunScreenshotProbe()
     {
         int checks=0;
@@ -1043,6 +1689,14 @@ public sealed partial class App
         }
         try
         {
+            if(demo && Environment.GetEnvironmentVariable("PANE_VERIFY_SCREENSHOT_SUITE") is "185-Down" or "185-Right")
+            {
+                Diagnostics.SetupProbe.RequireHiddenDesktop();
+                bool horizontal=Environment.GetEnvironmentVariable("PANE_VERIFY_SCREENSHOT_SUITE")=="185-Right";
+                await Task.Run(()=>Probe185Performance(Store.DirectoryPath,horizontal,log,Check));
+                log.Add("PASS screenshot-185");
+                return;
+            }
             if (demo && long.TryParse(Environment.GetEnvironmentVariable("PANE_VERIFY_BROWSER_WINDOW"),out var browserWindow)) {
                 await ProbeLongShotBrowser((nint)browserWindow,log,Check);
                 log.Add("PASS screenshot-182");
@@ -1051,6 +1705,12 @@ public sealed partial class App
             if (demo && long.TryParse(Environment.GetEnvironmentVariable("PANE_VERIFY_LONG_WINDOW"),out long longWindow))
             {
                 Diagnostics.SetupProbe.RequireHiddenDesktop();
+                if(Environment.GetEnvironmentVariable("PANE_VERIFY_SCREENSHOT_SUITE")=="185")
+                {
+                    await ProbeFourWay((nint)longWindow,log,Check);
+                    log.Add("PASS screenshot-185");
+                    return;
+                }
                 await ProbeLongShot((nint)longWindow,log,Check);
                 log.Add("PASS screenshot-176");
                 return;
@@ -1093,6 +1753,9 @@ public sealed partial class App
             var service=screenshot??throw new InvalidOperationException("截图模块未启动");
             var token=cancellation.Token;
             string? suite=Environment.GetEnvironmentVariable("PANE_VERIFY_SCREENSHOT_SUITE");
+            if(demo && suite=="glass-record") { await ProbeGlassRecording(service,log,Check); log.Add("PASS glass-record"); }
+            if(demo && suite=="194") { await ProbeDelay194(Check); log.Add("PASS screenshot-194"); }
+            if(demo && suite=="181") await ProbeRecording181(log,Check);
             if(demo && suite is ("177" or "177-wgc" or "177-perf")) await ProbeRecording177(suite,log,Check);
             if(suite is null or "173") ProbeScreenshotHotkeys(Check);
             if(suite is null or "165") await ProbeScreenshotEngine(service,token,log,Check);
@@ -1124,9 +1787,9 @@ public sealed partial class App
             binding.PinRequested+=(_,_)=>fromClipboard++;
             binding.PinInCapture+=(_,_)=>fromCapture++;
             SendMessageW(target,0x312,2,0);
-            binding.Busy=true;
+            binding.OverlayActive=true;
             SendMessageW(target,0x312,2,0);
-            binding.Busy=false;
+            binding.OverlayActive=false;
             Check(fromClipboard==1 && fromCapture==1,"按截图状态分别路由贴图热键");
             using var collision=new ScreenshotService(Store.DirectoryPath,true);
             collision.Apply(new(key));
@@ -1151,8 +1814,52 @@ public sealed partial class App
         }
     }
 
+    static async Task ProbeOverlaySnap(CancellationToken token,Action<bool,string> check)
+    {
+        var monitor=Hosting.GlassPanel.MonitorFromPoint(new(),2);
+        var info=new Hosting.GlassPanel.MonitorInfo { Size=Marshal.SizeOf<Hosting.GlassPanel.MonitorInfo>() };
+        check(Hosting.GlassPanel.GetMonitorInfoW(monitor,ref info),"覆盖窗夹具显示器");
+        var r=info.Monitor;
+        int x=r.Left+100,y=r.Top+100;
+        nint app=Native.CreateWindowExW(8,"STATIC","目标",0x90000000,x,y,200,150,0,0,0,0);
+        try
+        {
+            var button=Native.CreateWindowExW(0,"BUTTON","按钮",0x50000000,10,10,90,50,app,0,0,0);
+            check(app!=0 && button!=0,"实际窗口与子控件");
+            foreach(uint style in new uint[]{0x28,0x80008,0x08000088})
+            {
+                var cover=Native.CreateWindowExW(style,"STATIC","覆盖层",0x80000000,r.Left,r.Top,
+                    r.Right-r.Left,r.Bottom-r.Top,0,0,0,0);
+                try
+                {
+                    check(cover!=0,"创建覆盖层");
+                    if ((style&0x80000)!=0) check(Native.SetLayeredWindowAttributes(cover,0,0,2),"全透明分层窗");
+                    Native.SetWindowPos(cover,-1,0,0,0,0,0x53);
+                    var snapshot=ScreenshotFrame.SnapshotWindows();
+                    check(snapshot.All(n=>n.Handle!=cover),"冻结时跳过顶层遮罩 "+style);
+                    using var frame=new ScreenshotFrame(snapshot);
+                    var windows=frame.WindowsAt(x+45,y+35);
+                    check(windows.Count==2 && windows.All(e=>e.Window==app),"吸附遮罩下的窗口与按钮");
+                    var elements=await frame.ElementsAtAsync(x+45,y+35,token);
+                    check(elements[^1].Window==app && elements[0].Bounds==windows[0].Bounds,"控件探测保留底层按钮");
+                    // 第一次查 UIA 可能超出交互路径的 50ms 预算；后台完成后应能拿到该按钮。
+                    for (int n=0;n<30 && elements[0].Kind!=ScreenshotElementKind.Control;n++)
+                    {
+                        await Task.Delay(40,token);
+                        elements=await frame.ElementsAtAsync(x+45,y+35,token);
+                    }
+                    check(elements[0].Kind==ScreenshotElementKind.Control && elements[0].Bounds==windows[0].Bounds,
+                        "UIA 从冻结目标查回真实按钮 "+style);
+                }
+                finally { if(cover!=0) Native.DestroyWindow(cover); }
+            }
+        }
+        finally { if(app!=0) Native.DestroyWindow(app); }
+    }
+
     async Task ProbeScreenshotEngine(ScreenshotService service,CancellationToken token,List<string> log,Action<bool,string> Check)
     {
+        await ProbeOverlaySnap(token,Check);
         var leaf=new ScreenshotFrame.Node(3,new(10,10,10,10),[]);
         var child=new ScreenshotFrame.Node(2,new(5,5,30,30),[leaf]);
         var parent=new ScreenshotFrame.Node(1,new(-10,-10,80,80),[child]);
@@ -1251,7 +1958,7 @@ public sealed partial class App
             service.Request(source);
             Check(origin.Shown!=hide && Native.IsWindowVisible(origin.Input)!=hide &&
                 Native.IsWindowVisible(origin.Visual)!=hide,$"{source} 发起时面板可见性");
-            for(int i=0;i<200 && screenshotWindows.Count==0 && service.Busy;i++) await Task.Delay(10);
+            for(int i=0;i<200 && screenshotWindows.Count==0 && service.OverlayActive;i++) await Task.Delay(10);
             Check(screenshotFrame!=null,$"{source} 冻结完成");
             CloseScreenshot();
             origin.HideImmediately();
@@ -1283,7 +1990,7 @@ public sealed partial class App
         freezeClock.Restart();
         service.Request(ScreenshotSource.Launcher);
         Check(!launcher.Shown && !Native.IsWindowVisible(launcher.Input) && !Native.IsWindowVisible(launcher.Visual),"启动器双窗口同步隐藏");
-        for(int i=0;i<200 && screenshotWindows.Count==0 && service.Busy;i++) await Task.Delay(10);
+        for(int i=0;i<200 && screenshotWindows.Count==0 && service.OverlayActive;i++) await Task.Delay(10);
         Check(screenshotFrame!=null && screenshotWindows.Count==screenshotFrame.Monitors.Count,"每屏一个截图层");
         foreach(var overlay in screenshotWindows) Check(DefaultAffinity(overlay.Handle),"截图层 WDA_NONE");
         log.Add($"Request(Launcher) 到冻结完成 {freezeClock.Elapsed.TotalMilliseconds:F1} ms");

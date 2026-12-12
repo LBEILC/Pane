@@ -1,0 +1,13 @@
+/* 托盘菜单（<pane-tray-menu>）：宽 264（热键长时放宽，最宽 400）、内边距 6、圆角比面板小 4；每项 34 高、左右 10，图标列 18、列间 10；
+ * 分隔线左右 10、上下 5。选中底是悬停底色。WinUI：Views/TrayMenuView.xaml。 */
+pane-tray-menu { display: block; min-width: 264px; max-width: 400px; width: max-content; padding: 6px; border-radius: calc(var(--radius-panel) - 4px); font-family: var(--font-ui); }
+.tray-menu .head { padding: 6px 10px 4px; font-size: var(--text-xs); color: var(--text-3); }
+.tray-menu .item { position: relative; display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 10px; height: 34px; padding: 0 10px;
+  border-radius: var(--radius-control); font-size: var(--text-md); color: var(--text-1); cursor: default; }
+.tray-menu .item > svg { width: 16px; height: 16px; color: var(--text-2); }
+.tray-menu .item > span:not(.hint) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tray-menu .item.sel { background: var(--fill-hover); }
+.tray-menu .item .hint { display: inline-flex; }
+/* 「重启并更新」和暂停时的勾：WinUI 用主题色（这是两个状态提示，算控件状态） */
+.tray-menu .item.accent, .tray-menu .item.accent > svg, .tray-menu .item.on > svg { color: var(--accent); }
+.tray-menu .sep { height: 1px; margin: 5px 10px; background: var(--stroke); }

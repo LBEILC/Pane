@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="auto" class="page-scroll">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pane 组件库</title>
+  <link rel="icon" href="icons/pane-app.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="ui/index.js"></script>
+  <style>
+    /*
+      组件库目录（2026-10-31 立，2026-11-09 改成组件化）。组件本身在 ui/<名字>.js 和 .css（自定义元素），这页只负责展示和说明，不定义组件。
+      每个组件写清：什么时候用、标签或类名、WinUI 里对应什么。新功能只从这里取；缺组件先在 ui/ 下做成组件，再加进这页。
+    */
+    html, body { overflow: auto; height: auto; min-height: 100%; }
+    body { background: #1b2030; }
+    .page { position: relative; max-width: 1080px; margin: 0 auto; padding: 32px 24px 96px; }
+    .top { position: sticky; top: 12px; z-index: 30; display: flex; align-items: center; gap: 10px; margin-bottom: 20px; padding: 8px 10px 8px 16px; border-radius: var(--radius-panel); }
+    .top { position: sticky; }
+    .top h1 { margin: 0; font-family: var(--font-display); font-size: var(--text-lg); font-weight: 600; }
+    .top .sub { font-size: var(--text-xs); color: var(--text-3); }
+    .top nav { display: flex; flex-wrap: wrap; gap: 2px; margin-left: 12px; }
+    .top nav a { padding: 4px 8px; border-radius: 8px; font-size: var(--text-xs); color: var(--text-2); text-decoration: none; }
+    .top nav a:hover { background: var(--fill-hover); color: var(--text-1); }
+    .rules { margin: 0 0 24px; padding: 16px 20px; position: relative; border-radius: var(--radius-panel); font-size: var(--text-sm); line-height: 1.8; color: var(--text-2); }
+    .rules b { color: var(--text-1); }
+    .rules ol { margin: 6px 0 0; padding-left: 20px; }
+    .rules .intro { margin: 4px 0 12px; }
+    .rules a { color: var(--text-1); }
+
+    section.grp { position: relative; margin-bottom: 20px; padding: 18px 20px 20px; border-radius: var(--radius-panel); }
+    .grp > h2 { margin: 0 0 4px; font-family: var(--font-display); font-size: var(--text-lg); font-weight: 600; }
+    .grp > p { margin: 0 0 14px; font-size: var(--text-sm); color: var(--text-3); }
+    .comp { display: grid; grid-template-columns: 220px 1fr; gap: 16px; padding: 14px 0; border-top: 1px solid var(--stroke); }
+    .comp:first-of-type { border-top: 0; }
+    .meta .n { font-size: var(--text-md); font-weight: 600; }
+    .meta .when { margin-top: 4px; font-size: var(--text-xs); line-height: 1.6; color: var(--text-2); }
+    .meta code { display: inline-block; margin-top: 6px; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-2); }
+    .meta .winui { margin-top: 4px; font-size: var(--text-xs); color: var(--text-3); }
+    .meta .winui code { margin-top: 0; }
+    .demo { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-width: 0; }
+    .demo .demo-cap { font-size: var(--text-xs); color: var(--text-3); }
+    .col { display: grid; gap: 6px; justify-items: start; }
+
+    /* 令牌展示 */
+    .sw { display: grid; gap: 6px; justify-items: center; width: 92px; font-size: var(--text-xs); color: var(--text-2); text-align: center; }
+    .sw i { width: 56px; height: 36px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--stroke); }
+    .sw small { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-3); }
+    .type-row { display: flex; align-items: baseline; gap: 14px; }
+    .type-row code { width: 120px; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-3); }
+    .hbar { display: flex; align-items: center; gap: 10px; }
+    .hbar i { display: block; width: 120px; border-radius: 6px; background: var(--fill-control); box-shadow: inset 0 0 0 1px var(--stroke); }
+    .hbar code { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-3); }
+    .rad i { display: block; width: 56px; height: 40px; background: var(--fill-control); box-shadow: inset 0 0 0 1px var(--stroke); }
+    .motion i { display: block; width: 18px; height: 18px; border-radius: 9px; background: var(--text-1); }
+    .track { position: relative; width: 220px; height: 18px; }
+    .track i { position: absolute; left: 0; top: 0; }
+    .track.go i { transform: translateX(200px); }
+
+    /* 列表演示 */
+    .list { position: relative; width: 360px; padding: 4px; border-radius: var(--radius-item); background: var(--fill-control); box-shadow: inset 0 0 0 1px var(--stroke); }
+    .li { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px; border-radius: var(--radius-item); font-size: var(--text-md); }
+    .li svg { width: 16px; height: 16px; color: var(--text-2); }
+    .li .grow { flex: 1; }
+    .glass-demo { position: relative; width: 280px; height: 120px; border-radius: var(--radius-panel); display: grid; place-items: center; font-size: var(--text-sm); color: var(--text-2); }
+    .glass-demo.glass { position: relative; }
+    .win-demo { max-width: 640px; }   /* 窗口示例：外框是 <pane-window>，这里只限宽 */
+    /* 玻璃要放在壁纸上看才准：玻璃套玻璃会偏深 */
+    .stage { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 18px; border-radius: var(--radius-item); background: #1b2030 url("wallpapers/dusk.svg") center / cover; }
+    .toast-demo { position: relative; padding: 8px 16px; border-radius: var(--radius-chip); font-size: var(--text-sm); }
+    .pane-tip.static { position: relative; opacity: 1; transform: none; }
+    @media (max-width: 760px) { .comp { grid-template-columns: 1fr; } .top nav { display: none; } }
+  </style>
+</head>
+<body>
+<div id="wallpaper" aria-hidden="true"></div>
+<div class="page">
+  <header class="top glass">
+    <div><h1>Pane 组件库</h1><div class="sub">ui/ 组件 · 令牌 tokens.css · 文案 ui/strings.g.js · WinUI Themes/、Views/Controls/</div></div>
+    <nav>
+      <a href="#tokens">令牌</a><a href="#buttons">按钮</a><a href="#inputs">输入</a><a href="#choices">选择</a>
+      <a href="#lists">列表</a><a href="#text">文字</a><a href="#overlays">浮层</a><a href="#frames">容器</a>
+    </nav>
+    <span class="grow" style="flex:1"></span>
+    <button class="chipbtn" data-theme-set="light">浅色</button>
+    <button class="chipbtn" data-theme-set="dark">深色</button>
+  </header>
+
+  <div class="rules glass">
+    <b>这是什么</b>
+    <p class="intro">Pane 界面用到的全部组件：网页版用浏览器原生的自定义元素写成（<code>ui/</code> 下一个组件一个 .js + .css，不需要构建），和 WinUI 里的真实控件一一对应。每个组件写了什么时候用、怎么写、WinUI 里对应哪个样式或控件。右上角可以切换浅色和深色，网址加 <code>?theme=light</code> / <code>?theme=dark</code> 直接打开某个主题。文字取自 Pane 真实的界面资源。源码、开发文档见 <a href="https://github.com/LBEILC/Pane">GitHub</a>，给 Pane 加一项能力的做法见 <a href="https://github.com/LBEILC/Pane/blob/main/docs/dev/adding-module.md">新增一项能力</a>。</p>
+    <b>规矩</b>
+    <ol>
+      <li>新界面只从这里取组件。需要的组件这里没有，先在 <code>ui/</code> 下把它做成组件（一个组件一个 .js + .css，文字用 <code>Pane.t()</code> 取界面文案），加进这一页并写清什么时候用、WinUI 对应什么，再去页面里用。</li>
+      <li>组件只用令牌：颜色、字号、控件高度（24 / 28 / 32 / 40）、圆角、动效。图标、头像、指示点这类装饰尺寸，列表行高、窗口尺寸这类版式除外。</li>
+      <li>主题色只用在控件状态和焦点上（开关、滑块、选中描边、主按钮），不给文字和图标上色，不做大面积底色。命中、改动用「加粗 + 中性浅底」。</li>
+      <li>组合键每个键一个键帽，中间用「+」：用 <code>&lt;pane-keys keys="Ctrl+Enter"&gt;</code>（脚本里 <code>Pane.keysHtml()</code>），不要把两个键写进一个键帽。</li>
+      <li>网页和 WinUI 两边一起改：令牌改 <code>tokens.css</code> 和 <code>src/Pane.App/Themes/Tokens.xaml</code>，组件改这里和 <code>src/Pane.App/Themes/Controls.xaml</code> / <code>src/Pane.App/Views/Controls/</code>。</li>
+    </ol>
+  </div>
+
+  <!-- ================= 令牌 ================= -->
+  <section class="grp glass" id="tokens">
+    <h2>令牌</h2>
+    <p>所有颜色、字号、尺寸、圆角、动效的来源。网页是 CSS 变量，WinUI 是同名的 XAML 资源（Pane 前缀、驼峰）。</p>
+    <div class="comp">
+      <div class="meta"><div class="n">颜色</div><div class="when">文字三级、线、三种填充、匹配底；主题色和三种状态色。深浅色各一套。</div></div>
+      <div class="demo" id="colors"></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">字号</div><div class="when">界面字 MiSans；标题和搜索框用 display 字族。</div></div>
+      <div class="col" id="types"></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">控件高度</div><div class="when">只有四档。<br>xs 小标签、行内小按钮；sm 文字按钮、图标按钮；md 输入框、下拉框、窗口按钮、窗口底部主按钮；lg 引导页大按钮。</div><div class="winui">WinUI：<code>PaneControlXs / Sm / Md / Lg</code></div></div>
+      <div class="col" id="heights"></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">圆角</div><div class="when">面板圆角用户可调，其余跟着它算。胶囊 = 高的一半。</div></div>
+      <div class="demo rad" id="radii"></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">动效</div><div class="when">三档时长，三种缓动：smooth 消失和普通过渡、spring 出现带轻微回弹、glide 高亮滑动。点一下看。</div></div>
+      <div class="col motion" id="motions"></div>
+    </div>
+  </section>
+
+  <!-- ================= 按钮 ================= -->
+  <section class="grp glass" id="buttons">
+    <h2>按钮</h2>
+    <p>按下都会轻微缩小；悬停只换中性底色。一处只放一个主按钮。</p>
+    <div class="comp">
+      <div class="meta"><div class="n">主按钮</div><div class="when">一处只放一个的主要动作。窗口底部用默认（md），引导页、卸载用 lg；危险操作加 danger。</div><code>&lt;pane-button variant="primary" size="lg" keys="Ctrl+Enter" danger disabled&gt;</code><div class="winui">WinUI：<code>PanePrimaryButton</code>（默认 lg；窗口里 md：Height 32、CornerRadius 16、字号 sm）。快捷键写成按钮里 70% 不透明度的小字，不画键帽</div></div>
+      <div class="demo">
+        <pane-button variant="primary" keys="Ctrl+Enter">重命名 12 个</pane-button>
+        <pane-button variant="primary" keys="Enter" label-key="Common_Copy"></pane-button>
+        <pane-button variant="primary" size="lg">立即安装</pane-button>
+        <pane-button variant="primary" size="lg" danger>卸载</pane-button>
+        <pane-button variant="primary" disabled>不可用</pane-button>
+      </div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">胶囊按钮</div><div class="when">窗口和面板里的次要动作：复制译文、存为预设、清空、撤销。</div><code>&lt;pane-button variant="chip" icon="undo" keys="Ctrl+Z"&gt;</code><div class="winui">WinUI：<code>PaneTextButton</code>，CornerRadius 14（= 高 / 2）</div></div>
+      <div class="demo">
+        <pane-button variant="chip">复制译文</pane-button>
+        <pane-button variant="chip" icon="undo" keys="Ctrl+Z" label-key="Common_Undo"></pane-button>
+        <pane-button variant="chip" icon="search" label-key="Clipboard_SendToLauncher"></pane-button>
+        <pane-button variant="chip" disabled>不可用</pane-button>
+      </div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">文字按钮</div><div class="when">设置页这类成行排列的地方：一行末尾的操作（inline）、列表下的「添加…」、对话框的按钮。对话框确认用 primary（中性深色），危险的文字用 danger。</div><code>&lt;pane-button variant="text" icon="refresh" danger strong fill&gt;</code><div class="winui">WinUI：<code>PaneTextButton</code>（圆角 = 控件圆角）</div></div>
+      <div class="demo">
+        <pane-button variant="text" icon="refresh">重新检测</pane-button>
+        <pane-button variant="text" icon="trash" danger>清空</pane-button>
+        <div class="btn-row" style="width:240px"><pane-button variant="text" fill label-key="Common_Cancel"></pane-button><pane-button variant="text" fill strong>确定</pane-button></div>
+      </div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">图标按钮</div><div class="when">面板里的小图标操作（sm）。窗口头部用 wbtn（md），关闭和其他窗口按钮一样悬停中性浅底；「开着」的状态用中性选中底。行内删一条、移出一项用 wbtn xs。</div><code>&lt;pane-button variant="icon | window | mini" icon="…" size="xs" pressed&gt;</code><div class="winui">WinUI：<code>PaneIconButton</code>（窗口里宽高设成 PaneControlMd）</div></div>
+      <div class="demo">
+        <span class="demo-cap">icon</span><pane-button variant="icon" icon="copy" label-key="Common_Copy"></pane-button>
+        <span class="demo-cap">window</span><pane-button variant="window" icon="plus">添加</pane-button>
+        <pane-button variant="window" icon="pin" pressed label-key="Common_AlwaysOnTop"></pane-button>
+        <pane-button variant="window" icon="close" label-key="Common_CloseWindowHint"></pane-button>
+        <span class="demo-cap">xs</span><pane-button variant="window" size="xs" icon="close">删掉这条</pane-button>
+        <span class="demo-cap">mini</span><pane-button variant="mini" icon="copy" label-key="Common_Copy"></pane-button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 输入 ================= -->
+  <section class="grp glass" id="inputs">
+    <h2>输入</h2>
+    <p>焦点用主题色淡环（只在焦点时出现）。占位文字用第三级文字色。</p>
+    <div class="comp">
+      <div class="meta"><div class="n">输入框</div><div class="when">原生输入框加类名。设置页 32 高、sm 字；窗口里（规则卡片、定时、存为预设）加 <code>sm</code> 变成 28 高；数字加 <code>n</code>（居中、等宽数字）；正则、地址加 <code>mono</code>。宽度由用的地方给。</div><code>&lt;input class="field sm n mono"&gt;</code><div class="winui">WinUI：TextBox 去掉底色和边框（Controls.xaml 的 TextControl* 资源），外面一层 Border 画框（SettingsView.Launcher.cs 的 Field / Wrap）；光标用 PaneCaret</div></div>
+      <div class="demo">
+        <input class="field" placeholder="名称" style="width:220px">
+        <input class="field sm mono" value="IMG_(\d{8})_\d+" style="width:180px">
+        <input class="field sm n" value="30" style="width:48px">
+      </div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">热键框</div><div class="when">设置快捷键：点一下进入录制，按下组合键保存，Esc 或点别处取消。必须带修饰键（<code>bare</code> 允许单键）；启动器、剪贴板的热键加 <code>double-tap</code>，也能录「连按两下 Ctrl」。录好发 change；<code>el.validate</code> 返回拒绝原因时写在框里。</div><code>&lt;pane-hotkey keys="Alt+Space" double-tap bare&gt;</code><div class="winui">WinUI：<code>Views/Controls/HotkeyBox</code></div></div>
+      <div class="demo"><pane-hotkey keys="Alt+Space" double-tap></pane-hotkey><pane-hotkey keys="左 Ctrl ×2"></pane-hotkey><pane-hotkey></pane-hotkey><span class="demo-cap">点一下再按组合键</span></div>
+    </div>
+  </section>
+
+  <!-- ================= 选择 ================= -->
+  <section class="grp glass" id="choices">
+    <h2>选择</h2>
+    <p>开关管「开 / 关」；分段管「几选一」（2～4 个）；标签式开关管「可以同时开的几个小选项」。</p>
+    <div class="comp">
+      <div class="meta"><div class="n">开关</div><div class="when">一项设置开或关，立即生效。主题色只在开着的轨道上；按下滑块拉长。</div><code>&lt;pane-switch checked disabled label="…"&gt;</code><div class="winui">WinUI：<code>Views/Controls/PaneSwitch</code>（38 × 22，滑块 16）</div></div>
+      <div class="demo"><pane-switch checked label="开"></pane-switch><pane-switch label="关"></pane-switch><pane-switch checked disabled label="不可用"></pane-switch></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">分段</div><div class="when">2～4 个互斥选项，选中块滑动过去。只有一种高度；要小字号加 <code>text="xs"</code>。</div><code>&lt;pane-seg value="…" text="xs"&gt;&lt;option value="…" label-key="…"&gt;</code><div class="winui">WinUI：<code>Views/Controls/PaneSegmented</code>（只有一种尺寸，整体 32 高；字号由用的地方传）</div></div>
+      <div class="demo"><pane-seg value="system" style="width:260px"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></pane-seg>
+        <pane-seg value="smart" text="xs"><option value="smart" label-key="Words_JoinSmart"></option><option value="space" label-key="Words_JoinSpace"></option><option value="line" label-key="Words_JoinLine"></option></pane-seg></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">标签式开关</div><div class="when">窗口里一组可以同时开的小选项（正则、区分大小写、扩展名也改），也用作定时的快捷时长。选中：选中底 + 主题色描边。</div><code>&lt;pane-toggle pressed label-key="…"&gt;</code><div class="winui">WinUI：RenameView.Toggle、TimerView 的快捷时长（24 高）</div></div>
+      <div class="demo"><pane-toggle pressed label-key="Rename_Regex"></pane-toggle><pane-toggle label-key="Rename_CaseSensitive"></pane-toggle></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">多选标签</div><div class="when">设置页里可以多选的几项（剪贴板记录的格式、手势触发按键）：关着整体 0.7；选中是选中底 + 主题色描边。AI 服务商是单选的一排，加 <code>vendor</code>。</div><code>&lt;div class="chips"&gt;&lt;button class="chipc" aria-pressed&gt; · .chipc.vendor</code><div class="winui">WinUI：SettingsView.Clipboard.cs 的 ToggleChip、SettingsView.Ai.cs 的 VendorChip（28 高、圆角 14）</div></div>
+      <div class="demo"><div class="chips" id="demo-chips"><button class="chipc" aria-pressed="true"><svg viewBox="0 0 24 24" data-i="text"></svg>文字</button><button class="chipc" aria-pressed="false"><svg viewBox="0 0 24 24" data-i="image"></svg>图片</button><button class="chipc" aria-pressed="true"><svg viewBox="0 0 24 24" data-i="folder"></svg>文件</button></div>
+        <div class="chips"><button class="chipc vendor" aria-pressed="true">DeepSeek</button><button class="chipc vendor" aria-pressed="false">通义千问</button></div></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">滑杆</div><div class="when">调连续的值（玻璃不透明度、长按时长）。180 宽，已填充的部分用主题色，填到圆钮中心；拖动时发 input，松开发 change。</div><code>&lt;pane-slider min max step value label-key disabled&gt;</code><div class="winui">WinUI：<code>Views/Controls/PaneSlider</code></div></div>
+      <div class="demo"><pane-slider min="0" max="1" step="0.01" value="0.42" label="玻璃不透明度"></pane-slider><pane-slider min="0" max="1" step="0.01" value="0.7" disabled label="不可用"></pane-slider></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">色块</div><div class="when">选主题色。每块占 34 见方，里面 26 的圆；选中时外圈一道同色环。</div><code>&lt;div class="swatches"&gt;&lt;pane-swatch color label-key pressed&gt;</code><div class="winui">WinUI：SettingsView.Controls.cs 的 Swatch</div></div>
+      <div class="demo"><div class="swatches" id="demo-swatches"><pane-swatch color="#5874c9" label-key="Settings_Accent_MistBlue" pressed></pane-swatch><pane-swatch color="#17958b" label-key="Settings_Accent_Teal"></pane-swatch><pane-swatch color="#5f8f4e" label-key="Settings_Accent_Moss"></pane-swatch><pane-swatch color="#4a505c" label-key="Settings_Accent_Graphite"></pane-swatch></div></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">标签色点</div><div class="when">剪贴板、备忘录标签的色点格：6 个标签色 + 无。每个 20 见方、里面 12 的圆点，「无」是空心细边；选中时外圈一道主题色环。</div><code>&lt;div class="tag-picks"&gt;&lt;pane-swatch class="tagdot" color="var(--tag-1)|none" pressed&gt;</code><div class="winui">WinUI：SettingsView.ClipboardLook.cs 的 TagDotButton</div></div>
+      <div class="demo"><div class="tag-picks" id="demo-tagpicks"><pane-swatch class="tagdot" color="none" label-key="Settings_Clipboard_TagNoColor"></pane-swatch><pane-swatch class="tagdot" color="var(--tag-1)" pressed></pane-swatch><pane-swatch class="tagdot" color="var(--tag-2)"></pane-swatch><pane-swatch class="tagdot" color="var(--tag-3)"></pane-swatch><pane-swatch class="tagdot" color="var(--tag-4)"></pane-swatch><pane-swatch class="tagdot" color="var(--tag-5)"></pane-swatch><pane-swatch class="tagdot" color="var(--tag-6)"></pane-swatch></div></div>
+    </div>
+  </section>
+
+  <!-- ================= 列表 ================= -->
+  <section class="grp glass" id="lists">
+    <h2>列表与高亮</h2>
+    <p>选中块和悬停块都是滑过去的，不是逐行闪。选中：中性选中底 + 细描边；悬停：更淡的中性底。</p>
+    <div class="comp">
+      <div class="meta"><div class="n">选中高亮 / 悬停高亮</div><div class="when">列表、格子、菜单、分类栏都用这两层。鼠标移动带悬停层；键盘 ↑↓ 移动选中层。</div><code>.sel-hl · .hover-hl（makeHl / moveHl）</code><div class="winui">WinUI：<code>Views/Controls/SlidingHighlight</code>（hover 模式是悬停层）</div></div>
+      <div class="demo"><div class="list" id="demo-list" tabindex="0"></div><span class="demo-cap">鼠标移上去，或点一下后按 ↑↓</span></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">页码点</div><div class="when">分页内容下面的一排小圆点（超级面板常用应用多于一页时）：每页一个 6 的圆点，当前页的点滑过去；点一下翻到那一页（触发 pick）。只有一页时不显示。不用主题色。</div><code>&lt;pane-pager count="3" index="0"&gt;</code><div class="winui">WinUI：<code>Views/Controls/PanePager</code>（每个点 14 × 16 的点击区）</div></div>
+      <div class="demo"><pane-pager id="demo-pager" count="3" index="0"></pane-pager><span class="demo-cap">点一下圆点</span></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">展开行</div><div class="when">列表里一块平时收起的内容（剪贴板已固定区多于 3 条时）。和列表项一样能被选中，Enter 或点击展开 / 收起；没有编号，次要文字色。</div><code>.more-row[aria-expanded]</code><div class="winui">WinUI：<code>Views/Clipboard/ClipMoreRow</code></div></div>
+      <div class="demo"><div class="list" id="demo-more"><div class="li"><svg viewBox="0 0 24 24" data-i="pin"></svg><span class="grow">pane@example.com</span></div><div class="more-row" aria-expanded="false"><svg viewBox="0 0 24 24" data-i="chev-d"></svg><span>还有 5 条</span></div></div><span class="demo-cap">点一下切换</span></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">就地操作行</div><div class="when">剪贴板 Ctrl+K / 右键的操作列表、Ctrl+T 的标签选择：列表就地换成这一组行（同启动器，不弹菜单）。28 的图标格、文字、右侧快捷键小字 + 数字键帽；标签行右侧是勾。删除只把文字和图标变红。</div><code>.clip-op · .clip-op.danger · .clip-op.is-tag.on</code><div class="winui">WinUI：待做（照启动器操作列表的行模板缩到 40 高）</div></div>
+      <div class="demo"><div class="list" style="width:300px"><div class="clip-op"><span class="clip-op-ic"><svg viewBox="0 0 24 24" data-i="text"></svg></span><span class="clip-op-t">粘贴路径</span><span class="clip-op-k"><span class="key-text">Shift+Enter</span><span class="kcombo"><kbd>2</kbd></span></span></div><div class="clip-op is-tag on"><span class="clip-op-ic"><i class="tag-dot lg" style="--tag:var(--tag-4)"></i></span><span class="clip-op-t">工作<span class="clip-op-s">3 条</span></span><span class="clip-op-k"><svg viewBox="0 0 24 24" data-i="check"></svg></span></div><div class="clip-op danger"><span class="clip-op-ic"><svg viewBox="0 0 24 24" data-i="trash"></svg></span><span class="clip-op-t">删除</span><span class="clip-op-k"><span class="kcombo"><kbd>9</kbd></span></span></div></div></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">剪贴板标签</div><div class="when">条目说明行上的小标签（中性浅底、xs），最多露 2 个，其余「+N」；「带格式」同样式、不带色点。色点只有 6 个低饱和色（<code>--tag-1～6</code>），默认不带。筛选条里标签排在类型后面，中间一道细分隔。</div><code>.clip-tag · .clip-tag.rich · .tag-dot · .chip-sep</code><div class="winui">WinUI：待做（令牌 PaneTag1～6 待进 Tokens.xaml）</div></div>
+      <div class="demo"><span class="clip-tag"><i class="tag-dot" style="--tag:var(--tag-1)"></i>常用</span> <span class="clip-tag"><i class="tag-dot" style="--tag:var(--tag-4)"></i>工作</span> <span class="clip-tag more">+1</span> <span class="clip-tag rich">带格式</span></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">放置区</div><div class="when">能把文件拖进来添加的列表（设置页常用文件、便携软件）。拖着经过时虚线描边 + 悬停底，原内容变淡，中间写「松开添加」。不用主题色。</div><code>.drop-zone.over[data-hint]</code><div class="winui">WinUI：<code>Views/Controls/DropZone</code></div></div>
+      <div class="demo"><div class="list drop-zone" id="demo-drop" data-hint="松开添加"><div class="li"><svg viewBox="0 0 24 24" data-i="folder"></svg><span class="grow">D:\工具</span></div><div class="li"><svg viewBox="0 0 24 24" data-i="app"></svg><span class="grow">Snipaste.exe</span></div></div><span class="demo-cap">鼠标移上去看放置状态，也可以拖文件进来</span></div>
+    </div>
+  </section>
+
+  <!-- ================= 文字 ================= -->
+  <section class="grp glass" id="text">
+    <h2>文字</h2>
+    <p>正文三级颜色：text-1 正文、text-2 次要、text-3 提示。</p>
+    <div class="comp">
+      <div class="meta"><div class="n">键帽与组合键</div><div class="when">底部提示、按钮上的快捷键。组合键每个键一个键帽，中间「+」。主按钮上用 on-accent。</div><code>&lt;pane-keys keys="Ctrl+Shift+Enter"&gt; · 并排的键用空格：keys="↑ ↓"</code><div class="winui">WinUI：单个组合键用 <code>KeyCombo</code>（<code>c:KeyCombo.Text="Ctrl+Enter"</code>）</div></div>
+      <div class="demo"><pane-keys keys="Enter"></pane-keys><pane-keys keys="Ctrl+P"></pane-keys><pane-keys keys="Ctrl+Shift+Enter"></pane-keys><pane-keys keys="Alt+1~9"></pane-keys><pane-keys keys="Shift+← →"></pane-keys><pane-keys keys="Space"></pane-keys></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">按键提示行</div><div class="when">面板和窗口底部的「键帽 + 说明」，放不下时按组整体换行。说明尽量用 label-key 取真实文案。</div><code>&lt;pane-hints&gt;&lt;pane-hint keys="Shift+Enter" label-key="…"&gt;</code><div class="winui">WinUI：<code>KeyHints.Fill</code> + <code>WrapPanel</code>（组间 12、行距 4）</div></div>
+      <div class="demo" style="max-width:360px"><pane-hints><pane-hint keys="↑ ↓" label-key="Clipboard_Select"></pane-hint><pane-hint keys="Enter" label-key="Common_Paste"></pane-hint><pane-hint keys="Shift+Enter" label-key="Clipboard_PlainText"></pane-hint><pane-hint keys="Alt+1~9" label-key="Clipboard_QuickPaste"></pane-hint><pane-hint keys="Tab" label-key="Clipboard_SendToLauncher"></pane-hint><pane-hint keys="Ctrl+B" label-key="Words_Open"></pane-hint><pane-hint keys="Ctrl+P" label-key="Clipboard_Pin"></pane-hint></pane-hints></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">状态标签</div><div class="when">行尾的小字状态：出错用 danger，完成用 success，普通说明不加。</div><code>&lt;pane-tag kind="danger | success | chip | accent"&gt;</code><div class="winui">WinUI：Border + TextBlock，前景 PaneDangerBrush / PaneSuccessBrush，底色同色 13% 透明；chip 是设置行尾的小标签（SettingsView.Controls.cs 的 Chip，20 高）；启动器和文件窗口的文件类型标签（LauncherView / FilesView 模板里同样写法的 Border）也用它；accent 是要人注意的限时标签（SettingsView.Controls.cs 的 AccentChip，同 chip 尺寸，字是强调色混 20% 正文色，底是强调色 14%）</div></div>
+      <div class="demo"><pane-tag>默认</pane-tag><pane-tag kind="danger">已有同名文件</pane-tag><pane-tag kind="success">已改名</pane-tag><pane-tag kind="chip">0.1.539</pane-tag><pane-tag kind="accent">限时至12月25日</pane-tag></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">命中 / 改动</div><div class="when">搜索命中的字、改名预览里改动的部分。正文色加粗 + 中性浅底，不用主题色。启动器的搜索命中另用「加粗 + 细下划线」。</div><code>.hit</code><div class="winui">WinUI：<code>PaneMatchBackgroundBrush</code>、<code>Views/Controls/MatchText</code></div></div>
+      <div class="demo"><span style="color:var(--text-2)"><span class="hit">2026-10-12 青岛-01</span>.jpg</span><span style="color:var(--text-2)">会议记录<span class="hit">_</span>1.docx</span></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">分组标题</div><div class="when">列表里每组上方的小标题。</div><code>.group-label</code><div class="winui">WinUI：<code>PaneGroupLabel</code></div></div>
+      <div class="demo"><div class="group-label" style="padding:0">最近使用</div></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">词块</div><div class="when">分词窗口里拆开的一块文字。点一下选中 / 取消，选中用主题色淡底 + 描边；标点不带底；网址、邮箱、电话、数字整块，前面带小图标。</div><code>&lt;pane-wordchip kind="word | punct | link | mail | phone | num" selected focus&gt;</code><div class="winui">WinUI：<code>Views/Controls/WordChip</code></div></div>
+      <div class="demo"><div class="words" id="demo-words"><pane-wordchip>电话</pane-wordchip><pane-wordchip kind="phone" selected>138 0013 8000</pane-wordchip><pane-wordchip kind="punct">，</pane-wordchip><pane-wordchip>邮编</pane-wordchip><pane-wordchip kind="num" focus>201203</pane-wordchip></div><span class="demo-cap">点一下切换</span></div>
+    </div>
+  </section>
+
+  <!-- ================= 浮层 ================= -->
+  <section class="grp glass" id="overlays">
+    <h2>浮层</h2>
+    <p>都是玻璃，出现用 spring 轻微回弹，消失用 smooth 快速淡出。Pane 不用下拉框、菜单和对话框：几选一用分段，更多选项就地展开（启动器的 Ctrl+K 操作列表、批量重命名的「预设」），要确认的事就地点两次。</p>
+    <div class="comp">
+      <div class="meta"><div class="n">提示气泡</div><div class="when">图标按钮的说明。元素写 title，ui/tooltip.js 自动换成玻璃气泡（首次悬停等 450 ms）。</div><code>[title] → .pane-tip</code><div class="winui">WinUI：<code>Themes/Controls.xaml</code> 的隐式 ToolTip 样式（底近乎不透明，出现用系统淡入）</div></div>
+      <div class="demo"><div class="stage"><div class="pane-tip glass static">总在最前</div><pane-button variant="window" icon="info">鼠标停一下看提示</pane-button></div></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">轻提示</div><div class="when">操作完成的一句话（已复制、已重命名 12 个），1.8 秒后淡出。</div><code>玻璃胶囊，页面自己定位</code><div class="winui">WinUI：App.Notify 的屏幕中间提示</div></div>
+      <div class="demo"><div class="stage"><div class="toast-demo glass" style="position:relative">已重命名 12 个</div></div></div>
+    </div>
+  </section>
+
+  <section class="grp glass" id="rows">
+    <h2>设置分组与设置行</h2>
+    <p>设置页、引导页里「一组圆角底板，里面一行一行」的写法。分组有标题和说明；设置行左边标题 + 说明、右边控件；列表行用在常用文件、网页搜索、手势这类可增删的列表。</p>
+    <div class="comp">
+      <div class="meta"><div class="n">分组 / 设置行 / 列表行</div><div class="when">控件直接写在行里，排在行尾。<code>sub</code> 是缩进的从属行，<code>disabled</code> 让文字变淡；分组加 <code>drop</code> 能拖文件进来。模板字符串里拼的页面用 <code>Pane.rows.row()</code> / <code>Pane.rows.group()</code>。</div><code>&lt;pane-group&gt; · &lt;pane-row&gt; · &lt;pane-list-row&gt;</code><div class="winui">WinUI：<code>SettingsView.Layout.cs</code> 的 <code>Group</code> / <code>Row</code> / <code>ListRow</code></div></div>
+      <div class="demo" style="flex:1;display:block">
+        <pane-group title-key="Settings_Appearance" note="说明写在分组下面，用提示色。">
+          <pane-row label="开机时启动 Pane" desc="登录 Windows 后在后台启动"><pane-switch checked label="开机时启动 Pane"></pane-switch></pane-row>
+          <pane-row label="动效" desc="「减弱」会去掉回弹，缩短过渡"><pane-seg value="normal"><option value="normal">标准</option><option value="reduced">减弱</option></pane-seg></pane-row>
+          <pane-row sub label="从属行" desc="缩进，跟在上一行后面"><pane-switch label="从属行"></pane-switch></pane-row>
+          <pane-list-row icon="folder" label="下载" sub="D:\下载" mono><pane-button variant="icon" icon="close">移除</pane-button></pane-list-row>
+        </pane-group>
+      </div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">内容切换</div><div class="when">分段、开关或选项一变，下面那几行由另一组顶替（AI 服务方式、翻译服务、更新源…）。旧的淡出、新的逐行错开淡入，容器高度平滑过渡，下面的内容跟着让位；切到一半再切从当前这一帧接着交接；动效「关闭」时直接换。时长 <code>--dur-normal</code>、曲线 <code>--ease-smooth</code>。</div><code>&lt;div class="swap" data-swap="名字"&gt; · Pane.swap(滚动容器, 名字, 重建)</code><div class="winui">WinUI：<code>SettingsView.Layout.cs</code> 的 <code>Swap</code> / <code>SwapGroups</code>，分段用 <code>Seg(…, swap: 名字)</code></div></div>
+      <div class="demo" style="flex:1;display:block" id="demo-swap"></div>
+    </div>
+  </section>
+
+  <section class="grp glass" id="notices">
+    <h2>更新提示</h2>
+    <p>新版本下载好、更新到新版以后，在呼出的面板最上面提一句；关于页里按分组列出更新内容（062）。</p>
+    <div class="comp">
+      <div class="meta"><div class="n">提示条</div><div class="when">启动器、剪贴板面板的最上面（搜索框上方）。只能用鼠标点，Enter 照旧给列表。两种内容：已下载好（重启更新 / 忽略）、更新后（查看 / ×）。</div><code>&lt;pane-notice&gt;</code><div class="winui">WinUI：<code>Views/Controls/NoticeStrip</code></div></div>
+      <div class="demo"><div class="stage" style="flex:1;flex-direction:column;align-items:stretch">
+        <div class="glass" style="position:relative;border-radius:var(--radius-item);overflow:hidden"><pane-notice class="demo-notice" data-kind="ready"></pane-notice></div>
+        <div class="glass" style="position:relative;border-radius:var(--radius-item);overflow:hidden"><pane-notice class="demo-notice" data-kind="updated"></pane-notice></div>
+      </div></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">更新说明</div><div class="when">按 新增 / 改进 / 修复 分组，小标题带图标，条目前一个圆点。关于页「更新内容」和「更新日志」共用；多出来的收成「还有 N 条」（limit），点了发 more。</div><code>&lt;pane-notes&gt;：el.notes = { items: [{ kind, text }] }、el.limit</code><div class="winui">WinUI：SettingsView.About.cs 的 NotesBlock / NoteLine</div></div>
+      <div class="demo" style="flex-direction:column;align-items:stretch"><pane-notes id="demo-notes"></pane-notes></div>
+    </div>
+  </section>
+
+  <!-- ================= 容器 ================= -->
+  <section class="grp glass" id="frames">
+    <h2>容器</h2>
+    <p>面板、窗口都是同一种玻璃：模糊 + 亮度层 + 着色层 + 高光边 + 柔和阴影。</p>
+    <div class="comp">
+      <div class="meta"><div class="n">玻璃面板</div><div class="when">启动器、剪贴板、超级面板等呼出式面板。出现缩放 + 淡入。</div><code>.glass · .panel[data-open]</code><div class="winui">WinUI：<code>Hosting/GlassPanel</code>（玻璃在 Visual 窗口，内容在 Input 窗口）</div></div>
+      <div class="demo"><div class="stage"><div class="glass-demo glass">玻璃面板</div></div></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">窗口头和底</div><div class="when">二级窗口（文件、翻译、AI 对话、批量重命名）。头 56：左边标出窗口种类，右边窗口按钮；底 38：说明和小控件。</div><code>&lt;pane-window&gt;</code><div class="winui">WinUI：FilesView / TranslateView / ChatView 的头部和底部</div></div>
+      <div class="demo"><div class="stage" style="flex:1"><pane-window class="win-demo" icon="folder" title="文件" source="来自启动器" style="position:relative;width:100%;height:160px">
+        <pane-button slot="head" variant="window" icon="pin" label-key="Common_AlwaysOnTop" pressed="false"></pane-button>
+        <div slot="body"></div>
+        <div slot="foot"><span>共 9 个</span><span class="grow"></span><pane-hints><pane-hint keys="Ctrl+W" label-key="Common_Close"></pane-hint></pane-hints></div>
+      </pane-window></div></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">窗口操作行</div><div class="when">二级窗口里紧挨着底部的一行：左边摘要或预览，右边次要动作 + 一个主按钮，主按钮上带快捷键。批量重命名、分词。</div><code>&lt;pane-window&gt; 的 slot="actions"</code><div class="winui">WinUI：RenameView 底部那一行（Grid + <code>PanePrimaryButton</code>）</div></div>
+      <div class="demo"><div class="stage" style="flex:1"><pane-window class="win-demo" icon="pencil" title-key="Common_Rename" no-close style="position:relative;width:100%;height:150px">
+        <div slot="body"></div>
+        <div slot="actions"><span>重命名 12 个 · 不变 3 个</span><span class="grow"></span><pane-button variant="chip" icon="bookmark" label-key="Rename_SaveAsPreset"></pane-button><pane-button variant="primary" keys="Ctrl+Enter" label-key="Common_RenameAction"></pane-button></div>
+      </pane-window></div></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">能力卡片</div><div class="when">设置 →「能力」页：一块能力一张卡，两列。开关在右上；下面一句话说明、和别的能力搭配的用法（0～2 行），出错或要重启时加一行状态。停用时图标块和名字变淡。</div><code>&lt;div class="caps"&gt;&lt;pane-cap icon name desc mod on&gt;&lt;p class="cap-line (warn)" data-icon&gt;</code><div class="winui">WinUI：SettingsView.Modules.cs 的 CapCard / CapLine</div></div>
+      <div class="demo"><div class="stage" style="flex:1"><div class="caps" style="width:100%;margin:0">
+        <pane-cap icon="clipboard" name="剪贴板" desc="记下复制过的文字、图片和文件，随时找回来再粘贴。" on><p class="cap-line" data-icon="link">和 AI 一起用：翻译、总结某一条</p></pane-cap>
+        <pane-cap icon="gesture" name="鼠标手势" desc="按住右键画方向，执行快捷键、窗口操作等动作。"><p class="cap-line warn" data-icon="warn">鼠标钩子启动失败</p></pane-cap>
+      </div></div></div>
+    </div>
+  </section>
+</div>
+
+<script src="icons/lucide.js"></script>
+<script>
+(() => {
+  "use strict";
+  const L = window.LUCIDE || {};
+  const $ = (s, r = document) => r.querySelector(s);
+  document.querySelectorAll("[data-i]").forEach((el) => (el.innerHTML = L[el.dataset.i] || ""));
+
+  // 令牌：颜色
+  const COLORS = [["--text-1", "正文"], ["--text-2", "次要"], ["--text-3", "提示"], ["--stroke", "线"], ["--fill-hover", "悬停底"], ["--fill-selected", "选中底"],
+    ["--fill-control", "控件底"], ["--fill-match", "命中底"], ["--accent", "主题色"], ["--danger", "出错"], ["--success", "成功"], ["--warning", "留意"]];
+  $("#colors").innerHTML = COLORS.map(([v, n]) => `<div class="sw"><i style="background:var(${v})"></i>${n}<small>${v}</small></div>`).join("");
+  const TYPES = [["--text-xs", "提示、标签、键帽 11"], ["--text-sm", "次要文字、按钮 12"], ["--text-md", "正文 14"], ["--text-lg", "小标题 16"],
+    ["--text-search", "启动器搜索框 20"], ["--text-title", "标题 20"], ["--text-hero", "大标题 26"]];
+  $("#types").innerHTML = TYPES.map(([v, n]) => `<div class="type-row"><code>${v}</code><span style="font-size:var(${v});${v.includes("title") || v.includes("hero") ? "font-family:var(--font-display);font-weight:600" : ""}">${n}</span></div>`).join("");
+  $("#heights").innerHTML = [["--control-xs", "24"], ["--control-sm", "28"], ["--control-md", "32"], ["--control-lg", "40"]]
+    .map(([v, n]) => `<div class="hbar"><i style="height:var(${v})"></i><code>${v} · ${n}</code></div>`).join("");
+  $("#radii").innerHTML = [["--radius-panel", "面板"], ["--radius-item", "列表项"], ["--radius-control", "控件"], ["--radius-chip", "胶囊"]]
+    .map(([v, n]) => `<div class="sw"><i style="border-radius:var(${v});${v === "--radius-chip" ? "height:28px" : ""}"></i>${n}<small>${v}</small></div>`).join("");
+  $("#motions").innerHTML = [["--dur-fast", "--ease-smooth", "fast 120 · smooth"], ["--dur-normal", "--ease-glide", "normal 220 · glide"], ["--dur-slow", "--ease-spring", "slow 360 · spring"]]
+    .map(([d, e, n]) => `<div class="hbar"><div class="track"><i style="transition:transform var(${d}) var(${e})"></i></div><code>${n}</code></div>`).join("");
+  $("#motions").addEventListener("click", () => document.querySelectorAll(".track").forEach((t) => t.classList.toggle("go")));
+
+  // 分段、标签式开关、开关
+  function makeHl(c, cls = "sel-hl") { const h = document.createElement("div"); h.className = cls; h.style.opacity = "0"; c.prepend(h); return h; }
+  function moveHl(h, el) {
+    if (!el) { h.style.opacity = "0"; return; }
+    const was = h.style.opacity === "0"; if (was) h.classList.add("no-anim");
+    h.style.width = el.offsetWidth + "px"; h.style.height = el.offsetHeight + "px"; h.style.transform = `translate(${el.offsetLeft}px, ${el.offsetTop}px)`;
+    if (was) { void h.offsetWidth; h.classList.remove("no-anim"); } h.style.opacity = "1";
+  }
+  document.querySelectorAll("[data-seg]").forEach((s) => {
+    const hl = makeHl(s); const sync = () => moveHl(hl, s.querySelector('[aria-pressed="true"]'));
+    requestAnimationFrame(sync);
+    s.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; s.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === b)); sync(); });
+  });
+  document.querySelectorAll("[data-tog]").forEach((b) => b.addEventListener("click", () => b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true")));
+  document.querySelectorAll("button.switch:not(:disabled)").forEach((b) => b.addEventListener("click", () => b.setAttribute("aria-checked", b.getAttribute("aria-checked") !== "true")));
+  document.querySelectorAll(".wbtn[aria-pressed]").forEach((b) => b.addEventListener("click", () => b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true")));
+  $("#demo-tagpicks").addEventListener("click", (e) => { const b = e.target.closest("pane-swatch"); if (b) document.querySelectorAll("#demo-tagpicks pane-swatch").forEach((x) => x.toggleAttribute("pressed", x === b)); });
+  $("#demo-swatches").addEventListener("click", (e) => { const b = e.target.closest("pane-swatch"); if (b) document.querySelectorAll("#demo-swatches pane-swatch").forEach((x) => x.toggleAttribute("pressed", x === b)); });
+  document.querySelectorAll(".chipc").forEach((b) => b.addEventListener("click", () => {
+    if (b.classList.contains("vendor")) b.parentElement.querySelectorAll(".chipc").forEach((x) => x.setAttribute("aria-pressed", x === b));
+    else b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true");
+  }));
+
+  // 更新说明（演示数据：照 0.1.501 的说明）
+  const notes = $("#demo-notes");
+  notes.notes = { items: [
+    { kind: "new", text: "用关键字搜网页时（如「g 天气」），搜索框左边显示对应站点的图标。" },
+    { kind: "new", text: "网页搜索可以记住搜过的词，选中按 Shift+Delete 或点 × 删除。" },
+    { kind: "new", text: "「最近使用」里的应用可以按 Ctrl+K 或右键选择「从最近使用中移除」。" },
+    { kind: "improved", text: "启动器可以调宽度和显示的应用、文件数量。" },
+    { kind: "fixed", text: "安装或更新完成后，Pane 改由资源管理器启动。" }] };
+  notes.limit = 3;
+  notes.addEventListener("more", () => (notes.limit = Infinity));
+
+  // 列表：选中 + 悬停
+  const list = $("#demo-list");
+  const items = [["folder", "报价模板", "文件夹"], ["doc", "客户报价汇总.docx", "昨天"], ["image", "报价截图.png", "10 月 27 日"], ["terminal", "在终端里运行", "Enter"]];
+  list.innerHTML = items.map(([i, t, m]) => `<div class="li">${`<svg viewBox="0 0 24 24">${L[i] || ""}</svg>`}<span class="grow">${t}</span><span class="demo-cap">${m}</span></div>`).join("");
+  const hov = makeHl(list, "hover-hl"), sel = makeHl(list);
+  let idx = 0; requestAnimationFrame(() => moveHl(sel, list.querySelectorAll(".li")[idx]));
+  list.addEventListener("pointermove", (e) => { const el = e.target.closest(".li"); if (el) moveHl(hov, el); });
+  list.addEventListener("pointerleave", () => moveHl(hov, null));
+  list.addEventListener("click", (e) => { const el = e.target.closest(".li"); if (!el) return; idx = [...list.querySelectorAll(".li")].indexOf(el); moveHl(sel, el); });
+  list.addEventListener("keydown", (e) => { const n = items.length; if (e.key === "ArrowDown") idx = (idx + 1) % n; else if (e.key === "ArrowUp") idx = (idx + n - 1) % n; else return; e.preventDefault(); moveHl(sel, list.querySelectorAll(".li")[idx]); });
+
+  // 词块
+  $("#demo-words").addEventListener("click", (e) => { const c = e.target.closest("pane-wordchip"); if (c) c.toggleAttribute("selected"); });
+
+  // 内容切换：分段一换，下面几行由另一组顶替（Pane.swap，ui/swap.js）
+  const swapDemo = $("#demo-swap");
+  let swapWay = "cloud";
+  const swapRows = () => swapWay === "cloud"
+    ? '<pane-row label="可用 1,150 点" desc="本月赠送 150 点"><pane-button>充值</pane-button></pane-row>'
+    : '<pane-row label="服务商" desc="地址和模型已预先填好"></pane-row><pane-row label="API Key" desc="保存后只显示开头和结尾"></pane-row><pane-row label="模型" desc="填写服务商提供的模型 Id"></pane-row>';
+  const swapBuild = () => {
+    swapDemo.innerHTML = `<pane-group title="服务"><pane-row label="服务方式"><pane-seg value="${swapWay}"><option value="cloud">Pane 云 AI</option><option value="custom">自定义接口</option></pane-seg></pane-row>` +
+      `<div class="swap" data-swap="demo">${swapRows()}</div><pane-row label="思考程度"></pane-row></pane-group>`;
+  };
+  swapBuild();
+  swapDemo.addEventListener("change", (e) => {
+    swapWay = e.detail.value;
+    // 只换被顶替的那一块（整页重建的页面直接传重建函数）
+    Pane.swap(swapDemo, "demo", () => { swapDemo.querySelector('[data-swap="demo"]').outerHTML = `<div class="swap" data-swap="demo">${swapRows()}</div>`; });
+  });
+
+  // 展开行
+  const more = $("#demo-more .more-row");
+  more.addEventListener("click", () => {
+    const open = more.getAttribute("aria-expanded") !== "true";
+    more.setAttribute("aria-expanded", open);
+    more.querySelector("span").textContent = open ? "收起" : "还有 5 条";
+  });
+
+  // 页码点：点了就翻过去
+  $("#demo-pager").addEventListener("pick", (e) => { e.currentTarget.index = e.detail.index; });
+
+  // 放置区：悬停或真的拖着文件经过时进入放置状态
+  const drop = $("#demo-drop");
+  const over = (on) => drop.classList.toggle("over", on);
+  drop.addEventListener("pointerenter", () => over(true));
+  drop.addEventListener("pointerleave", () => over(false));
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); over(true); });
+  drop.addEventListener("dragleave", () => over(false));
+  drop.addEventListener("drop", (e) => { e.preventDefault(); over(false); });
+
+  // 提示条：两种内容（演示数据）
+  document.querySelectorAll(".demo-notice").forEach((n) => (n.notice = n.dataset.kind === "ready"
+    ? { kind: "ready", version: "0.1.380", detail: "新增 3 项、修复 2 项" }
+    : { kind: "updated", version: "0.1.380", detail: "设置 → 关于里能看到每个版本的更新内容" }));
+
+  // 主题
+  const root = document.documentElement;
+  document.querySelectorAll("[data-theme-set]").forEach((b) => b.addEventListener("click", () => {
+    root.dataset.theme = root.dataset.theme === b.dataset.themeSet ? "auto" : b.dataset.themeSet;
+    document.querySelectorAll("[data-theme-set]").forEach((x) => x.setAttribute("aria-pressed", root.dataset.theme === x.dataset.themeSet));
+  }));
+  // 网址参数 ?theme=light / dark：截图用，直接切到那个主题（原来没有这个参数）
+  const want = new URLSearchParams(location.search).get("theme");
+  if (want === "light" || want === "dark") document.querySelector(`[data-theme-set="${want}"]`)?.click();
+})();
+</script>
+<script src="page-scroll.js"></script>
+</body>
+</html>

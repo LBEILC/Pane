@@ -1,5 +1,6 @@
 // 设置「数据」分区和服务之间的接口（设计负责人定义，2026-11-08；082 / 083 由工程实现）。
-// 规则见 docs/design.md「数据分区」。数据目录 = %APPDATA%\Pane；「大文件」= 剪贴板图片（以后加截图、备忘录附件），位置可以改。
+// 规则见 docs/design.md「数据分区」。数据目录 = %APPDATA%\Pane；「大文件」= 剪贴板图片（以后加截图），位置可以改。
+// 备忘录 2026-12-10 起单独选位置（198，见下面的 IMemoLocation），不再跟随大文件位置；MoveLargeFilesAsync 不再搬备忘录。
 namespace Pane.Contracts;
 
 /// <summary>存储占用的分类。</summary>
@@ -15,7 +16,7 @@ public enum StorageCategory
     Cache,
     /// <summary>logs 文件夹；可清空</summary>
     Logs,
-    /// <summary>备忘录的 .md 文件和索引（2026-11-25，123）；备忘录能力停用时不列</summary>
+    /// <summary>备忘录的 .md 文件和索引（2026-11-25，123）；Folder = 当前备忘录文件夹（198）；备忘录能力停用时不列</summary>
     Memo,
 }
 
@@ -64,6 +65,45 @@ public interface IDataStorage
 
     /// <summary>占用、大文件位置有变化（搬完、清完、新存了图片不用通知）。可能在后台线程触发。</summary>
     event EventHandler? Changed;
+}
+
+// ---------------- 备忘录位置（198，设计定义 2026-12-10；工程实现）----------------
+// 备忘录不再跟随大文件位置，单独选文件夹（放进同步盘、笔记库）。实现 IDataStorage 的同一个对象也实现它，界面用 `Data as IMemoLocation` 取；
+// 没实现时设置页按老样子只显示路径。位置变了发 IDataStorage.Changed。设置存在 StorageSettings.MemoDirectory（null = 默认）。
+
+/// <summary>备忘录文件夹的状态。</summary>
+/// <param name="Path">正在使用的文件夹（完整路径）；备忘录的 .md 直接放在这里。</param>
+/// <param name="IsDefault">是不是默认文件夹（&lt;数据目录&gt;\备忘录）。</param>
+/// <param name="Configured">用户选的文件夹；没改过就是 null。</param>
+/// <param name="Unavailable">用户选的文件夹现在不可用，正在用默认文件夹代替（Path 是默认文件夹）。</param>
+public sealed record MemoLocation(string Path, bool IsDefault, string? Configured, bool Unavailable);
+
+/// <summary>选好文件夹、还没搬之前的检查结果。</summary>
+/// <param name="Problem">不能用的原因（给用户看的一句话）；能用时为 null。</param>
+/// <param name="MarkdownFiles">文件夹顶层已有的 .md 文件数（不算 Pane 自己索引里的）；大于 0 时界面先确认，搬完后这些文件也会出现在备忘录中。</param>
+public sealed record MemoFolderCheck(string? Problem, int MarkdownFiles);
+
+public interface IMemoLocation
+{
+    /// <summary>当前备忘录位置。</summary>
+    MemoLocation Memo { get; }
+
+    /// <summary>
+    /// 只检查、不改任何东西。不能用的情况：不是本机固定磁盘、写不进、在 Pane 安装目录或系统目录里、是数据目录本身或在剪贴板图片的文件夹里。
+    /// 选的就是默认文件夹时不算问题（搬迁时当恢复默认）。
+    /// </summary>
+    Task<MemoFolderCheck> CheckMemoFolderAsync(string folder, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 把备忘录搬到 folder（null 或等于默认文件夹 = 恢复默认）。同 MoveLargeFilesAsync：先复制、逐个核对（大小 + 哈希），全部成功才切换、写设置、删旧文件；
+    /// 任何一步失败都留在原处、清掉复制了一半的文件，抛 DataStorageException。progress 报 0～1。
+    /// 目标已有的 .md 搬完后读进来（同外部新加的文件）；目标已有 Pane 索引时按 id 合并，同 id 取修改时间新的，旧的放进回收站。
+    /// 搬的过程中新存的备忘录不能丢。搬完 INoteStore 切到新文件夹并发 Changed。
+    /// </summary>
+    Task MoveMemoAsync(string? folder, IProgress<double>? progress, CancellationToken cancellationToken);
+
+    /// <summary>Unavailable 时，用户点「重新使用」：选的文件夹又能用了，把默认文件夹里临时存的合并过去（规则同上），再切回。</summary>
+    Task ReuseMemoAsync(IProgress<double>? progress, CancellationToken cancellationToken);
 }
 
 // ---------------- 导入导出（083）----------------

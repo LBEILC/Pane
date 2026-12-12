@@ -29,6 +29,6 @@ static partial class Program
             }
             Console.WriteLine($"PASS mirror export assertions={checks}; realData=0; systemClipboard=0");
         }
-        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        finally { TestTemp.Delete(root, "Pane-mirror-export-"); }
     }
 }

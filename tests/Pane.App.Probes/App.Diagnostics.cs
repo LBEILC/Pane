@@ -13,6 +13,50 @@ public sealed partial class App
         for(int i=0;i<count;i++)TrackSettingsChildren(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(element,i));
     }
     int settingsUnloaded;
+    readonly List<(string Kind, WeakReference Reference)> trackedRows = [];
+
+    void TrackClipboardRows()
+    {
+        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        void Track(string kind, object value)
+        {
+            if (seen.Add(value)) trackedRows.Add((kind, new WeakReference(value)));
+        }
+        void Walk(Microsoft.UI.Xaml.DependencyObject element)
+        {
+            if (element is Microsoft.UI.Xaml.FrameworkElement { DataContext: Views.Clipboard.ClipRow row })
+            {
+                Track("row", row);
+                if (element is Microsoft.UI.Xaml.Controls.ContentPresenter) Track("presenter", element);
+                if (Microsoft.UI.Xaml.Markup.XamlBindingHelper.GetDataTemplateComponent(element) is { } binding)
+                    Track("binding", binding);
+                if (element is Microsoft.UI.Xaml.Controls.Image { Source: { } image }) Track("image", image);
+            }
+            int count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(element);
+            for (int i = 0; i < count; i++) Walk(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(element, i));
+        }
+        Walk((ClipboardView)panels["clipboard"].View);
+    }
+
+    async Task MemoryAfterGc()
+    {
+        string Read(string stage)
+        {
+            var gc = GC.GetGCMemoryInfo();
+            var native = NativeHeapProbe.Read();
+            var alive = string.Join(";", trackedRows.GroupBy(r => r.Kind)
+                .Select(group => $"{group.Key}={group.Count(r => r.Reference.IsAlive)}/{group.Count()}"));
+            return $"{stage}:managed={GC.GetTotalMemory(false)};gcCommitted={gc.TotalCommittedBytes};heap={gc.HeapSizeBytes};nativeBusy={native.Busy};nativeCommitted={native.Committed};gen2={GC.CollectionCount(2)};{alive}";
+        }
+        var before = Read("before");
+        GC.Collect(2, GCCollectionMode.Forced, true);
+        await Task.Delay(500);   // 让 XAML 在界面线程上处理终结器排进来的释放
+        GC.Collect(2, GCCollectionMode.Forced, true);
+        await Task.Delay(500);
+        var after = Read("after");
+        trackedRows.Clear();
+        File.WriteAllText(output + ".memory-gc-result", before + "\n" + after);
+    }
     int MemoryStartupLevel(){
         if(!controlsEnabled||Environment.GetEnvironmentVariable("PANE_OBSERVE")!="1")return 6;
         var text=Environment.GetEnvironmentVariable("PANE_MEMORY_STARTUP_LEVEL");
@@ -64,7 +108,46 @@ public sealed partial class App
         }catch(Exception e){File.WriteAllText(output+".error",e.ToString());}
         finally{WakeFrames();}
     }
+    Native.SubclassProc? exitProbeProc;
+    void PreparePanelExitProbe(bool replayClose)
+    {
+        Diagnostics.SetupProbe.RequireHiddenDesktop();
+        if(!demo || shell!=null || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PANE_INSTANCE")))
+            throw new InvalidOperationException("退出探针需要隔离的演示实例");
+        var entering=panels["launcher"];
+        var leaving=settings!;
+        var hidden=panels["clipboard"];
+        // 首次显示已经完成。延长过渡，让另一个进程有时间经过真实的 --exit 握手。
+        entering.HideImmediately();
+        Glass.Apply(Glass.Current with { MotionSpeed=20 });
+        entering.Show(activate:false);
+        leaving.Hide();
+        cancellation.Token.Register(() => {
+            string states=$"enter={entering.Shown&&!entering.Settled};fade={!leaving.Shown&&!leaving.Settled&&Native.IsWindowVisible(leaving.Input)};hidden={!hidden.Shown&&!Native.IsWindowVisible(hidden.Input)}";
+            if(replayClose){
+                SendMessageW(leaving.Input,0x10,0,0);
+                states+=$";closed={!Native.IsWindowVisible(leaving.Input)&&!Native.IsWindowVisible(leaving.Visual)}";
+            }
+            File.WriteAllText(output+".exit-states",states);
+        });
+
+        exitProbeProc=(hwnd,msg,w,l,id,data)=>{
+            if(closing && msg is 2 or 0x82){
+                File.AppendAllText(output+".exit-messages",$"{msg:X4}\n");
+                // 用真实的销毁消息定位重入时机；常规退出的对照组只记录。
+                if(msg==2 && replayClose) SendMessageW(hwnd,0x10,0,0);
+                if(msg==0x82) Native.RemoveWindowSubclass(hwnd,exitProbeProc!,id);
+            }
+            return Native.DefSubclassProc(hwnd,msg,w,l);
+        };
+        if(!Native.SetWindowSubclass(entering.Input,exitProbeProc,1,0))
+            throw new InvalidOperationException("无法观察面板销毁消息");
+        Ack("exit-armed");
+    }
     bool DiagnosticCommand(){
+        if(demo && Take("arm-panel-exit",out var replay)){PreparePanelExitProbe(replay=="close");return true;}
+        if(Take("peek-probe",out _)){_ = TaskbarPeekProbe();return true;}
+        if(Take("app-library-blur-probe",out var receiver)){_ = AppLibraryBlurProbe(receiver);return true;}
         if(Take("recent-drag-probe",out _)){_ = RecentDragProbe();return true;}
         if(Take("panelkeys-probe",out _)){_ = PanelKeysProbe();return true;}
         if(Take("panelkeys-end",out _)){PanelKeys?.End();File.WriteAllText(output+".panelkeys-end-result",$"panelkeys={(Pane.Services.PanelKeyRouter.HookInstalled?1:0)}");return true;}
@@ -87,6 +170,9 @@ public sealed partial class App
             File.WriteAllText(output+".memory-managed-result",managed.ToString(System.Globalization.CultureInfo.InvariantCulture));
             File.WriteAllText(output+".memory-heaps-result",$"{{\"ManagedBytes\":{managed},\"GcCommittedBytesAtLastCollection\":{gc.TotalCommittedBytes},\"NativeBusyBytes\":{native.Busy},\"NativeRegionCommittedBytes\":{native.Committed},\"HeapErrors\":{native.Errors},\"HeapCount\":{native.Count}}}");return true;
         }
+        // 剪贴板反复呼出（2.0 性能修复）：打开时登记行数据和行容器的弱引用，收起后 memory-gc 强制回收再数还活着几个
+        if(Take("clip-track",out _)){TrackClipboardRows();Ack("clip-tracked");return true;}
+        if(Take("memory-gc",out _)){_ = MemoryAfterGc();return true;}
         if(Take("super-test",out _)){_ = SuperProbe();return true;}
         if(Take("settings-section",out var section)){SelectSettingsSection(int.Parse(section));pendingAck="section-shown";return true;}
         if(Take("hotkeys-suspend",out var suspend)){SetHotkeysSuspended(bool.Parse(suspend));Ack("hotkeys-requested");return true;}
@@ -167,8 +253,51 @@ public sealed partial class App
                 Command(command,panel.Input);await Task.Delay(20);Command(command,panel.Input);await Task.Delay(20);
                 Command(command,panel.Input);await Settled(panel,false);
             }
+            var launcher=panels["launcher"];
+            int samples=0;
+            foreach(bool blur in new[]{false,true})
+            {
+                launcher.Show(activate:false);
+                await Settled(launcher,true);
+                launcher.Hide();
+                for (int frame=0;!launcher.Settled && frame<200;frame++)
+                {
+                    Check(!Native.IsWindowVisible(launcher.Input) || Native.IsWindowVisible(launcher.Visual),"文字仍可见时玻璃窗口必须可见");
+                    samples++;
+                    if (blur && frame==0)
+                    {
+                        SendMessageW(launcher.Input,6,0,0);
+                        Check(!Native.IsWindowVisible(launcher.Input) && !Native.IsWindowVisible(launcher.Visual),"失焦消息返回前一起收起");
+                    }
+                    await Task.Delay(8);
+                }
+                await Settled(launcher,false);
+                Check(!Native.IsWindowVisible(launcher.Input) && !Native.IsWindowVisible(launcher.Visual) &&
+                    launcher.WindowDiagnostics().Contains(";contentOpacity=0;"),"两个窗口都已隐藏，内容基础透明度为零");
+            }
+            launcher.Show(activate:false);
+            await Settled(launcher,true);
+            int blurSamples=0;
+            launcher.SimulateNonDemoBlur=true;
+            try
+            {
+                SendMessageW(launcher.Input,6,0,0);
+                Check(!launcher.Settled && !launcher.Shown && Native.IsWindowVisible(launcher.Input) && Native.IsWindowVisible(launcher.Visual),
+                    "显示中失焦应播放收起过渡而不是瞬时隐藏");
+                for (int frame=0;!launcher.Settled && frame<200;frame++)
+                {
+                    Check(!Native.IsWindowVisible(launcher.Input) || Native.IsWindowVisible(launcher.Visual),"显示中失焦收起时文字仍可见则玻璃窗口必须可见");
+                    blurSamples++;
+                    await Task.Delay(8);
+                }
+            }
+            finally { launcher.SimulateNonDemoBlur=false; }
+            await Settled(launcher,false);
+            Check(blurSamples>1,"显示中失焦应采样到多帧收起过渡");
+            Check(!Native.IsWindowVisible(launcher.Input) && !Native.IsWindowVisible(launcher.Visual) &&
+                launcher.WindowDiagnostics().Contains(";contentOpacity=0;"),"显示中失焦结束后两个窗口都已隐藏且内容基础透明度为零");
             Check(Pane.Hosting.ShellHotkeyBindings.Command(3)=="hotkey-clipboard"&&Pane.Hosting.ShellHotkeyBindings.Command(99)==null,"热键编号映射");
-            File.WriteAllText(output+".hotkey-result",$"PASS hotkey assertions={checks}; realHotkeys=0; input=0; clipboard=0; finalOpacity=0");
+            File.WriteAllText(output+".hotkey-result",$"PASS hotkey assertions={checks}; realHotkeys=0; input=0; clipboard=0; hideSamples={samples}; blurSamples={blurSamples}; finalOpacity=0");
         }catch(Exception e){File.WriteAllText(output+".error",e.ToString());}
     }
     async Task FontsProbe(){

@@ -45,11 +45,11 @@ internal sealed partial class UpdateService
         return matches[0].Groups[1].Value.ToLowerInvariant();
     }
 
-    async Task FetchPatchFile(PatchAsset file, string hash, string destination, bool progress, CancellationToken token)
+    async Task FetchPatchFile(PatchAsset file, string hash, string destination, bool progress, CancellationToken token, bool usePack)
     {
         if (cloudFiles != null)
         {
-            await FetchCloud(file, hash, destination, progress, token).ConfigureAwait(false);
+            await FetchCloud(file, hash, destination, progress, token, usePack).ConfigureAwait(false);
             return;
         }
         using var response = await GetAsync(file.Url, token).ConfigureAwait(false);
@@ -74,7 +74,7 @@ internal sealed partial class UpdateService
         new PayloadPatch.Stamp(file.Size, hash).Verify(destination);
     }
 
-    async Task PrepareIncremental(IncrementalAssets assets, string checksums, CancellationToken token)
+    async Task PrepareIncremental(IncrementalAssets assets, string checksums, CancellationToken token, bool usePack = false)
     {
         var id = Guid.NewGuid();
         string work = Path.Combine(directory, "patch-" + id.ToString("N"));
@@ -83,8 +83,8 @@ internal sealed partial class UpdateService
         {
             string manifest = Path.Combine(work, "manifest.json"), patch = Path.Combine(work, "patch.zip");
             string manifestHash = Checksum(checksums, assets.Manifest.Name);
-            await FetchPatchFile(assets.Manifest, manifestHash, manifest, false, token).ConfigureAwait(false);
-            await FetchPatchFile(assets.Patch, Checksum(checksums, assets.Patch.Name), patch, true, token).ConfigureAwait(false);
+            await FetchPatchFile(assets.Manifest, manifestHash, manifest, false, token, usePack).ConfigureAwait(false);
+            await FetchPatchFile(assets.Patch, Checksum(checksums, assets.Patch.Name), patch, true, token, usePack).ConfigureAwait(false);
             string payload = Path.Combine(work, "payload");
             PayloadPatch.Apply(baseline, patch, File.ReadAllBytes(manifest), CurrentVersion, Latest!.Version, payload, token);
             string helper = Path.Combine(payload, "Pane.Maintenance.exe");

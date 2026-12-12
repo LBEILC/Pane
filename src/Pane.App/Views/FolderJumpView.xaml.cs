@@ -58,7 +58,7 @@ public sealed partial class FolderJumpView : UserControl, IPanelView
                 group = e.Source;
                 Root.Children.Add(new TextBlock
                 {
-                    Text = e.Source == FolderJumpSource.Explorer ? Strings.FolderJump_Explorer : Strings.FolderJump_Recent, Height = LabelHeight, Padding = new Thickness(10, 8, 10, 0),
+                    Text = GroupTitle(e.Source), Height = LabelHeight, Padding = new Thickness(10, 8, 10, 0),
                     FontFamily = LabelProto.FontFamily, FontSize = LabelProto.FontSize, Foreground = LabelProto.Foreground,
                 });
                 height += LabelHeight;
@@ -72,6 +72,14 @@ public sealed partial class FolderJumpView : UserControl, IPanelView
         highlight.Hide();
         SizeRequested?.Invoke(this, PreferredSize);
     }
+
+    /// <summary>来源分组的小标题；菜单、超级面板文件对话框场景、对话框搜索条共用（199 加了 Arke）。</summary>
+    internal static string GroupTitle(FolderJumpSource source) => source switch
+    {
+        FolderJumpSource.Explorer => Strings.FolderJump_Explorer,
+        FolderJumpSource.Arke => Strings.FolderJump_Arke,
+        _ => Strings.FolderJump_Recent,
+    };
 
     Grid Row(FolderJumpEntry e, int index)
     {

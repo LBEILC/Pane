@@ -15,6 +15,14 @@ PressIdentity fixtureIdentity{L"C:\\fixture.exe",L"Fixture",false,true};
 PolicyGeometry testGeometry(POINT){return fixture;}
 PressIdentity testIdentity(const PolicyGeometry&,bool){return fixtureIdentity;}
 LRESULT nextHook(HHOOK,int,WPARAM,LPARAM){return 0;}
+// 驱动真实钩子入口，系统输入状态和临时修饰键观察均隔离于用户桌面。
+int fakeDown=0,watchCount=0;
+SHORT fixtureKeyState(int vk){return vk==fakeDown?static_cast<SHORT>(0x8000):0;}
+HHOOK fixtureInstall(int kind,HOOKPROC,HMODULE,DWORD){if(kind==WH_KEYBOARD_LL)watchCount++;return reinterpret_cast<HHOOK>(1);}
+BOOL fixtureUnhook(HHOOK){watchCount--;return TRUE;}
+#define GetAsyncKeyState fixtureKeyState
+#define SetWindowsHookExW fixtureInstall
+#define UnhookWindowsHookEx fixtureUnhook
 #define policyGeometry testGeometry
 #define PANE_TEST_IDENTITY
 #define cachedIdentity testIdentity
@@ -81,6 +89,145 @@ void gesture(const char* scenario,int delay,DWORD flags){
  while(PanePoll(&e)){begin+=e.kind==pane::Begin;point+=e.kind==pane::Point;end+=e.kind==pane::End;replay+=e.kind==pane::Replay;}
  check(begin==1&&point==1&&end==1&&replay==0,"fast gesture emits ordered session without click replay");reset();
 }
+#ifndef PANE_BEFORE
+LRESULT sideButton(WPARAM message,int side,DWORD flags=0){
+ MSLLHOOKSTRUCT input{};input.mouseData=static_cast<DWORD>(side<<16);input.flags=flags;
+ return hook(HC_ACTION,message,reinterpret_cast<LPARAM>(&input));
+}
+void taskbarAndTrayCases(){
+ PressPolicy policy;
+ policy.mouseMask=2|8;
+ auto identity=fixtureIdentity;
+ for(auto name:{L"Shell_TrayWnd",L"Shell_SecondaryTrayWnd",L"NotifyIconOverflowWindow",L"TopLevelWindowForOverflowXamlIsland"}){
+  identity.windowClass=name;
+  auto decision=decidePress(policy,fixture,identity);
+  check(decision.enabled==0&&decision.superButton==0&&decision.mouseMask==policy.mouseMask,"taskbar or tray passes gestures and retains mouse bindings");
+ }
+ for(auto name:{L"Progman",L"WorkerW",L"CabinetWClass"}){
+  identity.windowClass=name;
+  auto decision=decidePress(policy,fixture,identity);
+  check(decision.enabled==policy.enabled&&decision.superButton==policy.superButton&&decision.mouseMask==policy.mouseMask,"desktop or Explorer retains press policy");
+ }
+ configure();
+ fixtureIdentity.windowClass=L"TopLevelWindowForOverflowXamlIsland";
+ for(int click=0;click<2;++click){
+  check(raw(WM_RBUTTONDOWN)==0,"tray right down passes");
+  check(raw(WM_RBUTTONUP)==0,"tray right up passes");
+ }
+ Event e{};
+ check(!PanePoll(&e)&&!capture.active,"consecutive tray clicks produce no gesture or replay");
+ fixtureIdentity.windowClass=L"Fixture";
+}
+void mouseCases(){
+ auto policy=[](int mask,int generation){PaneMouseFence(generation,0);PanePressPolicyBegin(0,0,0,1,0,400,0);
+  PanePressMouse(mask,generation);PanePressPolicyCommit();};
+ auto down=[](){return raw(WM_MBUTTONDOWN);};
+ auto up=[](int x=0){return raw(WM_MBUTTONUP,x);};
+ Event e{};
+ auto hit=[&](){return PanePoll(&e)!=0&&e.kind==9&&e.value==2&&PaneMouseCurrent(e.x,e.y);};
+ reset();policy(2,10);
+ check(down()==1&&PaneMouseOwned()&&watchCount==1,"mouse alone owns down while gestures paused");
+ check(up()==1&&hit()&&!PanePoll(&e)&&!PaneMouseOwned()&&!watchCount,"one action on paired release, observer released");
+ for(int reason=0;reason<9;reason++){
+  policy(2,20+reason);check(down()==1,"cancellable physical press");
+  switch(reason){
+  case 0: shortPress.started-=GetDoubleClickTime()+1;break;
+  case 1: raw(WM_MOUSEMOVE,32);raw(WM_MOUSEMOVE);break;
+  case 2: break; // 在最终松开的位置检查移动
+  case 3: fixture.pid++;raw(WM_MOUSEMOVE);fixture.pid--;break;
+  case 4: raw(WM_MOUSEWHEEL);break;
+  case 5: check(raw(WM_LBUTTONDOWN)==0,"other button passes");break;
+  case 6: {KBDLLHOOKSTRUCT k{};k.vkCode=VK_LCONTROL;modifierEvent(HC_ACTION,WM_KEYDOWN,reinterpret_cast<LPARAM>(&k));break;}
+  case 7: policy(0,99);break;
+  case 8: PanePressPolicyBegin(0,0,0,0,0,400,0);PanePressMouse(2,28);PanePressPolicyCommit();break;
+  }
+  check(up(reason==2?32:0)==1&&!PanePoll(&e)&&!watchCount,"cancel consumes only release, never replay");
+  if(reason==5)check(raw(WM_LBUTTONUP)==0,"other release passes");
+ }
+ policy(2,40);check(down()==1&&up()==1&&hit(),"valid before queued generation expires");
+ policy(2,41);check(!PaneMouseCurrent(e.x,e.y),"discard delayed action");
+ for(int key:{VK_SHIFT,VK_LBUTTON}){fakeDown=key;check(down()==0&&up()==0,"mixed down and up pass");fakeDown=0;}
+ fixture.rect=fixture.monitor;check(down()==0&&up()==0,"fullscreen pair passes");fixture.rect={0,0,600,400};
+ fixtureIdentity.integrityKnown=false;check(down()==0&&up()==0,"unknown integrity pair passes");fixtureIdentity.integrityKnown=true;
+ fixtureIdentity.higherIntegrity=true;check(down()==0&&up()==0,"elevated pair passes");fixtureIdentity.higherIntegrity=false;
+ for(int super:{0,1}){
+  PanePressPolicyBegin(0,0,0,0,0,400,0);PanePressMouse(2,41);
+  PanePressPolicyRule(fixtureIdentity.path.c_str(),super?nullptr:L"Fixture",1,super);PanePressPolicyCommit();
+  check(down()==0&&up()==0,"gesture or panel exclusion passes");
+ }
+ policy(2,42);PaneMouseFence(42,reinterpret_cast<intptr_t>(fixture.window));check(down()==0&&up()==0,"recording window passes");
+ policy(2,43);
+ check(raw(WM_MBUTTONDOWN,0,LLMHF_INJECTED,pane::InputTag)==0&&
+       raw(WM_MBUTTONUP,0,LLMHF_INJECTED,pane::InputTag)==0&&!PanePoll(&e),"own injected pair passes");
+ for(DWORD downFlags:{DWORD(0),DWORD(LLMHF_INJECTED)})for(DWORD upFlags:{DWORD(0),DWORD(LLMHF_INJECTED)}){
+  check(raw(WM_MBUTTONDOWN,0,downFlags)==1,"physical or injected middle down captured");
+  check(raw(WM_MBUTTONUP,0,upFlags)==1&&hit()&&!PanePoll(&e)&&!PaneMouseOwned(),"paired middle up dispatches once across input sources");
+ }
+ for(WPARAM message:{WM_MOUSEMOVE,WM_LBUTTONDOWN,WM_MOUSEWHEEL}){
+  check(raw(WM_MBUTTONDOWN,0,LLMHF_INJECTED)==1,"cancellable injected press");
+  shortPress.dpi=96;
+  check(raw(message,message==WM_MOUSEMOVE?8:0,LLMHF_INJECTED)==0,"injected movement, other button or wheel passes");
+  if(message==WM_LBUTTONDOWN)check(raw(WM_LBUTTONUP,0,LLMHF_INJECTED)==0,"injected mixed release passes");
+  check(raw(WM_MBUTTONUP,0,LLMHF_INJECTED)==1&&!PanePoll(&e)&&!watchCount,"cancelled injected press releases without action");
+ }
+ for(int side:{1,2})for(DWORD flags:{DWORD(0),DWORD(LLMHF_INJECTED)}){
+  int mask=side==1?4:8;
+  policy(mask,43+side);
+  check(sideButton(WM_XBUTTONDOWN,side,flags)==1,"side down captured");
+  check(sideButton(WM_XBUTTONUP,side,flags)==1&&PanePoll(&e)&&e.kind==9&&e.value==mask&&!PanePoll(&e),"side action once, correct mask");
+ }
+ policy(2,46);check(down()==1,"DPI press starts");shortPress.dpi=192;
+ raw(WM_MOUSEMOVE,15);check(up(15)==1&&hit(),"less than eight DIP accepted");
+ check(down()==1,"second DPI press starts");shortPress.dpi=192;
+ check(up(16)==1&&!PanePoll(&e),"exact eight DIP on up cancels");
+ policy(2,47);PanePressPolicyBegin(1,0,0,0,0,400,0);PanePressMouse(2,47);PanePressPolicyCommit();
+ check(raw(WM_RBUTTONDOWN)==1&&down()==1&&up()==1&&raw(WM_RBUTTONUP)==1,"active gesture retains modifier pair");
+ bool modifier=false,action=false;while(PanePoll(&e)){modifier|=e.kind==pane::Modifier;action|=e.kind==9;}
+ check(modifier&&!action,"gesture modifier never dispatches global action");
+ policy(0,48);check(down()==0&&up()==0&&!PaneMouseOwned()&&!watchCount,"final consumer removed");
+ reset();configure();
+}
+void overlayMiddleCases(){
+ const auto previousPid=fixture.pid;
+ const auto previousClass=fixtureIdentity.windowClass;
+ fixture.pid=GetCurrentProcessId();
+ fixtureIdentity.windowClass=L"PaneScreenshotOverlayFixture";
+ auto policy=[](bool on,int mouse,int gestures,int panel){
+  PaneMouseFence(50,0);
+  PanePressPolicyBegin(gestures,0,0,0,panel,400,0);
+  PanePressMouse(mouse,50);
+  PanePressOverlayMiddle(on);
+  PanePressPolicyCommit();
+ };
+ Event e{};
+ auto expectAction=[&](int button){return PanePoll(&e)&&e.kind==9&&e.value==button&&!PanePoll(&e);};
+ for(int owner=0;owner<3;++owner){
+  const int mouse=owner==0?2:0,gestures=owner==1?2:0,panel=owner==2?2:0;
+  policy(true,mouse,gestures,panel);
+  for(DWORD flags:{DWORD(0),DWORD(LLMHF_INJECTED)}){
+   check(raw(WM_MBUTTONDOWN,0,flags)==0&&passingButtons==2&&!capture.active&&!PaneMouseOwned(),"overlay owns new middle press");
+   check(raw(WM_MBUTTONUP,0,flags)==0&&!passingButtons&&!PanePoll(&e),"overlay release passes without events");
+  }
+  policy(false,mouse,gestures,panel);
+  check(raw(WM_MBUTTONDOWN)==1,"disabled overlay option restores configured owner");
+  if(panel)capture.started-=400;
+  check(raw(WM_MBUTTONUP)==1,"configured owner consumes release");
+  if(mouse)check(expectAction(2),"restored middle hotkey");
+  else check(PanePoll(&e)&&e.kind==pane::Begin&&PanePoll(&e)&&e.kind==(panel?pane::Super:pane::Replay)&&!PanePoll(&e),"restored gesture or panel");
+ }
+ policy(true,2|4,1,0);
+ check(sideButton(WM_XBUTTONDOWN,1)==1&&sideButton(WM_XBUTTONUP,1)==1&&expectAction(4),"overlay retains side hotkey");
+ check(raw(WM_RBUTTONDOWN)==1&&raw(WM_MBUTTONDOWN)==1&&raw(WM_MBUTTONUP)==1&&raw(WM_RBUTTONUP)==1,"active overlay gesture keeps middle modifier");
+ check(PanePoll(&e)&&e.kind==pane::Begin&&PanePoll(&e)&&e.kind==pane::Modifier&&e.value==4&&
+       PanePoll(&e)&&e.kind==pane::End&&!PanePoll(&e),"overlay gesture emits middle modifier only within gesture");
+ fixture.pid=GetCurrentProcessId()+1;
+ check(raw(WM_MBUTTONDOWN)==1&&raw(WM_MBUTTONUP)==1&&expectAction(2),"foreign overlay class retains middle hotkey");
+ fixture.pid=GetCurrentProcessId();fixtureIdentity.windowClass=L"Fixture";
+ check(raw(WM_MBUTTONDOWN)==1&&raw(WM_MBUTTONUP)==1&&expectAction(2),"other local window retains middle hotkey");
+ fixture.pid=previousPid;fixtureIdentity.windowClass=previousClass;
+ reset();configure();
+}
+#endif
 #include "../../src/Pane.Native/ProcessErrorMode.h"
 int main(){
     pane::diagnostics::Initialize();
@@ -93,7 +240,7 @@ running=true;observe=false;configure();
   publish();PanePolicyBegin();gesture("press while background refresh is in progress",0,flags);
  }
 #ifndef PANE_BEFORE
- programRuleCases();
+ taskbarAndTrayCases();mouseCases();overlayMiddleCases();programRuleCases();
  configure();publish();fixtureIdentity.path.clear();check(raw(WM_RBUTTONDOWN)==1,"unknown process path still captures");reset();
  fixtureIdentity.path=L"C:\\fixture.exe";
  PanePressPolicyBegin(1,0,1,0,4,400,1);PanePressPolicyRule(L"c:\\FIXTURE.exe",nullptr,1,0);PanePressPolicyCommit();

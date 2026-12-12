@@ -9,7 +9,7 @@ using Windows.Media.Ocr;
 
 namespace Pane.Services;
 
-internal sealed partial class ScreenshotService
+internal sealed partial class ScreenshotService : ILayoutRecognizer
 {
     readonly CancellationTokenSource processing=new();
     internal Func<OcrEngine?> CreateRecognizer { get; init; } = () =>
@@ -22,14 +22,32 @@ internal sealed partial class ScreenshotService
     }
     public async Task<string?> RecognizeTextAsync(ScreenshotImage image,CancellationToken ct)
     {
+        var result=await RecognizeAsync(new(image),ct).ConfigureAwait(false);
+        return result.Outcome==OcrOutcome.Unavailable?null:result.Text;
+    }
+    public async Task<OcrLayout> RecognizeLayoutAsync(OcrRequest request, CancellationToken ct)
+    {
+        using var linked = LinkOperation(ct);
+        return await Ocr.OcrRecognition.Layout(request, settings.OcrOptions.Engine, models, CreateRecognizer, linked.Token).ConfigureAwait(false);
+    }
+    public async Task<OcrRecognitionResult> RecognizeAsync(OcrRequest request,CancellationToken ct)
+    {
         using var linked=LinkOperation(ct);
         var token=linked.Token;
+        return await Ocr.OcrRecognition.Read(request,settings.OcrOptions.Engine,models,CreateRecognizer,token).ConfigureAwait(false);
+    }
+}
+
+internal static class SystemScreenshotOcr
+{
+    internal static async Task<OcrRecognitionResult> Read(ScreenshotImage image,Func<OcrEngine?> createRecognizer,CancellationToken token, Action<double?>? angle = null)
+    {
         try
         {
             return await Task.Run(async () =>
             {
-                var engine=CreateRecognizer();
-                if (engine==null) return null;
+                var engine=createRecognizer();
+                if (engine==null) return OcrRecognitionResult.FromSystem(null);
                 int longest=Math.Max(image.Width,image.Height);
                 double limit=(double)OcrEngine.MaxImageDimension/longest;
                 double scale=Math.Min(1,limit);
@@ -43,9 +61,15 @@ internal sealed partial class ScreenshotService
                     l.Words.Max(w=>w.BoundingRect.Bottom)-l.Words.Min(w=>w.BoundingRect.Top));
                 double retry=Math.Min(2,limit);
                 if (retry>scale && heights.DefaultIfEmpty(0).Min()<20)
-                    result=await Read(retry).ConfigureAwait(false);
+                {
+                    scale=retry;
+                    result=await Read(scale).ConfigureAwait(false);
+                }
                 token.ThrowIfCancellationRequested();
-                return string.Join('\n',result.Lines.Select(line=>
+                angle?.Invoke(result.TextAngle);
+                double sx = Math.Max(1, Math.Round(image.Width * scale)) / image.Width;
+                double sy = Math.Max(1, Math.Round(image.Height * scale)) / image.Height;
+                var lines=result.Lines.Where(l=>l.Words.Count!=0).Select(line=>
                 {
                     var text=new StringBuilder();
                     bool previousCjk=false;
@@ -59,11 +83,16 @@ internal sealed partial class ScreenshotService
                         text.Append(word.Text);
                         previousCjk=cjk;
                     }
-                    return text.ToString();
-                }));
+                    int x=Math.Clamp((int)Math.Floor(line.Words.Min(w=>w.BoundingRect.Left)/sx),0,image.Width);
+                    int y=Math.Clamp((int)Math.Floor(line.Words.Min(w=>w.BoundingRect.Top)/sy),0,image.Height);
+                    int right=Math.Clamp((int)Math.Ceiling(line.Words.Max(w=>w.BoundingRect.Right)/sx),x,image.Width);
+                    int bottom=Math.Clamp((int)Math.Ceiling(line.Words.Max(w=>w.BoundingRect.Bottom)/sy),y,image.Height);
+                    return new OcrTextLine(text.ToString(),new(x,y,right-x,bottom-y));
+                }).ToArray();
+                return OcrRecognitionResult.FromSystem(string.Join('\n',lines.Select(l=>l.Text))) with {Lines=lines};
             },token).ConfigureAwait(false);
         }
-        catch(Exception) { token.ThrowIfCancellationRequested(); return null; }
+        catch(Exception) { token.ThrowIfCancellationRequested(); return OcrRecognitionResult.FromSystem(null); }
     }
     static SoftwareBitmap OcrBitmap(ScreenshotImage image,double scale,CancellationToken token)
     {
@@ -93,6 +122,10 @@ internal sealed partial class ScreenshotService
         }
         return SoftwareBitmap.CreateCopyFromBuffer(gray.AsBuffer(),BitmapPixelFormat.Gray8,width,height,BitmapAlphaMode.Ignore);
     }
+}
+
+internal sealed partial class ScreenshotService
+{
     [StructLayout(LayoutKind.Sequential)] unsafe struct QrResult
     {
         internal int X,Y,Width,Height,Length;

@@ -6,11 +6,12 @@ trap { $_ | Out-String | Add-Content -LiteralPath (Join-Path $out 'driver-errors
 New-Item -ItemType Directory -Force $out | Out-Null
 if(!$PackageManifest){$PackageManifest=Join-Path $repo 'dist/package.json'}
 if(!$Inner){
+    . (Join-Path $repo 'scripts/remove-tree.ps1')
     Add-Type -Path (Join-Path $repo 'experiments/027-idle/HiddenDesktop.cs')
     $arguments=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$PSCommandPath,'-Inner','-PackageManifest',$PackageManifest)
     if($UnitOnly){$arguments+='-UnitOnly'}
     if($FailureOnly){$arguments+='-FailureOnly'}
-    $code=[HiddenDesktop027]::Run((Get-Command powershell.exe).Source,$arguments,$repo,600000)
+    $code=Invoke-PaneTemporaryScope 'Pane-Fixture-' { [HiddenDesktop027]::Run((Get-Command powershell.exe).Source,$arguments,$repo,600000) }
     if($code -ne 0){throw "061 隐藏桌面验证失败：$code，见 $out"}
     return
 }

@@ -17,12 +17,6 @@ internal sealed partial class LauncherSearch:IPortableAppsStatus
         portableStatus=lastPortable.DistinctBy(e=>e.Path,StringComparer.OrdinalIgnoreCase)
             .ToDictionary(e=>e.Path,_=>new PortableStatus(PortableScanState.Scanning,0),StringComparer.OrdinalIgnoreCase);
     }
-    void PrunePortable()
-    {
-        var entries=store.Current.Launcher.Portable;
-        var current=Volatile.Read(ref snapshot);
-        Volatile.Write(ref snapshot,current with{Apps=current.Apps.Where(a=>a.PortablePath==null||entries.Any(e=>SamePath(e.Path,a.PortablePath)&&e.Kind==a.PortableKind)).ToArray()});
-    }
     static bool SamePath(string a,string b)=>string.Equals(PortableCatalog.Normalize(a)??a,PortableCatalog.Normalize(b)??b,StringComparison.OrdinalIgnoreCase);
     static bool SameTarget(ActionTarget a,ActionTarget b)=>SamePath(a.Path,b.Path)&&a.Arguments.SequenceEqual(b.Arguments,StringComparer.Ordinal);
     ActionTarget? IndexedTarget(IndexedApp app)=>app.Target is {Length:>0}?new(app.Target,app.Arguments??[]):app.Packaged?null:portablePlatform.Resolve(app.Launch);
@@ -49,7 +43,7 @@ internal sealed partial class LauncherSearch:IPortableAppsStatus
     {
         var settings=store.Current;
         if(!settings.Launcher.RememberOpenedPrograms)return;
-        var captured=Volatile.Read(ref snapshot);
+        var captured=AppIndex.Current;
         token.ThrowIfCancellationRequested();
         var target=PortableCatalog.Resolve(path,portablePlatform);
         token.ThrowIfCancellationRequested();
@@ -94,6 +88,6 @@ internal sealed partial class LauncherSearch:IPortableAppsStatus
         var app=ActionApp(item);
         if(app?.PortablePath==null||app.PortableKind is not (PortableKind.Program or PortableKind.Learned))throw new LauncherActionException(Pane.Localization.Strings.Launcher_ActionUnavailable);
         store.Update(settings=>settings with{Launcher=settings.Launcher with{Portable=settings.Launcher.Portable.Where(e=>!SamePath(e.Path,app.PortablePath)).ToArray()}});
-        lock(sync)PrunePortable();
+        lock(sync)AppIndex.PrunePortable();
     }
 }

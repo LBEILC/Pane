@@ -83,13 +83,27 @@ void unit(){
   check(!panel.feed({VK_F2,0,true},{false,true},0).swallow,"super grid ignores custom table");
  }
  struct Row {unsigned vk;PanelModifiers mods;PanelAction action;};
+ {
+  PanelKeys panel;
+  std::array<PaneChord,13> bindings{};
+  bindings.back()={PanelCopy,1,'C'};
+  panel.bind(bindings.data(),static_cast<int>(bindings.size()));
+  check(!panel.feed({'C',0,true},{true},0).swallow,"closed clipboard passes Ctrl+C");
+  panel.begin(PanelMode::Clipboard,held);
+  auto copy=panel.feed({'C',0,true},{true},0);
+  check(copy.swallow&&copy.action==PanelCopy,"clipboard routes thirteenth binding");
+  panel.end();
+  check(panel.feed({'C',0,false},{true},0).swallow&&!panel.feed({'C',0,true},{true},0).swallow,"closing releases next Ctrl+C");
+  panel.bind(nullptr,0);panel.begin(PanelMode::Clipboard,held);
+  check(!panel.feed({'C',0,true},{true},0).swallow,"unbound Ctrl+C passes through");
+ }
  const Row rows[]={
   {0x26,{},PanelUp},{0x28,{},PanelDown},{13,{},PanelEnter},{13,{false,false,false,true},PanelShiftEnter},
   {0x33,{false,true},PanelQuick},{0x50,{true},PanelPin},{9,{},PanelSend},{27,{},PanelEscape},
   {0x41,{},PanelType},{0x41,{false,false,false,true},PanelType},
   {0x26,{false,false,false,true},PanelNone},{0x28,{true},PanelNone},{13,{false,true},PanelNone},
   {0x33,{true,true},PanelNone},{0x33,{false,true,true},PanelNone},{0x50,{true,false,false,true},PanelPinPanel},
-  {9,{true},PanelNextFilter},{9,{true,false,false,true},PanelPrevFilter},{46,{false,false,false,true},PanelDelete},{27,{false,false,true},PanelNone},{0x43,{true},PanelNone},{0x41,{true,true},PanelNone},
+  {9,{true},PanelNextFilter},{9,{true,false,false,true},PanelPrevFilter},{46,{false,false,false,true},PanelDelete},{27,{false,false,true},PanelNone},{0x43,{true},PanelCopy},{0x41,{true,true},PanelNone},
   {0x61,{false,true},PanelNone},{8,{},PanelNone},{46,{},PanelNone},{37,{},PanelNone},{39,{},PanelNone},
   {36,{},PanelNone},{35,{},PanelNone},{33,{},PanelNone},{34,{},PanelNone},{0x70,{},PanelNone},{0xA4,{},PanelNone}
  };
@@ -140,6 +154,7 @@ void superUnit(){
  using namespace pane;
  std::array<bool,256> held{};
  // 覆盖接管键、指定透传键和字符类别，并穷举修饰键组合。
+ for(auto mode:{PanelMode::Super,PanelMode::SuperRows})
  for(unsigned vk:{0x25u,0x27u,13u,9u,27u,0x30u,0x31u,0x32u,0x33u,0x34u,0x35u,0x36u,0x37u,0x38u,0x39u,
                   0x41u,0x43u,0x50u,0x52u,0x5Au,8u,0x26u,0x28u,0x20u,0x61u,0x66u,0x6Fu,0xBAu,0xDBu,0xE2u})
   for(unsigned bits=0;bits<16;bits++){
@@ -148,9 +163,11 @@ void superUnit(){
    if(bits==0){
     switch(vk){case 0x25:expected=PanelLeft;break;case 0x27:expected=PanelRight;break;
      case 13:expected=PanelEnter;break;case 9:expected=PanelSend;break;case 27:expected=PanelEscape;break;}
-    if(vk>=0x31&&vk<=0x36){expected=PanelDigit;number=vk-0x30;}
+    if(vk>=0x31&&vk<=(mode==PanelMode::SuperRows?0x39u:0x36u)){expected=PanelDigit;number=vk-0x30;}
+    if(mode==PanelMode::SuperRows&&vk==VK_UP)expected=PanelUp;
+    if(mode==PanelMode::SuperRows&&vk==VK_DOWN)expected=PanelDown;
    }else if(bits==1){if(vk==0x43)expected=PanelCopy;else if(vk==0x52)expected=PanelRetry;}
-   PanelKeys s;s.begin(PanelMode::Super,held);
+   PanelKeys s;s.begin(mode,held);
    for(int repeat=0;repeat<3;repeat++){
     auto r=s.feed({vk,0,true},m,0);
     check(r.action==expected&&r.number==number&&r.swallow==(expected!=PanelNone),"super routing and repeat");

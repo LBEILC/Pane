@@ -156,7 +156,7 @@ static partial class Program
     static async Task StorageTransaction082()
     {
         string root=TestRoot(),data=Path.Combine(root,"data"),target=Path.Combine(root,"large","Pane");
-        var store=new SettingsStore(data,Defaults());store.Save(Defaults());
+        var store=new SettingsStore(data,Defaults());store.Load();
         using(var history=new ClipboardHistory(store,new FakeSource(),new FakeWriter(),new StorageImages())){await history.Ready;history.Capture(new(Png:[11,22]));}
         string index=Path.Combine(data,"clipboard","history.json"),previous=File.ReadAllText(index),settings=File.ReadAllText(Path.Combine(data,"settings.json"));
         var clips=new ClipboardStorage().Load(index);string source=clips[0].Entry.ContentPath!,destination=Path.Combine(target,Path.GetFileName(source));

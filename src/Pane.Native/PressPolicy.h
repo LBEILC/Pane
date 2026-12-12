@@ -19,6 +19,10 @@ struct PressRule {std::wstring path,windowClass;bool hasClass{},disabled{},super
 struct PressPolicy {
  int enabled=1,timeout=0,superButton=4,hold=400;
  bool paused=false,fullscreen=true,superFullscreen=true;
+ int mouseMask{},mouseGeneration{};
+ bool overlayMiddle{};
+ intptr_t mouseRecordingWindow{};
+ uint64_t revision{};
  std::vector<PressRule> rules;
 };
 struct PressIdentity {std::wstring path,windowClass;bool higherIntegrity=false,integrityKnown=false;};
@@ -66,11 +70,18 @@ inline int programMatchRank(const std::wstring& rule,const std::wstring& target)
  // 同时命中的文件夹都在目标路径上，前缀越长，层级越深。
  return target.size()>end&&target[end]==L'\\'&&samePrefix(rule,target,end)?static_cast<int>(end):0;
 }
+inline bool isSystemTaskbarOrTray(const std::wstring& windowClass){
+ return windowClass==L"Shell_TrayWnd"||windowClass==L"Shell_SecondaryTrayWnd"||
+  windowClass==L"NotifyIconOverflowWindow"||windowClass==L"TopLevelWindowForOverflowXamlIsland";
+}
 inline bool pressFullscreen(const PolicyGeometry& g,const wchar_t* name){
  return g.valid&&!g.maximized&&wcscmp(name,L"Progman")!=0&&wcscmp(name,L"WorkerW")!=0
   &&g.rect.left<=g.monitor.left&&g.rect.top<=g.monitor.top&&g.rect.right>=g.monitor.right&&g.rect.bottom>=g.monitor.bottom;
 }
-struct PressDecision {int enabled,superButton;};
+struct PressDecision {int enabled,superButton,mouseMask;};
+inline bool isOwnScreenshotOverlay(const PolicyGeometry& target,const PressIdentity& identity){
+ return target.pid==GetCurrentProcessId()&&identity.windowClass.rfind(L"PaneScreenshotOverlay",0)==0;
+}
 inline PressDecision decidePress(const PressPolicy& policy,const PolicyGeometry& g,const PressIdentity& identity){
  bool full=pressFullscreen(g,identity.windowClass.c_str());
  bool disabled=false,superDisabled=false;const PressRule* matched=nullptr;
@@ -84,6 +95,10 @@ inline PressDecision decidePress(const PressPolicy& policy,const PolicyGeometry&
   if(rank>bestRank||(rank==bestRank&&rule.hasClass&&!matched->hasClass)){matched=&rule;bestRank=rank;}
  }
  if(matched)disabled=matched->disabled;
- return {policy.paused||disabled||(policy.fullscreen&&full)?0:policy.enabled,
-  policy.paused||superDisabled||(policy.superFullscreen&&full)?0:policy.superButton};
+ // 任务栏和托盘直接接收按压，显式鼠标热键仍按自己的规则处理。
+ bool taskbarOrTray=isSystemTaskbarOrTray(identity.windowClass);
+ return {taskbarOrTray||policy.paused||disabled||(policy.fullscreen&&full)?0:policy.enabled,
+  taskbarOrTray||policy.paused||superDisabled||(policy.superFullscreen&&full)?0:policy.superButton,
+  !g.valid||(full&&!isOwnScreenshotOverlay(g,identity))||disabled||superDisabled||!identity.integrityKnown||identity.higherIntegrity||
+  (!policy.rules.empty()&&identity.path.empty())?0:policy.mouseMask};
 }

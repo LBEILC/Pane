@@ -16,7 +16,7 @@ internal static partial class Program
         NoteStore Open(SettingsStore s)
         {
             s.Save(s.Current with { SyncOptions=options });
-            return new(() => NoteDisk.FolderFor(s.DirectoryPath,null),s.StorageSync,File.Delete);
+            return new(() => Pane.Services.Clipboard.StorageLocation.ResolveMemo(s.DirectoryPath,s.Current.Storage).Path,s.StorageSync,File.Delete);
         }
         var left = Open(a);
         var right = Open(b);

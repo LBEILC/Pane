@@ -182,26 +182,25 @@ extern "C" __declspec(dllexport) int PaneScreenshotElements(HWND root, int x, in
         check_hresult(automation->get_ControlViewWalker(walker.put()));
         com_ptr<IUIAutomationElement> element;
         POINT point{x,y};
-        check_hresult(automation->ElementFromPoint(point,element.put()));
-        int pid = 0;
-        check_hresult(element->get_CurrentProcessId(&pid));
-        DWORD targetPid = 0;
+        DWORD targetPid{};
         GetWindowThreadProcessId(root,&targetPid);
         bool matchedRoot = false;
-        if (DWORD(pid) == targetPid) {
+        if (SUCCEEDED(automation->ElementFromPoint(point,element.put()))) {
             for (int depth=0; element && depth<64; ++depth) {
                 UIA_HWND window{};
-                element->get_CurrentNativeWindowHandle(&window);
-                if (window == root) break;
+                if (SUCCEEDED(element->get_CurrentNativeWindowHandle(&window)) && window==root) {
+                    matchedRoot=true;
+                    break;
+                }
+                int pid{};
+                if (FAILED(element->get_CurrentProcessId(&pid)) || DWORD(pid)!=targetPid) break;
                 RECT bounds{};
                 if (SUCCEEDED(element->get_CurrentBoundingRectangle(&bounds)) && PtInRect(&bounds,point) && count<capacity)
                     result[count++] = bounds;
                 com_ptr<IUIAutomationElement> parent;
-                check_hresult(walker->GetParentElement(element.get(),parent.put()));
+                if (FAILED(walker->GetParentElement(element.get(),parent.put()))) break;
                 element = std::move(parent);
             }
-            UIA_HWND window{};
-            matchedRoot = element && SUCCEEDED(element->get_CurrentNativeWindowHandle(&window)) && window==root;
         }
         // 截图层和贴图属于同一进程，仍要从冻结时的窗口向下查找。
         if (!matchedRoot) {

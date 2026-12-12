@@ -73,6 +73,6 @@ static partial class Program
             finally { release.Set(); await finished.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
             Console.WriteLine($"PASS 141 assertions={checks - before} timeoutMs={string.Join(',', timings)} probes={probes} realExecutions=0");
         }
-        finally { directory.Delete(true); }
+        finally { TestTemp.Delete(directory.FullName, "pane 141-"); }
     }
 }

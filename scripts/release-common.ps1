@@ -41,7 +41,7 @@ function Invoke-PaneProcess([string]$Exe,[string[]]$Arguments,[switch]$Wait){
         if($Arguments.Count){$options.ArgumentList=$Arguments}
         $process=Start-Process @options
         $null=$process.Handle
-        if($Wait){try {if(!$process.WaitForExit(12000)){throw '退出请求超时'};if($process.ExitCode -ne 0){throw "退出失败：$($process.ExitCode)"}}finally{$process.Dispose()}}
+        if($Wait){try {if(!$process.WaitForExit(12000)){if($Isolated){$process.Kill();$process.WaitForExit()};throw '退出请求超时'};if($process.ExitCode -ne 0){throw "退出失败：$($process.ExitCode)"}}finally{$process.Dispose()}}
         else {return $process}
     }finally{foreach($name in $names){[Environment]::SetEnvironmentVariable($name,$saved[$name])}}
 }

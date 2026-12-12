@@ -17,9 +17,14 @@ public sealed partial class App
     void StartGestures(string data){
         string path=Path.Combine(data,"gestures.json");
         gestureService=new(GestureConfigStore.LoadOrDefaults(path),Environment.GetEnvironmentVariable("PANE_OBSERVE")=="1",data);
+        var source=gestureService;
+        selectionMiddlePin=Store.Current.Screenshot.SelectionMiddlePin;
+        source.ConfigureMouse(mouseMask,mouseGeneration,mouseRecordingWindow,selectionMiddlePin);
+        source.SetHotkeysSuspended(recordingHotkey||screenshot?.OverlayActive==true);
+        source.MouseHotkey+=(button,generation,revision)=>queue.TryEnqueue(()=>DispatchMouse(source,button,generation,revision));
         gestureService.ScreenshotRequested+=()=>queue.TryEnqueue(()=>Screenshot?.Request(ScreenshotSource.Gesture));
         gestureService.StateChanged+=(_,_)=>queue.TryEnqueue(()=>{
-            if(closing||gestureService==null)return;bool paused=gestureService.IsPaused;if(shell!=null)shell.GesturesPaused=paused;
+            if(closing||gestureService!=source)return;MouseStatusChanged?.Invoke();bool paused=gestureService.IsPaused;if(shell!=null)shell.GesturesPaused=paused;
             if(paused!=wasPaused){wasPaused=paused;gestures?.Hint(new(GestureHintKind.Notice,[],CommandName:paused?Strings.Gestures_Paused:Strings.Gestures_Resumed));}
             if(gestureService.State==GestureServiceState.WGesturesRunning)shell?.NotifyOnce(Strings.Gestures_ConflictDetected);
         });
@@ -40,7 +45,7 @@ public sealed partial class App
             }
         }catch(OperationCanceledException) when(token.IsCancellationRequested){}
     }
-    void ApplySuperSettings(){var s=Store.Current.SuperPanel;gestureService?.ConfigureSuperPanel(superModule && screenshot?.Busy!=true?(int)s.TriggerButton:0,s.HoldMilliseconds,s.PauseInFullscreen,s.DisabledPrograms);}
+    void ApplySuperSettings(){var s=Store.Current.SuperPanel;gestureService?.ConfigureSuperPanel(superModule && screenshot?.OverlayActive!=true?(int)s.TriggerButton:0,s.HoldMilliseconds,s.PauseInFullscreen,s.DisabledPrograms);}
     void ApplyGestureDisplay(){if(gestureService==null||gestures==null)return;var s=gestureService.Config.Settings;gestures.ShowTrail=s.ShowTrail;gestures.FadeTrail=s.FadeTrail;gestures.ShowHint=s.ShowCommandName;}
     void DrainTrail(){if(gestureService==null)return;while(gestureService.Trail.TryRead(out var p)){
         if(gestures==null)continue;
@@ -68,7 +73,7 @@ public sealed partial class App
         return demo&&!string.IsNullOrEmpty(preview)&&File.Exists(preview)?GestureConfigStore.Load(preview):GestureConfigStore.LoadOrDefaults(GesturePath);
     }
     public GestureServiceState? GestureState=>gestureService?.State;
-    public void SaveGestures(GestureConfig config){GestureConfigStore.Validate(config);GestureConfigStore.Save(GesturePath,config);gestureService?.Apply(config);ApplyGestureDisplay();}
+    public void SaveGestures(GestureConfig config){GestureConfigStore.Validate(config);GestureConfigStore.Save(GesturePath,config);gestureService?.Apply(config);RefreshMouse(true);ApplyGestureDisplay();}
     public void ResetGestures()=>SaveGestures(GestureConfigStore.Defaults);
     /// <summary>预览 WGestures 的配置：path 为 null 自动查找，也可以是用户选的文件（043）。没找到时 <see cref="WGesturesSearched"/> 是找过的位置。</summary>
     public ImportPreview? PreviewWGestures(string? path=null){var importer=new WGesturesImporter();var preview=importer.Preview(path);WGesturesSearched=importer.SearchedLocations;return preview;}
@@ -76,7 +81,7 @@ public sealed partial class App
     public void ImportWGestures(ImportPreview preview)=>SaveGestures(new WGesturesImporter().Import(preview,true));
     void ImportGestures(string source){
         try{var importer=new WGesturesImporter();var preview=importer.Preview(string.IsNullOrWhiteSpace(source)?null:source.Trim())??throw new InvalidDataException("未找到 WGestures 配置"); // 不翻译：诊断异常
-            var config=importer.Import(preview,true);GestureConfigStore.Save(Path.Combine(Store.DirectoryPath,"gestures.json"),config);gestureService?.Apply(config);ApplyGestureDisplay();
+            var config=importer.Import(preview,true);GestureConfigStore.Save(Path.Combine(Store.DirectoryPath,"gestures.json"),config);gestureService?.Apply(config);RefreshMouse(true);ApplyGestureDisplay();
             File.WriteAllText(output+".import-result",$"global={preview.GlobalCount};rules={preview.AppRuleCount};disabled={preview.DisabledAppCount};unsupported={preview.Unsupported.Count}\n"+string.Join("\n",preview.Unsupported.Select(p=>$"{p.Where}: {p.GestureText}: {p.Reason}")));
         }catch(Exception e){File.WriteAllText(output+".import-result","error="+e.Message);}
     }

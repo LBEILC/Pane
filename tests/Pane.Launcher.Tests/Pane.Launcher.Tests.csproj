@@ -19,6 +19,7 @@
     <Compile Include="../../src/Pane.App/Contracts/DialogSearch.cs" Link="Contracts/DialogSearch.cs" />
     <Compile Include="../../src/Pane.App/Contracts/FolderJump.cs" Link="Contracts/FolderJump.cs" />
     <Compile Include="../../src/Pane.App/Services/DialogSearchService.cs" Link="DialogSearchService.cs" />
+    <Compile Include="../../src/Pane.App/Services/ArkeState.cs" Link="ArkeState.cs" />
     <Compile Include="../../src/Pane.App/Services/FolderJumpService.cs" Link="FolderJumpService.cs" />
     <Compile Include="../../src/Pane.App/Services/Icons/*.cs" Link="Icons/%(Filename)%(Extension)" />
     <Compile Include="../../src/Pane.App/Services/Launcher/*.cs" Link="Launcher/%(Filename)%(Extension)" />
@@ -26,9 +27,13 @@
     <Compile Include="../../src/Pane.App/Contracts/Notes.cs;../../src/Pane.App/Services/Memo/*.cs" />
     <Compile Include="../../src/Pane.App/Contracts/DataStorage.cs" />
     <Compile Include="../../src/Pane.App/Contracts/Launcher.cs" Link="Contracts/Launcher.cs" />
-    <Compile Include="../../src/Pane.App/Contracts/AppIcons.cs" Link="Contracts/AppIcons.cs" />
+    <Compile Include="../../src/Pane.App/Contracts/AppLibrary.cs" /><Compile Include="../../src/Pane.App/Contracts/AppIcons.cs" Link="Contracts/AppIcons.cs" />
     <Compile Include="../../src/Pane.App/Contracts/Clipboard.cs" Link="Contracts/Clipboard.cs" />
     <Content Include="../../src/Pane.App/Services/Launcher/Data/*" Link="LauncherData/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../src/Pane.App/Assets/Engines/*.png" Link="Assets/Engines/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/><Content Include="../../src/Pane.App/bin/native/Pane.Native.dll" Link="Pane.Native.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
-<ItemGroup><Compile Include="../TestResults.cs" Link="TestResults.cs"/></ItemGroup><Import Project="../Localization.targets" /><ItemGroup><Compile Include="../../src/Pane.App/Contracts/Cloud.cs" /></ItemGroup></Project>
+<ItemGroup><Compile Include="../TestResults.cs" Link="TestResults.cs"/></ItemGroup><Import Project="../Localization.targets" /><ItemGroup><Compile Include="../../src/Pane.App/Contracts/Cloud.cs;../../src/Pane.App/Contracts/Sync.cs" /></ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Pane.App/Contracts/Modules.cs" />
+  </ItemGroup>
+</Project>

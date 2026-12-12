@@ -29,12 +29,14 @@ public sealed partial class App
     {
         public override Task StartAsync(CancellationToken token)
         {
-            var service=new ScreenshotService(App.Store.DirectoryPath,!App.demo) { ScreenRecordingActive=()=>App.recording!=null };
+            var service=new ScreenshotService(App.Store.DirectoryPath,!App.demo,store:App.Store) {
+                DuplicateLocalKey=key=>Settings.HotkeyPolicy.DuplicateLocalKey(App.Store.Current,key) };
             service.SetRecording(App.recordingHotkey);
-            try { service.Apply(App.Store.Current.Screenshot); }
+            try { service.Apply(Settings.HotkeyPolicy.Screenshot(App.Store.Current)); }
             catch { service.Dispose(); throw; }
             service.Requested+=App.OnScreenshot;
             service.RecordRequested+=App.OnRecordRequested;
+            service.DelayRequested+=App.OnDelayRequested;
             service.Countdown+=App.OnScreenshotCountdown;
             service.PinRequested+=App.OnPinRequested;
             service.PinInCapture+=App.OnPinInCapture;
@@ -53,6 +55,7 @@ public sealed partial class App
                 service.CancelDelayed();
                 service.Requested-=App.OnScreenshot;
                 service.RecordRequested-=App.OnRecordRequested;
+                service.DelayRequested-=App.OnDelayRequested;
                 Services.Launcher.CommandSource.RecordingAvailable=false;
                 service.Countdown-=App.OnScreenshotCountdown;
                 service.PinRequested-=App.OnPinRequested;
@@ -74,10 +77,10 @@ public sealed partial class App
     void OnPinInCapture(object? sender, EventArgs args) => PinFromCapture();
     async void OnScreenshot(object? sender,ScreenshotSource source)
     {
-        if(closing || sender is not ScreenshotService service || service.Busy) return;
+        if(closing || sender is not ScreenshotService service || service.CaptureActive) return;
         using var session=CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
         screenshotSession=session;
-        service.Busy=true;
+        service.OverlayActive=true;
         try
         {
             string? origin=source switch {
@@ -142,7 +145,7 @@ public sealed partial class App
             screenshotWindows.Clear();
             screenshotFrame?.Dispose();
             screenshotFrame=null;
-            if(screenshot!=null) screenshot.Busy=false;
+            if(screenshot!=null) screenshot.OverlayActive=false;
             if(closing) return;
             RefreshShortcutSuspension();
             gestureService?.SetRecognitionEnabled(gestureModule);

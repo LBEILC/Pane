@@ -55,6 +55,23 @@ static class DoubleTapBindingsTests
             ShellHotkeyBindings.Rebind(registered,removed.Add,(id,_,_)=>requested.Add(id),chord,chord,false,suspended,false,words:key,wordsEnabled:enabled);
             Check(removed.SequenceEqual([4])&&requested.Contains(4)==(enabled&&!suspended&&key==chord),"words registration lifetime");
         }
+        var oldMemo=JsonSerializer.Deserialize("""{"Hotkey":{"Modifiers":"Alt","VirtualKey":32}}""",SettingsJson.Default.MemoSettings)!;
+        Check(oldMemo.Hotkey==chord && oldMemo.OpenHotkey==null,"旧备忘录热键只用于新建");
+        var other = new Hotkey(KeyModifiers.Ctrl,77);
+        foreach (var (create,open) in new (Hotkey?,Hotkey?)[]{(oldMemo.Hotkey,null),(null,other),(chord,other),(chord,chord),(left,right)})
+        {
+            HashSet<Hotkey> accepted=[];
+            var results=new Dictionary<string,(string? Command,int Error)>();
+            ShellHotkeyBindings.Rebind([], _=>{}, (id,name,key)=>{
+                int error=ShellHotkeyBindings.ChordError(null,accepted,key);
+                if(error==0)accepted.Add(key);
+                results.Add(name,(ShellHotkeyBindings.Command((nuint)id),error));
+            },chord,chord,false,false,false,memo:create,memoOpen:open);
+            Check(results.ContainsKey("memo")==(create?.IsValidDoubleTap==false) &&
+                results.ContainsKey("memo-open")==(open?.IsValidDoubleTap==false),"两个组合键独立注册，双敲交给钩子");
+            if(results.TryGetValue("memo",out var first))Check(first==("hotkey-memo",0),"新建命令");
+            if(results.TryGetValue("memo-open",out var second))Check(second==("hotkey-memo-open",open==create?1409:0),"打开命令和重复注册错误");
+        }
         return checks;
     }
 }

@@ -11,25 +11,31 @@ internal sealed partial class ScreenshotService
 {
     const int RecordEscapeId=9;
     static readonly Lazy<RecordSupport> formats=new(PaneRecordSupport);
-    public RecordSupport RecordSupport => formats.Value;
+    public RecordSupport RecordSupport => formats.Value.HasFlag(RecordSupport.Mp4)
+        ? formats.Value | PaneRecordAudioSupport() : formats.Value;
     ScreenRecording? activeRecording;
-    internal Func<RecordRequest,int,int,IRecordFrameSource> OpenRecordSource { get; init; } =
-        (request,width,height)=>new RecordFrameSource(request,width,height);
+    internal Func<RecordRequest,int,int,IRecordFrameSource>? OpenRecordSource { get; init; }
     internal TimeSpan? RecordLimitForTest { get; init; }
+    internal Func<bool,IRecordAudioInput?> OpenRecordAudio { get; init; } = WasapiRecordInput.Open;
 
     public IScreenRecording? StartRecording(RecordRequest request)
     {
         ObjectDisposedException.ThrowIf(disposed,this);
-        if(Busy || activeRecording!=null || LongShotActive) return null;
+        if(CaptureActive) return null;
+        nint panel=PaneGlassPanelInput(request.Window);
+        if(panel!=0) {
+            if(!Native.GetWindowRect(panel,out var r)) throw new ArgumentException("录制窗口无效");
+            request=request with { Window=panel, Area=new(r.Left,r.Top,r.Right-r.Left,r.Bottom-r.Top) };
+        }
         var area=new Bounds(request.Area);
         if(request.Area.Width<=0 || request.Area.Height<=0 || (long)request.Area.Width*request.Area.Height>int.MaxValue/4 ||
-            (request.Window==0 ? !OneMonitor(ref area) : !IsWindow(request.Window)))
+            (request.Window==0 || panel!=0 ? !OneMonitor(ref area) : !IsWindow(request.Window)))
             throw new ArgumentException("录制区域无效");
         bool gif=request.Options.Format==RecordFormat.Gif;
         if(!RecordSupport.HasFlag(gif?RecordSupport.Gif:RecordSupport.Mp4))
             throw new NotSupportedException("系统缺少录制所需的编码器");
         CancelDelayed();
-        var session=new ScreenRecording(this,request);
+        var session=new ScreenRecording(this,request,panel!=0);
         activeRecording=session;
         try { session.Begin(); return session; }
         catch { session.Dispose(); throw; }
@@ -59,6 +65,8 @@ internal sealed partial class ScreenshotService
         readonly string folder, staging, stem, extension;
         readonly int width,height,fps;
         readonly bool gif;
+        readonly bool followPanel;
+        readonly RecordAudio? audio;
         readonly object gate=new();
         readonly Stopwatch clock=new(), countdown=new(), progressTick=new();
         readonly Stopwatch finalFrameWait=new();
@@ -76,10 +84,13 @@ internal sealed partial class ScreenshotService
         public event EventHandler<RecordingProgress>? Changed;
         public event EventHandler? CancelRequested;
 
-        internal ScreenRecording(ScreenshotService host,RecordRequest request)
+        internal ScreenRecording(ScreenshotService host,RecordRequest request,bool followPanel)
         {
             this.host=host; this.request=request;
+            this.followPanel=followPanel;
             gif=request.Options.Format==RecordFormat.Gif;
+            if(!gif && (request.Options.SystemAudio || request.Options.Microphone))
+                audio=new(request.Options,host.OpenRecordAudio,AudioUnavailable);
             var (edge,gifFps)=RecordSettings.GifSpec(request.Options.Gif);
             fps=gif?gifFps:request.Options.EffectiveFps;
             var a=request.Area;
@@ -137,6 +148,7 @@ internal sealed partial class ScreenshotService
             UnbindEscape();
             progress=progress with {Status=RecordingStatus.Recording,Countdown=0};
             Paint();
+            audio?.Resume(clock.Elapsed);
             clock.Start();progressTick.Start();
             worker=Task.Factory.StartNew(Run,CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
         }
@@ -179,11 +191,15 @@ internal sealed partial class ScreenshotService
         }
         public void Pause() => SetPaused(true);
         public void Resume() => SetPaused(false);
+        void AudioUnavailable(RecordingNote note) => host.queue.TryEnqueue(()=>{
+            if(!released) Changed?.Invoke(this,progress with {Note=note});
+        });
         void SetPaused(bool pause)
         {
             if(progress.Status!=(pause?RecordingStatus.Recording:RecordingStatus.Paused)) return;
             lock(gate) {
-                if(pause) clock.Stop();else clock.Start();
+                if(pause) {clock.Stop();audio?.Pause(clock.Elapsed);}
+                else {audio?.Resume(clock.Elapsed);clock.Start();}
                 ++epoch;
                 progress=progress with {Status=pause?RecordingStatus.Paused:RecordingStatus.Recording,Elapsed=clock.Elapsed};
                 wake.Set();
@@ -214,7 +230,8 @@ internal sealed partial class ScreenshotService
             nint encoder=0;
             IRecordFrameSource? capture=null;
             byte[] current=new byte[checked(width*height*4)], previous=new byte[current.Length];
-            byte[]? composite=request.Window!=0 && request.Options.ShowInput?new byte[current.Length]:null;
+            // 显示器帧已经包含输入提示，只有独立窗口表面需要手动叠加。
+            byte[]? composite=request.Window!=0 && !followPanel && request.Options.ShowInput?new byte[current.Length]:null;
             ScreenshotImage? poster=null;
             long stamp=0;
             bool haveSource=false;
@@ -226,8 +243,9 @@ internal sealed partial class ScreenshotService
             int apartment=RoInitialize(1);
             try {
                 Marshal.ThrowExceptionForHR(apartment);
-                Marshal.ThrowExceptionForHR(PaneRecordEncoderOpen(staging,gif,width,height,fps,out encoder));
-                capture=host.OpenRecordSource(request,width,height);
+                audio?.Open();
+                Marshal.ThrowExceptionForHR(PaneRecordEncoderOpen(staging,gif,width,height,fps,audio!=null,out encoder));
+                capture=host.OpenRecordSource?.Invoke(request,width,height)??new RecordFrameSource(request,width,height,followPanel);
                 while(true) {
                     int version;
                     TimeSpan elapsed;
@@ -245,6 +263,7 @@ internal sealed partial class ScreenshotService
                         lock(gate) bytes=new FileInfo(staging).Length;
                     }
                     var tick=Stopwatch.GetTimestamp();
+                    PumpAudio(encoder,false);
                     int hr=capture.Read(current,ref area);
                     if(hr<0) {
                         note=hr==unchecked((int)0x80070578)?RecordingNote.SourceClosed:RecordingNote.Interrupted;
@@ -255,7 +274,9 @@ internal sealed partial class ScreenshotService
                     lock(gate) observedArea=area.Area;
                     if(!haveSource && elapsed.TotalSeconds>5) throw new IOException("未收到录制画面");
                     ulong revision=composite==null?0:PaneRecordEchoRevision(overlay);
-                    if(running && haveSource && (hr==0 || revision!=echoRevision || version!=renderedEpoch || poster==null)) {
+                    // 有声音的静止画面每秒交给容器一次，限制等待视频样本的音频缓存。
+                    bool refresh=audio!=null && elapsed.Ticks-stamp>=TimeSpan.TicksPerSecond;
+                    if(running && haveSource && (refresh || hr==0 || revision!=echoRevision || version!=renderedEpoch || poster==null)) {
                         echoRevision=revision;
                         renderedEpoch=version;
                         var pixels=current;
@@ -264,7 +285,7 @@ internal sealed partial class ScreenshotService
                             PaneRecordBlend(overlay,composite,width,height,area);
                             pixels=composite;
                         }
-                        bool changed=poster==null || !pixels.AsSpan().SequenceEqual(previous);
+                        bool changed=refresh || poster==null || !pixels.AsSpan().SequenceEqual(previous);
                         lock(gate) changed &= !discard && ((version==epoch && clock.IsRunning && !finishing) || (finishing && poster==null));
                         if(changed) {
                             long next=poster==null?0:Math.Max(stamp+1,elapsed.Ticks);
@@ -278,6 +299,8 @@ internal sealed partial class ScreenshotService
                 capture.Dispose();capture=null;
                 if(note!=RecordingNote.None) {
                     lock(gate) clock.Stop();
+                    PumpAudio(encoder,true);
+                    audio?.Dispose();
                     host.queue.TryEnqueue(()=>End(note));
                     lock(gate) {if(!finishing && !discard) wake.Reset();}
                     wake.Wait();
@@ -290,6 +313,8 @@ internal sealed partial class ScreenshotService
                 }
                 if(poster==null) throw new IOException("没有可保存的录制帧");
                 Write(encoder,previous,stamp,Math.Max(stamp+1,duration.Ticks));
+                PumpAudio(encoder,true);
+                audio?.Dispose();
                 Marshal.ThrowExceptionForHR(PaneRecordFinalize(encoder));
                 PaneRecordEncoderClose(encoder);encoder=0;
                 RecordingResult result;
@@ -310,11 +335,26 @@ internal sealed partial class ScreenshotService
                 });
                 throw;
             } finally {
+                audio?.Dispose();
                 capture?.Dispose();
                 if(encoder!=0) PaneRecordEncoderClose(encoder);
                 if(apartment>=0) RoUninitialize();
                 if(File.Exists(staging)) File.Delete(staging);
             }
+        }
+        void PumpAudio(nint encoder,bool final)
+        {
+            if(audio==null) return;
+            audio.Collect();
+            bool last;
+            do {
+                long origin,end;
+                lock(gate) {
+                    var elapsed=clock.Elapsed;
+                    if(!audio.NextSpan(elapsed<limit?elapsed:limit,final,out origin,out end,out last)) return;
+                }
+                audio.Write(encoder,origin,end);
+            } while(!last);
         }
         static void Write(nint encoder,byte[] frame,long start,long end) =>
             Marshal.ThrowExceptionForHR(PaneRecordWrite(encoder,frame,start,end-start));
@@ -345,7 +385,7 @@ internal sealed partial class ScreenshotService
             if(notified) WTSUnRegisterSessionNotification(host.window);
             if(power!=0) UnregisterSuspendResumeNotification(power);
             if(overlay!=0) {PaneRecordOverlayClose(overlay);overlay=0;}
-            if(host.activeRecording==this) host.activeRecording=null;
+            if(host.activeRecording==this)host.activeRecording=null;
             wake.Dispose();
         }
         public void Dispose()

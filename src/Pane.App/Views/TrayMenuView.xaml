@@ -5,6 +5,8 @@
   分隔，暂停手势（开关：打开时图标换成勾），分隔，退出 Pane。
   2026-12-02（PANE-26 / 28）：截图下面加「延时截图」；有贴图或有可恢复的贴图时加「贴图」段（隐藏 / 显示全部贴图「N 张」、分组色点行、
   取消全部穿透、恢复关闭的贴图、关闭全部贴图），前后各一条分隔线。分组色点点一下显示 / 隐藏这一组，菜单不收起。
+  2026-12-09（任务 196）：托盘菜单自定义。state.Items 非 null 时按它的顺序列用户选的项（含下面默认收起的「打开应用库」「打开备忘录」），
+  再接进行中的状态（录制中、有定时）、贴图段，分隔，设置、退出；暂停手势也是普通一项，不再单独一段。Items 为 null 时照旧是固定菜单。
   位置由宿主按右键那一刻的鼠标位置算（PanelPlacement.Tray）；失去焦点 / 点外面 / Esc 收起；↑↓ 选、Enter 执行。
 -->
 <UserControl
@@ -59,11 +61,23 @@
                 <TextBlock Grid.Column="1" Text="{x:Bind loc:Strings.Tray_OpenLauncher}" Style="{StaticResource ItemText}"/>
                 <StackPanel x:Name="LauncherKeys" Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center"/>
             </Grid>
+            <Grid x:Name="AppLibraryItem" Tag="app-library" Style="{StaticResource ItemRow}" Visibility="Collapsed">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <c:PaneIcon Glyph="app" Style="{StaticResource ItemIcon}"/>
+                <TextBlock Grid.Column="1" Text="{x:Bind loc:Strings.Tray_OpenAppLibrary}" Style="{StaticResource ItemText}"/>
+                <StackPanel x:Name="AppLibraryKeys" Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center"/>
+            </Grid>
             <Grid x:Name="ClipboardItem" Tag="clipboard" Style="{StaticResource ItemRow}">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <c:PaneIcon Glyph="clipboard" Style="{StaticResource ItemIcon}"/>
                 <TextBlock Grid.Column="1" Text="{x:Bind loc:Strings.Tray_OpenClipboard}" Style="{StaticResource ItemText}"/>
                 <StackPanel x:Name="ClipboardKeys" Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center"/>
+            </Grid>
+            <Grid x:Name="MemoItem" Tag="memo" Style="{StaticResource ItemRow}" Visibility="Collapsed">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <c:PaneIcon Glyph="note" Style="{StaticResource ItemIcon}"/>
+                <TextBlock Grid.Column="1" Text="{x:Bind loc:Strings.Tray_OpenMemo}" Style="{StaticResource ItemText}"/>
+                <StackPanel x:Name="MemoKeys" Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center"/>
             </Grid>
             <Grid x:Name="ScreenshotItem" Tag="screenshot" Style="{StaticResource ItemRow}" Visibility="Collapsed">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -126,7 +140,8 @@
                 <c:PaneIcon Glyph="pencil" Style="{StaticResource ItemIcon}"/>
                 <TextBlock Grid.Column="1" Text="{x:Bind loc:Strings.Tray_OpenRename}" Style="{StaticResource ItemText}"/>
             </Grid>
-            <Grid Tag="settings" Style="{StaticResource ItemRow}">
+            <Border x:Name="SettingsSeparator" Style="{StaticResource Separator}" Visibility="Collapsed"/>
+            <Grid x:Name="SettingsItem" Tag="settings" Style="{StaticResource ItemRow}">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <c:PaneIcon Glyph="gear" Style="{StaticResource ItemIcon}"/>
                 <TextBlock Grid.Column="1" Text="{x:Bind loc:Strings.Tray_Settings}" Style="{StaticResource ItemText}"/>
@@ -140,8 +155,8 @@
                 <StackPanel x:Name="PauseKeys" Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center"/>
             </Grid>
 
-            <Border Style="{StaticResource Separator}"/>
-            <Grid Tag="exit" Style="{StaticResource ItemRow}">
+            <Border x:Name="ExitSeparator" Style="{StaticResource Separator}"/>
+            <Grid x:Name="ExitItem" Tag="exit" Style="{StaticResource ItemRow}">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <c:PaneIcon Glyph="power" Style="{StaticResource ItemIcon}"/>
                 <TextBlock Grid.Column="1" Text="{x:Bind loc:Strings.Tray_Exit}" Style="{StaticResource ItemText}"/>

@@ -1,7 +1,13 @@
 namespace Pane.Settings;
 [Flags] public enum KeyModifiers { None=0, Ctrl=1, Alt=2, Shift=4, Win=8 }
 public enum ThemeMode { System, Light, Dark }
-public sealed record PaneSettings(int Version, GeneralSettings General, LauncherSettings Launcher, ClipboardSettings Clipboard) { AiSettings ai=new(); public AiSettings Ai { get=>ai; init=>ai=value??new(); } IconSettings icons=new(); public IconSettings Icons { get=>icons; init=>icons=value??new(); } SuperPanelSettings superPanel=new(); public SuperPanelSettings SuperPanel { get=>superPanel; init=>superPanel=value??new(); } UpdateSettings update=new(); public UpdateSettings Update { get=>update; init=>update=value??new(); } RenameSettings rename=new(); public RenameSettings Rename { get=>rename; init=>rename=value??new(); } FolderJumpSettings folderJump=new(); public FolderJumpSettings FolderJump { get=>folderJump; init=>folderJump=value??new(); }
+public sealed record PaneSettings(int Version, GeneralSettings General, LauncherSettings Launcher, ClipboardSettings Clipboard) {
+    AppLibrarySettings appLibrary = new();
+    public AppLibrarySettings AppLibrary { get => appLibrary; init => appLibrary = value ?? new(); }
+    AiSettings ai=new(); public AiSettings Ai { get=>ai; init=>ai=value??new(); } IconSettings icons=new(); public IconSettings Icons { get=>icons; init=>icons=value??new(); } SuperPanelSettings superPanel=new(); public SuperPanelSettings SuperPanel { get=>superPanel; init=>superPanel=value??new(); } UpdateSettings update=new(); public UpdateSettings Update { get=>update; init=>update=value??new(); } RenameSettings rename=new(); public RenameSettings Rename { get=>rename; init=>rename=value??new(); } FolderJumpSettings folderJump=new(); public FolderJumpSettings FolderJump { get=>folderJump; init=>folderJump=value??new(); }
+    // 受限单键按动作标识保存在本机。旧字段始终保留原组合键或双敲。
+    LocalHotkeyOverrides localHotkeys = new();
+    public LocalHotkeyOverrides LocalHotkeys { get => localHotkeys; init => localHotkeys = value ?? new(); }
     Pane.Contracts.SyncOptions syncOptions = new();
     public Pane.Contracts.SyncOptions SyncOptions { get => syncOptions; init => syncOptions = value ?? new(); }
     public bool RemoteAppExclusionMigrated { get; init; }
@@ -31,8 +37,10 @@ public sealed record FolderJumpSettings(bool Enabled=true, Hotkey? JumpHotkey=nu
 // CloseAfterCopy = 复制后关闭窗口；DragPunctuation = 拖选时带上中间的标点；Join = 选中的几段不挨着时怎么接（记住上次选的）
 public enum WordsJoin { Smart, Space, Line }
 // 备忘录（设计加，2026-11-25，任务 123）：Hotkey = 呼出热键（默认不设，同分词），按下打开窗口并新建一条
-public sealed record MemoSettings(Hotkey? Hotkey=null);
-// 截图（设计加，2026-11-27，任务 165）：Hotkey = 截图热键（null = 默认 Ctrl+F1；只支持组合键）；
+// 2026-12-10（任务 198）拆成两个热键：Hotkey 保留原名和原义，界面上叫「新建备忘录」（动作 Id "memo"，老配置零迁移、降级安全）；
+// OpenHotkey = 「打开备忘录」（动作 Id "memo-open"，只打开窗口、不新建）。两个都默认不设，窗口在前台时再按收起
+public sealed record MemoSettings(Hotkey? Hotkey=null, Hotkey? OpenHotkey=null);
+// 截图（设计加，2026-11-27，任务 165）：Hotkey = 截图热键（null = 默认 Ctrl+F1；本机功能键及鼠标键另存 LocalHotkeys）；
 // SaveFolder = 「保存」存到哪（null = 「图片\Pane 截图」）
 // 设计加（2026-12-01，PANE-24，issue 103，任务 173）：PinHotkey = 「贴图」热键——把剪贴板里现在的内容贴到屏幕上（null = 不设，默认；同分词、备忘录）；
 // 截图选区时按它 = 把选区贴图（同工具条「贴图」F3）
@@ -40,17 +48,23 @@ public sealed record MemoSettings(Hotkey? Hotkey=null);
 // DetectQr = 框好后自动识别二维码；ColorFormat / ColorTemplate = 放大镜和复制颜色的格式（Custom 时用模板，最长 64 字）；
 // Beautify = 美化（null = 全关）；Presets = 自己存的区域尺寸（物理像素，最多 8 个，null = 没有）。
 // 贴图进阶（设计加，2026-12-02，PANE-28，任务 175）：PinsToggleHotkey = 隐藏 / 显示全部贴图，PinRestoreHotkey = 恢复关闭的贴图，
-// PinPassThroughHotkey = 取消贴图穿透；都是 null = 不设（点「设置」先填 Ctrl+Shift+F2 / Ctrl+F3 / Ctrl+Shift+F3）。
-// 长截图与录屏（设计加，2026-12-02，PANE-29，任务 176 / 177 / 181）：RecordHotkey = 录屏热键（null = 不设，点「设置」先填 Ctrl+Alt+F1）；
-// Record = 录屏设置（null = 全用默认）；LongShotTrim = 长截图结束时自动裁掉两侧空白和滚动条（默认开）。
+// PinPassThroughHotkey = 取消贴图穿透；都是 null = 不设。
+// 长截图与录屏（设计加，2026-12-02，PANE-29，任务 176 / 177 / 181）：RecordHotkey = 录屏热键（null = 不设）；
+// Record = 录屏设置（null = 全用默认）；LongShotTrim = 长截图结束时自动裁掉两侧空白和滚动条（默认关）。
 // 这些都只存本机，不跟云同步（同一期）。
+// 离线文字识别（设计加，2026-12-07，PANE-46，任务 190）：Ocr = 识别引擎偏好和离线模型的保存位置（null = 全用默认）。
+// 整项本机专属（模型装在哪台电脑、哪个盘各不相同）：LocalSettingsFields 已排除 Screenshot.Ocr，不同步、不导出、导入时保留本机的。
+// 原位译文（设计加，2026-12-09，PANE-47，任务 196）：TranslateInPlace = 截图工具条和图片贴图的「翻译」直接在贴图上原位显示译文（默认；用户定老用户升级后也是，旧文件缺这一项读出来即 true）；false = 照旧打开翻译窗口。
+// 选区内中键贴图（设计加，2026-12-09，PANE-51，任务 195）：截图层上点击鼠标中键直接贴图，默认开；随设置同步。
 public sealed record ScreenshotSettings(Hotkey? Hotkey=null, string? SaveFolder=null, Hotkey? PinHotkey=null,
     Hotkey? DelayHotkey=null, int DelaySeconds=3, bool DetectQr=true, ColorFormat ColorFormat=ColorFormat.Hex, string? ColorTemplate=null,
     ScreenshotBeautify? Beautify=null, ScreenshotPreset[]? Presets=null,
     Hotkey? PinsToggleHotkey=null, Hotkey? PinRestoreHotkey=null, Hotkey? PinPassThroughHotkey=null,
-    Hotkey? RecordHotkey=null, RecordSettings? Record=null, bool LongShotTrim=true)
+    Hotkey? RecordHotkey=null, RecordSettings? Record=null, bool LongShotTrim=false, OcrSettings? Ocr=null,
+    bool TranslateInPlace=true, bool SelectionMiddlePin=true)
 {
     [System.Text.Json.Serialization.JsonIgnore] public RecordSettings Recording=>Record??new();
+    [System.Text.Json.Serialization.JsonIgnore] public OcrSettings OcrOptions=>Ocr??new();
     public static readonly Hotkey DefaultHotkey=new(KeyModifiers.Ctrl,0x70);   // VK_F1
     [System.Text.Json.Serialization.JsonIgnore] public Hotkey EffectiveHotkey=>Hotkey??DefaultHotkey;
     public static readonly int[] DelayChoices=[3,5,10];
@@ -66,6 +80,24 @@ public sealed record ScreenshotSettings(Hotkey? Hotkey=null, string? SaveFolder=
 /// Custom = 自定义模板，占位符 {r} {g} {b}（0～255）、{R} {G} {B}（两位大写十六进制）、{h} {s} {l}（HSL 整数）、{L} {a} {bb}（Oklab 三位小数）、{{ }} 转义。
 /// </summary>
 public enum ColorFormat { Hex, Rgb, Hsl, Oklab, Custom }
+
+/// <summary>
+/// 文字识别引擎（PANE-46，任务 190）。System = 系统自带（Windows.Media.Ocr，不用下载）；
+/// Offline = 离线增强模型（PP-OCRv6，设置里按需下载；没下载、下载中、损坏、找不到时自动用系统自带，结果里写明实际用的引擎）。
+/// 两种都在本机识别，不联网、不发图片。名字不叫 OcrEngine：服务里同时引用 Windows.Media.Ocr，会和系统的 OcrEngine 重名。
+/// </summary>
+public enum OcrEngineKind { System, Offline }
+
+/// <summary>
+/// 文字识别设置（PANE-46，任务 190，docs/design.md「离线文字识别」）。整项只存本机（LocalSettingsFields 排除 Screenshot.Ocr）。
+/// </summary>
+/// <param name="Engine">优先用哪个引擎。默认 Offline：模型就绪就用离线模型，没下载时和 System 一样。界面只在模型已安装（含损坏、找不到）时显示这个选择。</param>
+/// <param name="ModelDirectory">
+/// 离线模型目录（完整路径，就是放模型文件的那一层；不是用户选的父文件夹）。null = 默认位置：安装版 <c>%LocalAppData%\Pane\ocr-models</c>，
+/// 便携版 <c>data\ocr-models</c>（PANE_DATA_DIR / 开发隔离目录优先，同 RuntimeMode）。只由离线模型服务在迁移 / 换位置成功后写（IOcrModelManager.MoveAsync），界面不直接改。
+/// 识别引擎（EXE / DLL）不放这里，固定在安装目录下，见任务 190「阶段 B」。
+/// </param>
+public sealed record OcrSettings(OcrEngineKind Engine=OcrEngineKind.Offline, string? ModelDirectory=null);
 
 /// <summary>录屏输出格式（PANE-29）：Mp4 = H.264（系统 Media Foundation）；Gif = 动图（系统 WIC）。不做 WebP（2026-12-02 用户定）。</summary>
 public enum RecordFormat { Mp4, Gif }
@@ -130,34 +162,136 @@ public enum SuperPanelButton { Middle=2, X1=4, X2=8 }
 public sealed record SuperPanelSettings(bool Enabled=true, SuperPanelButton TriggerButton=SuperPanelButton.X1, int HoldMilliseconds=400, bool PauseInFullscreen=true, bool ClipboardFallback=true)
 {
     string[] disabledPrograms=[];
+    /// <summary>
+    /// 停用超级面板的程序（完整路径，同一文件夹里的程序都算）。184 起它是「按程序规则」里「停用」那几条的镜像：
+    /// 设置页只通过 <see cref="WithRules"/> 改，两项一起写；手势服务照旧只读这一项（不用改引擎），降级到老版本也照常生效。
+    /// </summary>
     public string[] DisabledPrograms { get=>disabledPrograms; init=>disabledPrograms=value??[]; }
     /// <summary>
-    /// 面板里的动作（设计加，2026-10-30），按显示顺序；最多 <see cref="MaxActions"/> 个。
-    /// Id：AI 预设动作 "ai:&lt;动作 Id&gt;"、"search"（默认站点搜索）、"copy"（复制）。认不出的 Id 跳过。
-    /// null = 默认：全部 AI 预设动作，再加搜索、复制，取前 6 个。自动翻译时的那一排是固定的，不受这项影响。
+    /// 选中文字时的动作（设计加，2026-10-30；184 放宽到 12 个），按显示顺序；最多 <see cref="MaxActions"/> 个，1～6 个一排，7～12 个折成两排。
+    /// Id 写法见 <see cref="SuperActionIds"/>：AI 预设动作 "ai:&lt;动作 Id&gt;"（与「设置 → AI」共用预设池）、内置动作（"search"、"copy" 等）、自定义动作 "custom:&lt;Id&gt;"。认不出的 Id 跳过。
+    /// null = 默认：全部 AI 预设动作，再加搜索、复制，取前 6 个（老用户没改过的照旧）。自动翻译时的那一排是固定的，不受这项影响。
     /// </summary>
     public string[]? Actions { get; init; }
-    public const int MaxActions=6;
-    public static string[] DefaultActions(IEnumerable<string> aiActionIds)=>[.. aiActionIds.Select(id=>"ai:"+id).Append("search").Append("copy").Take(MaxActions)];
+    /// <summary>选中文字时最多几个动作（184：6 → 12）。</summary>
+    public const int MaxActions=12;
+    /// <summary>一排最多几个（选中文字时）；超过折成两排，两排个数尽量平均（7 = 4 + 3）。</summary>
+    public const int ActionsPerRow=6;
+    /// <summary>默认显示几个（没改过设置时）。</summary>
+    public const int DefaultActionCount=6;
+    public static string[] DefaultActions(IEnumerable<string> aiActionIds)=>[.. aiActionIds.Select(id=>SuperActionIds.AiPrefix+id).Append(SuperActionIds.Search).Append(SuperActionIds.Copy).Take(DefaultActionCount)];
+    /// <summary>选中文字时实际用的 Id 列表：没设过用默认；老配置原样沿用、不打乱顺序。</summary>
+    public string[] TextActionIds(IEnumerable<string> aiActionIds)=>Actions??DefaultActions(aiActionIds);
+
+    /// <summary>
+    /// 选中文件时的动作（184，设计加，2026-12-03），按显示顺序；最多 <see cref="MaxFileActions"/> 个，一排 4 个、超过换行。
+    /// 可放内置的文件动作（<see cref="SuperActionIds.FileBuiltins"/>）和场景含「选中文件」的自定义动作。null = 默认 <see cref="DefaultFileActions"/>。
+    /// </summary>
+    public string[]? FileActions { get; init; }
+    public const int MaxFileActions=8;
+    public static readonly string[] DefaultFileActions=[SuperActionIds.Rename,SuperActionIds.CopyFiles,SuperActionIds.CopyPath,SuperActionIds.CopyName];
+    public string[] FileActionIds=>FileActions??DefaultFileActions;
+
+    /// <summary>
+    /// 常用面板下方的小工具与快捷入口（184，设计加），按显示顺序；最多 <see cref="MaxHomeTools"/> 个，一排 4 个、超过换行。
+    /// 可放内置小工具（<see cref="SuperActionIds.HomeBuiltins"/>）和场景含「常用面板」的自定义动作。null = 默认 <see cref="DefaultHomeTools"/>（148 写死的五项，198 起在「新建备忘录」前加「打开备忘录」）。
+    /// </summary>
+    public string[]? HomeTools { get; init; }
+    public const int MaxHomeTools=8;
+    public static readonly string[] DefaultHomeTools=[SuperActionIds.Clipboard,SuperActionIds.Screenshot,SuperActionIds.MemoOpen,SuperActionIds.Memo,SuperActionIds.Files,SuperActionIds.Launcher];
+    public string[] HomeToolIds=>HomeTools??DefaultHomeTools;
+
+    SuperCustomAction[] customActions=[];
+    /// <summary>
+    /// 自定义动作（184，设计加）：发快捷键、打开程序 / 文件 / 文件夹 / 网址。只是一个池子，放不放进各场景由
+    /// <see cref="Actions"/> / <see cref="FileActions"/> / <see cref="HomeTools"/> / 程序规则里的 "custom:&lt;Id&gt;" 决定。最多 <see cref="MaxCustomActions"/> 个。
+    /// AI 动作不在这里：统一放「设置 → AI」的预设动作（<c>Ai.Actions</c>），这里只引用。
+    /// </summary>
+    public SuperCustomAction[] CustomActions { get=>customActions; init=>customActions=value??[]; }
+    public const int MaxCustomActions=30;
+    public SuperCustomAction? Custom(string id)=>id.StartsWith(SuperActionIds.CustomPrefix,StringComparison.Ordinal)?customActions.FirstOrDefault(a=>a is not null&&a.Id==id[SuperActionIds.CustomPrefix.Length..]):null;
+
+    /// <summary>
+    /// 按前台程序的规则（184，设计加）：停用、或在最前面追加至多 <see cref="MaxRuleActions"/> 个专属动作。只存顺序和「追加」的内容，
+    /// 「停用」以 <see cref="DisabledPrograms"/> 为准（见 <see cref="Rules"/>）。null = 还没改过（老配置）：全部由 <see cref="DisabledPrograms"/> 生成。
+    /// 一期不做「完全替换通用列表」（2026-12-03 用户定）。
+    /// </summary>
+    public SuperProgramRule[]? ProgramRules { get; init; }
+    public const int MaxRuleActions=4;
+    /// <summary>
+    /// 实际生效的程序规则（老配置无损过渡）：先按 <see cref="ProgramRules"/> 的顺序，「停用」只认还在 <see cref="DisabledPrograms"/> 里的，
+    /// 「追加」只认不在 <see cref="DisabledPrograms"/> 里的；<see cref="DisabledPrograms"/> 里还没有规则的程序接在后面、当「停用」。
+    /// 同一程序只取第一条。
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<SuperProgramRule> Rules
+    {
+        get
+        {
+            var disabled=new HashSet<string>(disabledPrograms.Where(p=>!string.IsNullOrWhiteSpace(p)),StringComparer.OrdinalIgnoreCase);
+            var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var list=new List<SuperProgramRule>();
+            foreach(var r in ProgramRules??[])
+            {
+                if(r is null||string.IsNullOrWhiteSpace(r.Program)||!seen.Add(r.Program))continue;
+                if(disabled.Contains(r.Program))list.Add(r with{Mode=SuperProgramRule.Disable});
+                else if(r.Mode==SuperProgramRule.Prepend)list.Add(r);
+            }
+            foreach(var p in disabledPrograms)if(!string.IsNullOrWhiteSpace(p)&&seen.Add(p))list.Add(new(p,SuperProgramRule.Disable));
+            return list;
+        }
+    }
+    /// <summary>改程序规则只走这里：写 <see cref="ProgramRules"/>，同时把「停用」的程序镜像到 <see cref="DisabledPrograms"/>。</summary>
+    public SuperPanelSettings WithRules(IEnumerable<SuperProgramRule> rules)
+    {
+        var list=rules.Where(r=>r is not null&&!string.IsNullOrWhiteSpace(r.Program)).DistinctBy(r=>r.Program,StringComparer.OrdinalIgnoreCase)
+            .Select(r=>r.Mode==SuperProgramRule.Prepend?r with{Actions=[.. r.Actions.Distinct().Take(MaxRuleActions)]}:r with{Mode=SuperProgramRule.Disable,Actions=[]}).ToArray();
+        return this with{ProgramRules=list,DisabledPrograms=[.. list.Where(r=>r.Mode==SuperProgramRule.Disable).Select(r=>r.Program)]};
+    }
+    /// <summary>
+    /// 前台程序（完整路径）命中的规则；没命中返回 null。匹配同 <see cref="DisabledPrograms"/>：路径相同，或在同一文件夹里（同手势的按程序设置）。
+    /// 完整路径优先于同文件夹。工程阶段 B 如另有统一的匹配器，改这里的实现即可，界面只调用这个方法。
+    /// </summary>
+    public SuperProgramRule? RuleFor(string? program)
+    {
+        if(string.IsNullOrWhiteSpace(program))return null;
+        var rules=Rules;
+        static string? Folder(string p){try{return System.IO.Path.GetDirectoryName(p);}catch(ArgumentException){return null;}}
+        var name=System.IO.Path.GetFileName(program);
+        // 只写了程序名（如 Code.exe，没有文件夹）的规则按程序名比
+        return rules.FirstOrDefault(r=>string.Equals(r.Program,program,StringComparison.OrdinalIgnoreCase)||r.Program.IndexOfAny(['\\','/'])<0&&string.Equals(r.Program,name,StringComparison.OrdinalIgnoreCase))
+            ??(Folder(program) is {Length:>0} dir?rules.FirstOrDefault(r=>string.Equals(Folder(r.Program),dir,StringComparison.OrdinalIgnoreCase)):null);
+    }
     /// <summary>
     /// 常用面板的应用（148，设计加，2026-11-26，issue 88）：应用 id（同 <c>LauncherSettings.PinnedApps</c> 里的 app:…），按显示顺序，最多 <see cref="MaxApps"/> 个。
-    /// 和启动器首页固定是两套。null = 还没设过：设置读入时（Normalize）拷一份 <c>Launcher.PinnedApps</c> 里 app: 开头的前 8 个写回，之后各管各的。
+    /// 和启动器首页固定是两套。null = 还没设过：设置读入时（Normalize）拷一份 <c>Launcher.PinnedApps</c> 里 app: 开头的前 <see cref="AppsPerPage"/> 个写回，之后各管各的。
+    /// Issue #127（2026-12-10 设计改）：超级面板每页 4 × 2 = <see cref="AppsPerPage"/> 个，多了翻页，1～8 打开当前页的应用；
+    /// 上限从 8 放宽到 <see cref="MaxApps"/>（4 页）：再多翻页找不如直接在启动器里搜，设置页列表也还看得过来；只是一串 id，存储上不成问题。
+    /// 读入时超过上限的截到前 <see cref="MaxApps"/> 个（老配置最多 8 个，不受影响）。
     /// </summary>
     public string[]? Apps { get; init; }
-    public const int MaxApps=8;
+    public const int MaxApps=32;
+    /// <summary>超级面板常用应用每页几个（4 × 2）；也是第一次从启动器首页固定拷过来的个数。</summary>
+    public const int AppsPerPage=8;
 }
 public sealed record GlassThemeParameters(double TintOpacity, double LuminosityOpacity, double Saturation, double Highlight, double Shadow, double ExtraBlur);
 public sealed record GeneralSettings(bool StartWithWindows, bool ShowTrayIcon, ThemeMode Theme, string AccentColor, double PanelRadius, double MotionSpeed, GlassThemeParameters GlassLight, GlassThemeParameters GlassDark,
     // 设计加（2026-11-26，issue 80，任务 154）：前台是全屏程序时，连按两下修饰键不呼出（组合键照常）。默认开，同手势 / 超级面板的「全屏程序中暂停」；
     // 「全屏」= 窗口铺满整块显示器且不是最大化窗口（任务栏自动隐藏或副屏上的最大化窗口不算）
-    bool DoubleTapPauseInFullscreen=true) { /* 界面字体（设计加，2026-10-30）：本机字体的字族名；null = 默认（MiSans VF，没装时微软雅黑）。重启后生效 */ public string? UiFont { get; init; } /* 界面语言（设计加，2026-11-02，任务 048）：null = 跟随系统（繁体系统用繁体，其余用简体）；"zh-Hans" / "zh-Hant"，以后加 "en"。重启后生效 */ public string? UiLanguage { get; init; } }
+    bool DoubleTapPauseInFullscreen=true) { public string[]? TrayItems { get; init; } /* 界面字体（设计加，2026-10-30）：本机字体的字族名；null = 默认（MiSans VF，没装时微软雅黑）。重启后生效 */ public string? UiFont { get; init; } /* 界面语言（设计加，2026-11-02，任务 048）：null = 跟随系统（繁体系统用繁体，其余用简体）；"zh-Hans" / "zh-Hant"，以后加 "en"。重启后生效 */ public string? UiLanguage { get; init; } }
 // DoubleTap（设计加，2026-11-04，054，issue 18）：true = 连按两下单个修饰键呼出，这时 Modifiers = None，
 // VirtualKey 只能是左右区分的修饰键 VK_LSHIFT / VK_RSHIFT / VK_LCONTROL / VK_RCONTROL / VK_LMENU / VK_RMENU（0xA0～0xA5）。
-// 只有启动器和剪贴板的热键允许这样设；不能用 RegisterHotKey 注册，宿主改用键盘钩子识别，没选时不挂钩子
+// 启动器、剪贴板、分词和备忘录支持双敲。宿主使用键盘钩子识别。
 public sealed record Hotkey(KeyModifiers Modifiers, ushort VirtualKey)
 {
+    public static Hotkey Unset { get; } = new(KeyModifiers.None, 0);
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsUnset => !DoubleTap && Modifiers == KeyModifiers.None && VirtualKey == 0;
     public bool DoubleTap { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public bool IsValidDoubleTap=>DoubleTap&&Modifiers==KeyModifiers.None&&VirtualKey is >= 0xA0 and <= 0xA5;
+}
+public sealed class LocalHotkeyOverrides : Dictionary<string, Hotkey>
+{
+    public LocalHotkeyOverrides() { }
+    public LocalHotkeyOverrides(LocalHotkeyOverrides source) : base(source, StringComparer.Ordinal) { }
 }
 public enum KeepInputMode { Clear, OneMinute, Always }
 public sealed record FavoriteEntry(string Path, bool IsFolder);
@@ -205,6 +339,7 @@ public sealed record LauncherSettings(Hotkey Hotkey, LauncherPosition? Position=
     public bool StartKey { get; init; }
     // 只用开始键：StartKey 开着时不再注册启动器热键（如 Alt+Space），只能用 Win / 开始按钮打开。StartKey 关着时不起作用
     public bool StartOnly { get; init; }
+    public StartTarget StartTarget { get; init; }
     // 设计加（2026-12-02，PANE-30，issue 96，任务 178）：未输入时在应用图块下方列出「最近文件」（Windows 的最近使用记录，个数 = FileRows）。
     // 默认关（用户定：屏幕共享时首页会露出文件名）；文件窗口未输入时的最近文件、「最近文件」命令不受它影响
     public bool HomeRecentFiles { get; init; }
@@ -287,7 +422,10 @@ public enum PortableKind { Folder, Program, Learned }
 public sealed record PortableEntry(string Path, PortableKind Kind, DateTimeOffset AddedAt);
 public sealed record LauncherPosition(string MonitorId, double X, double Y);
 // 本机专属位置；083 导出时跳过，不能随配置迁移到其他电脑。
-public sealed record StorageSettings(string? LargeFilesDirectory=null);
+// 任务 198（设计加，2026-12-10）：备忘录单独选位置。MemoDirectory = 备忘录文件夹（null = 默认 <数据目录>\备忘录，备忘录直接放在这个文件夹里）；
+// MemoSeparate = false 表示老配置（备忘录还跟着大文件位置走），工程在启动时迁移一次：大文件位置是自定义的就写 <大文件位置>\备忘录，然后置 true
+public sealed record StorageSettings(string? LargeFilesDirectory=null, string? MemoDirectory=null, bool MemoSeparate=false);
+public enum ClipDedupeScope { Consecutive, History }
 public enum ClipKeyHints { Button, Always, Off }
 public sealed record ClipboardSettings(Hotkey Hotkey,
     bool RecordText=true,bool RecordImages=true,bool RecordFiles=true,int Limit=500,
@@ -298,8 +436,32 @@ public sealed record ClipboardSettings(Hotkey Hotkey,
     ClipKeyHints KeyHints=ClipKeyHints.Button,double PanelHeight=0,
     // 设计加（2026-12-01，PANE-24「剪贴板二期」，任务 173）：宽度三档（320 / 372 / 456，标准 = 原来的 372）；
     // 高度：Fixed = 一直是 PanelHeight（原来的做法），Fit = 随内容，条目少时变矮，最高到 PanelHeight（拖边缘改的就是这个上限）
-    ClipWidth Width=ClipWidth.Standard,ClipHeightMode HeightMode=ClipHeightMode.Fit)
+    ClipWidth Width=ClipWidth.Standard,ClipHeightMode HeightMode=ClipHeightMode.Fit,
+    // 设计加（2026-12-07，187「剪贴板文件与局域网直传」）：从其他电脑接收的文件放在本机缓存目录，上限默认 2 GB（2048 MB），
+    // 超出时按最久未用清理；未固定、没有标签的条目收到的文件超过 FileCacheDays 天自动清理（默认 14）。固定、有标签的不自动清。
+    // 本机专属（各台电脑磁盘不同）：LocalSettingsFields 已排除，不同步、不导出；旧设置文件缺这两项时按这里的默认值读
+    long FileCacheMegabytes=2048,int FileCacheDays=14,ClipDedupeScope DedupeScope=ClipDedupeScope.Consecutive,
+    // 设计加（2026-12-10，issue 124）：自定义面板宽度（DIP）。0 = 沿用 Width 三档；拖动左右边缘松手时写入，双击边缘或在设置里点档位 / 恢复默认时归零。
+    // 同 PanelHeight 本机专属（各台电脑屏幕不同）：LocalSettingsFields 已排除，不同步、不导出；旧设置文件缺这一项时读出 0
+    double PanelWidth=0)
 {
+    /// <summary>面板最窄 = 紧凑档 320；拖动最宽到所在屏幕工作区的 90%（issue 124）。</summary>
+    public const double MinPanelWidth=320,MaxPanelWidthFraction=0.9;
+    /// <summary>三档预设宽度：紧凑 320 / 标准 372 / 加宽 456（PANE-24）。</summary>
+    public static double PresetWidth(ClipWidth w)=>w switch {ClipWidth.Compact=>320,ClipWidth.Wide=>456,_=>372};
+    /// <summary>
+    /// 实际面板宽度：PanelWidth &gt; 0 用自定义宽度，否则用三档。夹在 [320, maxDip]（maxDip 是所在屏幕工作区宽度的 90%，不知道时不封顶）；
+    /// 屏幕窄到放不下 320 时以屏幕为准。
+    /// </summary>
+    public double EffectiveWidth(double maxDip=double.PositiveInfinity)
+    {
+        double w=PanelWidth>0&&double.IsFinite(PanelWidth)?Math.Round(PanelWidth):PresetWidth(Width);
+        if(!(maxDip>0))maxDip=double.PositiveInfinity;
+        return Math.Clamp(w,Math.Min(MinPanelWidth,maxDip),Math.Max(Math.Min(MinPanelWidth,maxDip),maxDip));
+    }
+    /// <summary>存盘前整理：非数、负数、无穷记作 0（沿用三档）；过小的夹到 320，过大的夹到 8192（任何屏幕都放不下，读出时再按屏幕夹）。</summary>
+    public static double NormalizePanelWidth(double w)=>double.IsFinite(w)&&w>0?Math.Round(Math.Clamp(w,MinPanelWidth,8192)):0;
+
     string[] excludedPrograms=[];
     public string[] ExcludedPrograms {get=>excludedPrograms;init=>excludedPrograms=value??[];}
     // 面板快捷键（设计加，2026-12-01，PANE-24，任务 173）：键是 ClipKeyActions 的 Id，值是改过的组合键；没写的用 ClipKeyActions.Default。
@@ -314,12 +476,14 @@ public enum ClipHeightMode { Fit, Fixed }
 public static class ClipKeyActions
 {
     public const string PlainPaste="plain", Pin="pin", PinPanel="pin-panel", More="more", Edit="edit", Tags="tags", Words="words", Send="send",
-        Delete="delete", NextFilter="next-filter", PrevFilter="prev-filter", PinToScreen="pin-to-screen";
-    public static readonly string[] All=[PlainPaste,More,Pin,PinPanel,Tags,Edit,Words,Send,Delete,NextFilter,PrevFilter,PinToScreen];
+        Delete="delete", NextFilter="next-filter", PrevFilter="prev-filter", PinToScreen="pin-to-screen",
+        Copy="copy";   // 只复制、不粘贴（设计加，2026-12-10，PANE-55）：默认 Ctrl+C；搜索框里有选中文字时 Ctrl+C 仍复制那段文字
+    public static readonly string[] All=[PlainPaste,Copy,More,Pin,PinPanel,Tags,Edit,Words,Send,Delete,NextFilter,PrevFilter,PinToScreen];
     const ushort Enter=0x0D, Tab=0x09, DeleteKey=0x2E;
     public static Hotkey? Default(string action)=>action switch
     {
         PlainPaste=>new(KeyModifiers.Shift,Enter),
+        Copy=>new(KeyModifiers.Ctrl,(ushort)'C'),
         Pin=>new(KeyModifiers.Ctrl,(ushort)'P'),
         PinPanel=>new(KeyModifiers.Ctrl|KeyModifiers.Shift,(ushort)'P'),
         More=>new(KeyModifiers.Ctrl,(ushort)'K'),

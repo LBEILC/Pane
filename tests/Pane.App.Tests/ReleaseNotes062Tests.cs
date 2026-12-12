@@ -34,7 +34,12 @@ internal static class ReleaseNotes062Tests
             {
                 var start=new ProcessStartInfo("powershell.exe"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
                 foreach(var arg in new[]{"-NoProfile","-ExecutionPolicy","RemoteSigned","-File",Path.Combine(repo,"scripts","release-notes.ps1"),"-Source",source,"-Output",output,"-Version",version,"-Date","2026-11-05"})start.ArgumentList.Add(arg);
-                using var process=Process.Start(start)!;var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();await process.WaitForExitAsync();return(process.ExitCode,await stdout+await stderr);
+                using var process=Process.Start(start)!;
+                var stdout=process.StandardOutput.ReadToEndAsync();
+                var stderr=process.StandardError.ReadToEndAsync();
+                try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30)); }
+                finally { if (!process.HasExited) { process.Kill(true); await process.WaitForExitAsync(); } }
+                return(process.ExitCode,await stdout+await stderr);
             }
             var firstBuild=await Build();Check(firstBuild.Code==0,"empty next build: "+firstBuild.Text);
             using(var json=JsonDocument.Parse(File.ReadAllText(Path.Combine(output,"catalog.json")) ))Check(json.RootElement.GetArrayLength()==1,"empty next omitted");
@@ -126,7 +131,7 @@ internal static class ReleaseNotes062Tests
             Options(auto:false);using(var off=Service())Check(!StartupUpdate.TryInstall(off,updateStore),"auto update off");
             Options();File.WriteAllText(Path.Combine(data,"updates","Pane-Setup-0.1.100.exe"),"bad");using(var bad=Service())Check(!StartupUpdate.TryInstall(bad,updateStore),"tampered cache not installed");
         }
-        finally{SetupFiles.Delete(root);}
+        finally{TestTemp.Delete(root, "Pane-062-");}
         Console.WriteLine($"PASS 062 assertions={count}; externalRequests=0; realInstall=0");return count;
     }
     static string FindRepo(){for(var d=new DirectoryInfo(AppContext.BaseDirectory);d!=null;d=d.Parent)if(File.Exists(Path.Combine(d.FullName,"scripts","release-notes.ps1")))return d.FullName;throw new DirectoryNotFoundException();}

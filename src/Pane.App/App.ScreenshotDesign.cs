@@ -4,6 +4,7 @@
 // 二期（2026-12-02）：beauty（美化条 + 预览）/ qr（二维码小片）/ size-menu（尺寸菜单）/ format（放大镜按 Oklab 显示）/ pins（文字卡片、色卡贴图）。
 // 长截图与录屏（2026-12-02，PANE-29；设计预览时假装服务都支持，见 DesignData/CaptureSample.cs）：record（录屏模式）/ record-gif（录 GIF，标牌写输出尺寸）/
 // longshot（长截图面板，PANE_DESIGN_LONGSHOT 选状态）/ recording（录制条，PANE_DESIGN_RECORDING 选倒计时、录制中、已暂停）/ record-done（结果卡片）。
+// 延时截图（2026-12-09，任务 194）：delay（延时模式，延时条）/ delay-count（开始倒计时：截图层关掉、出倒计时条，到点带着选区重新打开截图层）。
 // PANE_DESIGN_SCREEN = 假屏幕 PNG（原型 screenshot.html?s=screen，脚本 scripts/capture-screenshot.ps1 生成）；
 // PANE_DESIGN_SHOT = 输出文件：状态摆好后截一张主显示器（截图层盖满整屏，贴图状态下面是演示背景），写完回 .screenshot-shot。
 using Pane.Contracts;
@@ -116,6 +117,7 @@ public sealed partial class App
                 if (main.CropFrame(card) is { } pixels) designPoster = new ScreenshotImage(card.Width, card.Height, pixels);
                 session.EnterRecordMode();
             }
+            if (state is "delay" or "delay-count") session.EnterDelayMode();
             if (state == "beauty")
             {
                 Store.Save(Store.Current with { Screenshot = Store.Current.Screenshot with { Beautify = new(true, true, 1, true, "Pane · 设计组") } });   // 不翻译：演示数据
@@ -125,6 +127,7 @@ public sealed partial class App
             session.Notify();
             if (state == "size-menu") main.DesignSizeMenu();
             if (state == "longshot") session.LongShot();
+            if (state == "delay-count") session.StartDelay();
             if (state is "recording" or "record-done")
             {
                 session.StartRecord();

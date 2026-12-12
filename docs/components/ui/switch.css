@@ -1,0 +1,43 @@
+/* 开关（<pane-switch>）：主题色只出现在「开」的轨道上；按下时滑块拉长、松开回弹。WinUI：Views/Controls/PaneSwitch（38 × 22，滑块 16）。 */
+
+/* 开关：主题色只出现在"开"的轨道上 */
+.switch {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  background: var(--fill-control);
+  box-shadow: inset 0 0 0 1px var(--stroke);
+  transition: background var(--dur-fast) var(--ease-smooth);
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+  transition: transform var(--dur-normal) var(--ease-spring);
+}
+.switch[aria-checked="true"] { background: var(--accent); box-shadow: none; }
+.switch[aria-checked="true"]::after { transform: translateX(16px); }
+.switch:disabled { opacity: 0.4; }
+
+/* 开关按下时滑块拉长，松开回弹（和 WinUI ToggleSwitch 的手感一致） */
+.switch::after { transition: transform var(--dur-normal) var(--ease-spring), width var(--dur-fast) var(--ease-smooth); }
+.switch:active:not(:disabled)::after { width: 21px; }
+.switch[aria-checked="true"]:active:not(:disabled)::after { transform: translateX(11px); }
+
+/* <pane-switch> 不是原生 button，:active / :disabled 用属性再写一遍 */
+pane-switch { display: inline-block; cursor: pointer; }
+pane-switch[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+pane-switch[aria-checked="true"] { background: var(--accent); box-shadow: none; }
+pane-switch[aria-checked="true"]::after { transform: translateX(16px); }
+pane-switch:not([aria-disabled="true"]):active::after { width: 21px; }
+pane-switch[aria-checked="true"]:not([aria-disabled="true"]):active::after { transform: translateX(11px); }

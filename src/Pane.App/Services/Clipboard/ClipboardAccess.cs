@@ -21,9 +21,12 @@ internal static class ClipboardAccess
 internal sealed class LauncherClipboardHistory(IClipboardHistory history,SettingsStore settings):IClipboardHistory
 {
     public IReadOnlyList<ClipEntry> Snapshot()=>settings.Current.Clipboard.Enabled?history.Snapshot():[];
+    public Task CopyAsync(string id,CancellationToken cancellationToken)=>history.CopyAsync(id,cancellationToken);
     public event EventHandler? Changed {add=>history.Changed+=value;remove=>history.Changed-=value;}
     public Task PasteAsync(string id,bool plainText,nint targetWindow,CancellationToken cancellationToken)=>history.PasteAsync(id,plainText,targetWindow,cancellationToken);
     public void SetPinned(string id,bool pinned)=>history.SetPinned(id,pinned);
     public void Delete(string id)=>history.Delete(id);
     public void ClearUnpinned()=>history.ClearUnpinned();
+    public IReadOnlyList<ClipTag> Tags()=>history.Tags();
+    public ClipTag CreateTag(string name,int? color)=>history.CreateTag(name,color);
 }

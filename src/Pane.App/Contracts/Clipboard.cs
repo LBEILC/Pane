@@ -37,6 +37,84 @@ public sealed record ClipEntry(
     public string? SourceDevice { get; init; }
     /// <summary>别的设备来的图片：原图在不在本机（docs/cloud.md「剪贴板同步」→ 图片）。本机复制的永远是 Local。</summary>
     public ClipOriginal Original { get; init; } = ClipOriginal.Local;
+    /// <summary>
+    /// 别的设备来的文件条目（187，docs/specs/187-剪贴板文件与局域网直传.md）：组里每个文件的描述和传输状态，顺序同复制时。
+    /// 本机复制的文件条目为 null（照旧只用 <see cref="Files"/>）。
+    /// 别的设备来的条目里，<see cref="Files"/> 只放已经收到并校验过的文件的本机路径（<see cref="ClipFileItem.LocalPath"/>，顺序同这里），
+    /// 所以粘贴、「粘贴路径」、打开都只作用在已完成的几项上；一项都没完成时 Files 为空数组。
+    /// </summary>
+    public IReadOnlyList<ClipFileItem>? FileItems { get; init; }
+}
+
+/// <summary>
+/// 文件传输的固定口径（187 已拍板，2026-12-07）。界面文案里 20 MiB 写成「20 MB」、4 GiB 写成「4 GB」。
+/// </summary>
+public static class ClipFileLimits
+{
+    /// <summary>单个文件经 Pane 云中转的上限（含等号）：20 MiB = 20,971,520 字节，按单文件明文长度判断。</summary>
+    public const long RelayMaxBytes = 20L * 1024 * 1024;
+    /// <summary>局域网直传的上限：单个文件、以及一次复制的整组文件合计都不超过 4 GiB（含等号）。超过的组不发布到其他设备。</summary>
+    public const long LanMaxBytes = 4L * 1024 * 1024 * 1024;
+    /// <summary>分块大小：1 MiB（局域网和中转同一种块）。最后一块可以更短；0 字节的文件也有 1 块（空块），防止截断。</summary>
+    public const int ChunkBytes = 1024 * 1024;
+    /// <summary>一组最多 100 个文件；超过、或含文件夹的组只留在本机，不发布。</summary>
+    public const int MaxFilesPerGroup = 100;
+    /// <summary>同一对设备之间最多同时 2 路传输。</summary>
+    public const int LanParallelPerPeer = 2;
+    /// <summary>中转暂存保留 7 天（从上传完成算起），到期删除。</summary>
+    public static readonly TimeSpan RelayRetention = TimeSpan.FromDays(7);
+    /// <summary>服务签发的局域网设备凭据有效期 7 天；连不上 Pane 云时本机缓存的凭据最多用到它到期。</summary>
+    public static readonly TimeSpan CredentialLifetime = TimeSpan.FromDays(7);
+}
+
+/// <summary>
+/// 别的设备来的一个文件现在怎样（187）。按数字存进本机索引：只往后加，不插队。
+/// Remote：还没领取（文件在源设备上，或在 Pane 云暂存里），粘贴、打开或点「立即获取」时才开始。
+/// Queued：已请求，等空位（同一对设备最多 2 路）或等发现源设备。
+/// Transferring：正在接收，进度在 <see cref="ClipFileItem.VerifiedBytes"/>。
+/// Verifying：全部块已到，正在核对整文件 SHA-256、移入本机缓存。
+/// Ready：已校验、在本机缓存里，<see cref="ClipFileItem.LocalPath"/> 可用，能粘贴。
+/// Failed：这次没成功，原因在 <see cref="ClipFileItem.Error"/>（可重试的带 <see cref="ClipFileItem.RetryAt"/>）。
+/// Canceled：用户取消了；残片已清，条目还在，可以重新获取。
+/// Evicted：收到过，但本机缓存满了按最久未用清掉、或超过保留天数清掉了；还能重新获取（源设备在线或暂存未过期时）。
+/// </summary>
+public enum ClipFileState { Remote, Queued, Transferring, Verifying, Ready, Failed, Canceled, Evicted }
+
+/// <summary>
+/// 文件从哪条路来（187）。None：还没开始或无路可走；Lan：同一局域网直传，不花 Pane 云流量；
+/// Relay：经 Pane 云暂存中转（只限 ≤ 20 MB 的文件），下载计入流量。
+/// </summary>
+public enum ClipFileRoute { None, Lan, Relay }
+
+/// <summary>
+/// 别的设备来的文件条目里的一个文件（187）。前 5 个是同步记录里的描述（不可变：同一 FileId + Version 的内容永远一样），
+/// 其余是本机的传输状态（由文件传输服务维护，不上传）。
+/// </summary>
+/// <param name="FileId">文件 id：22 个字符（16 字节随机数 base64url），同一条剪贴板记录内唯一。</param>
+/// <param name="Version">不可变版本：22 个字符随机。源文件内容变了，源设备重新建版本（新条目）。</param>
+/// <param name="Name">显示名（含扩展名，不含任何目录）。接收端落盘前还要再清洗一次（见 187 阶段 B 细则），不信任来端。</param>
+/// <param name="Length">明文字节数。</param>
+/// <param name="Sha256">整个文件的 SHA-256，64 位大写十六进制。</param>
+public sealed record ClipFileItem(string FileId, string Version, string Name, long Length, string Sha256)
+{
+    /// <summary>分块大小（字节）。这一版固定 <see cref="ClipFileLimits.ChunkBytes"/>；读到别的值的旧/新版本按记录给的值算。</summary>
+    public int ChunkBytes { get; init; } = ClipFileLimits.ChunkBytes;
+    public ClipFileState State { get; init; } = ClipFileState.Remote;
+    /// <summary>正在用或上次成功用的路；Remote / Queued 时是预判的路（<see cref="ClipFileRoute.None"/> = 现在没路可走，原因在 Error）。</summary>
+    public ClipFileRoute Route { get; init; }
+    /// <summary>已经通过块认证（AES-GCM 标签核对过）的字节数。Ready 时等于 Length。</summary>
+    public long VerifiedBytes { get; init; }
+    /// <summary>Ready 时本机缓存里的完整路径；其他状态为 null。只在本机，不进同步记录。</summary>
+    public string? LocalPath { get; init; }
+    /// <summary>
+    /// 不能获取或这次失败的原因代码（Remote 时也可能有：表示现在点获取会遇到什么）。代码表见 Contracts/FileTransfer.cs 的 IClipboardFileTransfer。
+    /// 没问题时为 null。界面按代码取文案。
+    /// </summary>
+    public string? Error { get; init; }
+    /// <summary>可重试的错误（源设备离线、网络、对方忙）建议的下次重试时间；不可重试或马上能试为 null。</summary>
+    public DateTimeOffset? RetryAt { get; init; }
+    /// <summary>这个文件能不能经 Pane 云中转（≤ 20 MB，含等号）。</summary>
+    public bool Relayable => Length <= ClipFileLimits.RelayMaxBytes;
 }
 
 /// <summary>
@@ -54,9 +132,9 @@ public sealed record ClipTag(string Name, int? Color);
 /// <summary>操作列表里的「粘贴为…」（106）。都写成文字（ImageFile 除外），写法同 PasteAsync（自身标记、切回原窗口、等松开修饰键再 Ctrl+V）。</summary>
 public enum ClipPasteAs
 {
-    /// <summary>Files：完整路径，多个按行（CRLF）分开。</summary>
+    /// <summary>Files：完整路径，多个按行（CRLF）分开。远端文件组（187）只写已收好的项的本机路径。</summary>
     Paths,
-    /// <summary>Files：文件名（含扩展名），多个按行分开。</summary>
+    /// <summary>Files：文件名（含扩展名），多个按行分开。远端文件组（187）按 FileItems 的名字写全部项，不用先收好。</summary>
     FileNames,
     /// <summary>Image：把完整图片存成临时目录里的 PNG 文件（文件名照 Strings.Clipboard_ImageFileName），按文件（CF_HDROP）粘贴。</summary>
     ImageFile,
@@ -78,6 +156,8 @@ public interface IClipboardHistory
     /// 粘贴：把条目写回剪贴板（带「Pane 自己写的」标记，不再进历史），恢复 <paramref name="targetWindow"/> 为前台，
     /// 等用户松开修饰键后发送 Ctrl+V。<paramref name="plainText"/> 为 true 时只写纯文本。
     /// 界面先收起面板再调用。失败抛带类型的异常（目标窗口已关闭、权限受限、超时）。
+    /// 别的设备来的文件条目（187）：只写 <see cref="ClipEntry.Files"/> 里已完成的几项（CF_HDROP 指向本机缓存）；
+    /// 一项都没完成时界面不调这个，改调 IClipboardFileTransfer.FetchAsync（Contracts/FileTransfer.cs），面板留着显示进度。
     /// </summary>
     Task PasteAsync(string id, bool plainText, nint targetWindow, CancellationToken cancellationToken);
 
@@ -90,6 +170,20 @@ public interface IClipboardHistory
 
     /// <summary>按指定方式粘贴（见 <see cref="ClipPasteAs"/>）。条目类型不适用时抛 NotSupportedException。成功后同 PasteAsync 处理「粘贴后移到最前」。</summary>
     Task PasteAsAsync(string id, ClipPasteAs kind, nint targetWindow, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    // ---------------- 2026-12-10（PANE-55，issue 127）：只复制，不粘贴。规则见 docs/design.md「剪贴板只复制（Ctrl+C）」 ----------------
+
+    /// <summary>
+    /// 只复制：把条目写回系统剪贴板，**不切换窗口、不发送 Ctrl+V**，用户自己到目标位置粘贴。面板里 Ctrl+C、操作列表「复制」调用。
+    /// - 写回格式同 <see cref="PasteAsync"/>（plainText = false）：文字类写文字，<see cref="ClipEntry.Rich"/> 的连同保存的 HTML / RTF 一起写；
+    ///   图片写完整图片（<see cref="ClipEntry.ContentPath"/>，不是缩略图）；文件写 CF_HDROP。
+    ///   别的设备来的文件条目（187）只写 <see cref="ClipEntry.Files"/> 里已完成的几项；一项都没完成时界面不调这个（改为获取，同粘贴）。
+    ///   别的设备来的图片原图不在本机时，同粘贴：先下载原图再写；下不了时抛带原因的异常。
+    /// - 写的时候带「Pane 自己写的」标记，剪贴板监听不再把它记成一条新历史（不出现重复记录）。
+    /// - 成功后按「粘贴后移到最前」（<c>ClipboardSettings.MoveToTopAfterPaste</c>）同粘贴处理：开着就更新这一条的复制时间（挪到所在区最前）并触发 Changed；关着不动顺序。
+    /// - 界面先收起面板再调用（钉住时不收起）。失败抛带类型的异常（剪贴板被别的程序占用时 TimeoutException 等）；服务还没实现时抛 NotSupportedException，界面提示「当前版本暂不支持该动作」。
+    /// </summary>
+    Task CopyAsync(string id, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     /// <summary>
     /// 编辑文字类条目（Text / Code / Link / Color）：换成新文字，按内容重新判断类型，去掉保存的格式（Rich 变 false）；
@@ -111,6 +205,14 @@ public interface IClipboardHistory
 
     /// <summary>删除标签：只从所有条目上去掉这个名字，内容不删（之后按普通条目处理）。</summary>
     void DeleteTag(string name) { }
+
+    /// <summary>
+    /// 新建一个标签定义（设置 → 剪贴板 →「标签」的「新建标签」，2026-12-10；同 <see cref="INoteStore.CreateTag"/>）：排在最后，还没有条目用它。
+    /// 名字两端去空白；为空或色点不在 null / 1～6 时抛 ArgumentException（Message 给用户看，同 UpdateTag）；
+    /// 已有同名（不分大小写）时抛 ArgumentException（Settings_Clipboard_TagRenameFailed「已有同名标签」）。成功后存盘、触发 Changed。
+    /// 服务没实现时抛 NotSupportedException（设置页显示「当前版本暂不支持该动作」）。
+    /// </summary>
+    ClipTag CreateTag(string name, int? color) => throw new NotSupportedException();
 
     /// <summary>
     /// 历史存不进硬盘时的原因（045）：一句给用户看的中文，如「保存失败：文件被占用（已重试 12 次）」；正常时为 null。

@@ -148,7 +148,7 @@ internal static class ReleaseVerification
         {
             if (server != null) await server.DisposeAsync();
             // 只清理本次创建的随机临时目录。
-            Directory.Delete(root, true);
+            TestTemp.Delete(root, "Pane-release-verify-");
             Console.WriteLine("cleanup=passed; server=stopped");
         }
     }

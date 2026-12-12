@@ -9,6 +9,14 @@ internal sealed class SyncRecord
 {
     public string Category { get; set; } = "";
     public long Base { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Operation { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Writer { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? WriterName { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonObject? Applied { get; set; }
     public string Device { get; set; } = "";
     public JsonObject? Body { get; set; }
     // 旧日志中的待发记录和冲突合并后的记录都必须遵守当前的同步范围。
@@ -32,10 +40,17 @@ internal sealed class SyncJournal
     public string? Account { get; set; }
     public string? KeyId { get; set; }
     public long Cursor { get; set; }
+    public string? Checkpoint { get; set; }
+    // 包含待发操作的确切密文及其依赖；成功确认前始终可以按原路径重放。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonObject? Pending { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Overwrite { get; set; }
     public bool NotesEnabled { get; set; }
     public bool SettingsEnabled { get; set; }
     public long LauncherSwitchesRestoredAt { get; set; }
     public bool ClipboardEnabled { get; set; }
+    public bool ClipboardFilesEnabled { get; set; }
     public bool UsageEnabled { get; set; }
     public bool Initialized { get; set; }
     public DateTimeOffset? LastSuccess { get; set; }
@@ -65,14 +80,15 @@ internal static class SyncData
     // TODO(design): 本机环境和绑定本机条目标识的设置先留在本机，待设计确认完整清单。
     static readonly HashSet<string> Local = [
         .. LocalSettingsFields.Paths.Select(p => string.Join('.', p)),
-        "Version", "SuperPanel.DisabledPrograms", "Modules", "General.UiFont", "Clipboard.KeepHotkeyWithWinV",
-        "Launcher.StartKey", "Launcher.StartOnly", "Launcher.Width", "Launcher.Portable", "Launcher.Favorites", "Launcher.PinnedApps",
+        "Version", "SuperPanel.DisabledPrograms", "SuperPanel.ProgramRules", "Modules", "General.UiFont", "Clipboard.KeepHotkeyWithWinV",
+        "Launcher.StartKey", "Launcher.StartOnly", "Launcher.StartTarget", "Launcher.Width", "Launcher.Portable", "Launcher.Favorites", "Launcher.PinnedApps",
         "Launcher.AppAliases", "Launcher.HiddenItems", "Icons.CustomIcons", "Icons.Overrides",
         "Ai.LastImageAction", "Ai.ProxyMode", "Ai.ProxyUrl", "Ai.ApiEndpoint", "Ai.Endpoints", "Ai.ApiBaseUrl", "Ai.ApiModel",
         "Update.Source", "Update.IgnoredVersion", "Update.NewsShown", "Update.AutoInstallFailedVersion", "Update.SeenVersion",
         "Ai.Disabled", "SuperPanel.Enabled", "FolderJump.Enabled", "Clipboard.Enabled"
     ];
-    internal static bool IsLocal(string path) => Local.Contains(path) || path.StartsWith("Modules.", StringComparison.Ordinal);
+    internal static bool IsLocal(string path) => Local.Contains(path) || path.StartsWith("Modules.", StringComparison.Ordinal)
+        || path.StartsWith("Ai.Translation.", StringComparison.Ordinal);
     internal static JsonObject Leaves(PaneSettings settings)
     {
         var flat = new JsonObject();
@@ -89,7 +105,7 @@ internal static class SyncData
                         ? stored?.DeepClone() : DictionaryDefault(sections, id);
                 return;
             }
-            if (value is JsonObject obj && !path.EndsWith("Hotkey", StringComparison.Ordinal))
+            if (value is JsonObject obj && path != "AppLibrary.Layout" && !path.EndsWith("Hotkey", StringComparison.Ordinal))
                 foreach (var (name, child) in obj) Walk(path.Length == 0 ? name : path + "." + name, child);
             else flat[path] = value?.DeepClone();
         }
@@ -148,7 +164,10 @@ internal static class SyncData
         }
         var next = root.Deserialize(SettingsJson.Default.PaneSettings)!;
         SettingsStore.Validate(next);
-        return next with { SyncOptions = current.SyncOptions };
+        return next with { SyncOptions = current.SyncOptions,
+            Ai = next.Ai with { Translation = current.Ai.Translation },
+            AppLibrary = patch.ContainsKey("AppLibrary.Layout") ? next.AppLibrary :
+                next.AppLibrary with { Layout = current.AppLibrary.Layout } };
     }
 
     static JsonNode Read(string directory, string file, JsonNode empty) =>

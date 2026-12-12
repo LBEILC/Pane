@@ -62,15 +62,28 @@ public sealed partial class AiService : IAiService,IAiSetup,IDisposable
         foreach(var id in customIds.Except(next))secrets.Write(KeyFile(id),null);
         customIds=next;models=[];modelsSource=null;
     }Notify();}
-    public AiStatus Status=>!moduleEnabled?AiStatus.NotConfigured:store.Current.Ai.Provider==AiProvider.Api?(AiSettings.ValidUrl(store.Current.Ai.CurrentEndpoint.BaseUrl)&&!string.IsNullOrWhiteSpace(Key(store.Current.Ai))&&!string.IsNullOrWhiteSpace(store.Current.Ai.CurrentEndpoint.Model)?AiStatus.Ready:AiStatus.NotConfigured):Account!=null?AiStatus.Ready:AiStatus.NeedsSignIn;
-    public string? CurrentModelId {get{var s=store.Current.Ai;return s.Provider==AiProvider.Api?s.CurrentEndpoint.Model:s.ChatGptModel??models.FirstOrDefault()?.Id;}}
+    public AiStatus Status
+    {
+        get
+        {
+            if (!moduleEnabled) return AiStatus.NotConfigured;
+            var settings = store.Current.Ai;
+            if (settings.UseCloud) return CloudProblem == null ? AiStatus.Ready : AiStatus.CloudUnavailable;
+            if (settings.Provider != AiProvider.Api) return Account != null ? AiStatus.Ready : AiStatus.NeedsSignIn;
+            var endpoint = settings.CurrentEndpoint;
+            return AiSettings.ValidUrl(endpoint.BaseUrl) && !string.IsNullOrWhiteSpace(Key(settings)) &&
+                !string.IsNullOrWhiteSpace(endpoint.Model) ? AiStatus.Ready : AiStatus.NotConfigured;
+        }
+    }
+    public string? CurrentModelId {get{var s=store.Current.Ai;return s.UseCloud?CloudModel(cloud?.Models,s,null)?.Id:s.Provider==AiProvider.Api?s.CurrentEndpoint.Model:s.ChatGptModel??models.FirstOrDefault()?.Id;}}
     string? ModelName(string? id){lock(gate)return modelsSource==ModelSource(store.Current.Ai)?models.FirstOrDefault(m=>m.Id==id)?.DisplayName??id:id;}
-    public string? CurrentModelName=>ModelName(CurrentModelId);
-    static string? TranslationModel(AiSettings s)=>s.Provider==AiProvider.ChatGpt?s.TranslationModel:s.CurrentEndpoint.TranslationModel;
-    public string? TranslationModelName=>ModelName(TranslationModel(store.Current.Ai)??CurrentModelId);
+    public string? CurrentModelName => store.Current.Ai.UseCloud ? CloudModel(cloud?.Models, store.Current.Ai, null)?.DisplayName : ModelName(CurrentModelId);
+    static string? TranslationModel(AiSettings s)=>s.UseCloud?s.CloudTranslationModel:s.Provider==AiProvider.ChatGpt?s.TranslationModel:s.CurrentEndpoint.TranslationModel;
+    public string? TranslationModelName => store.Current.Ai.UseCloud ? CloudModel(cloud?.Models, store.Current.Ai, store.Current.Ai.CloudTranslationModel)?.DisplayName : ModelName(TranslationModel(store.Current.Ai)??CurrentModelId);
     public IReadOnlyList<AiAction> Actions=>store.Current.Ai.Actions.Select(a=>new AiAction(a.Id,a.Label,a.Glyph,a.PromptTemplate)).ToArray();
     public string? ApiKeyMask {get{var value=Key(store.Current.Ai);return value==null?null:value.Length<=8?"••••":value[..4]+"…"+value[^4..];}}
-    public void SaveApiKey(string value){value=value.Trim();if(value.Any(char.IsControl))throw new AiCredentialException(Strings.Ai_InvalidKeyFormat);lock(gate){secrets.Write(KeyFile(store.Current.Ai.CurrentEndpoint.Id),value.Length==0?null:value);}Notify();}
+    internal event Action? ApiKeyChanged;
+    public void SaveApiKey(string value){value=value.Trim();if(value.Any(char.IsControl))throw new AiCredentialException(Strings.Ai_InvalidKeyFormat);lock(gate){secrets.Write(KeyFile(store.Current.Ai.CurrentEndpoint.Id),value.Length==0?null:value);}ApiKeyChanged?.Invoke();Notify();}
     internal static SocketsHttpHandler CreateHandler(AiSettings settings)
     {
         var handler=new SocketsHttpHandler{AllowAutoRedirect=false,UseCookies=false,PooledConnectionIdleTimeout=TimeSpan.FromSeconds(30)};
@@ -99,17 +112,19 @@ public sealed partial class AiService : IAiService,IAiSetup,IDisposable
         var settings=store.Current.Ai;
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken,lifetime.Token,ModuleToken());
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
-        if(settings.Provider==AiProvider.Api&&!AiSettings.ValidUrl(settings.CurrentEndpoint.BaseUrl))throw new AiCredentialException(Strings.Ai_NotConfigured);
+        var service = settings.UseCloud ? RequireCloud() : null;
+        if(service == null && settings.Provider==AiProvider.Api&&!AiSettings.ValidUrl(settings.CurrentEndpoint.BaseUrl))throw new AiCredentialException(Strings.Ai_NotConfigured);
         // 只探测地址，不发送认证、正文，也不跟随重定向。
-        using var request=new HttpRequestMessage(HttpMethod.Head,settings.Provider==AiProvider.ChatGpt?endpoints.Probe:settings.CurrentEndpoint.BaseUrl);
+        using var request=new HttpRequestMessage(HttpMethod.Head,service?.GatewayBaseUrl ?? (settings.Provider==AiProvider.ChatGpt?endpoints.Probe:settings.CurrentEndpoint.BaseUrl));
         try{
-            using var response=await Client(settings).SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
+            using var response=service == null ? await Client(settings).SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token)
+                : await service.ProbeAsync(request, timeout.Token);
             if(response.StatusCode==HttpStatusCode.ProxyAuthenticationRequired)throw new AiNetworkException(Strings.Ai_ProxyAuthenticationFailed);
             if((int)response.StatusCode>=500)throw new AiNetworkException(Strings.Ai_EndpointUnreachable);
             // 401、403、404、405 等响应也证明目标 HTTP 服务可达。
         }catch(OperationCanceledException) when(!cancellationToken.IsCancellationRequested&&!lifetime.IsCancellationRequested){throw new AiNetworkException(Strings.Ai_ConnectionTimeout);}
         catch(HttpRequestException e){
-            throw new AiNetworkException(e.HttpRequestError==HttpRequestError.ProxyTunnelError?Strings.Ai_ProxyRejected:settings.Proxy==AiProxyMode.Custom&&e.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError?Strings.Ai_ProxyUnreachable:Strings.Ai_EndpointNetworkFailed);
+            throw new AiNetworkException(e.HttpRequestError==HttpRequestError.ProxyTunnelError?Strings.Ai_ProxyRejected:service == null && settings.Proxy==AiProxyMode.Custom&&e.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError?Strings.Ai_ProxyUnreachable:Strings.Ai_EndpointNetworkFailed);
         }catch(IOException){throw new AiNetworkException(Strings.Ai_ConnectionInterrupted);}
     }
     internal async Task<HttpResponseMessage> Send(HttpRequestMessage request,AiSettings settings,CancellationToken ct)
@@ -143,6 +158,15 @@ public sealed partial class AiService : IAiService,IAiSetup,IDisposable
             if(response.IsSuccessStatusCode)return response;
             using(response){if(chat&&response.StatusCode==HttpStatusCode.Unauthorized&&!refreshed){refreshed=true;await Access(settings,ct,true);continue;}
                 var bodyError=await Json(response,ct);
+                if (!chat && (apiKey?.StartsWith("sk-pane-", StringComparison.Ordinal) == true ||
+                    request.RequestUri?.IdnHost == "ai.lubeiluchen.com"))
+                {
+                    var code = GatewayError(bodyError);
+                    if ((int)response.StatusCode == 402 && code == "insufficient_points")
+                        throw new AiCloudException(AiCloudProblem.InsufficientPoints, false);
+                    if (response.StatusCode == HttpStatusCode.Forbidden && code == "key_disabled")
+                        throw new AiCredentialException(AiProtocol.String(bodyError.GetProperty("error"), "message") ?? AiProtocol.String(bodyError, "message") ?? code);
+                }
                 if (hasImages && (int)response.StatusCode is >=400 and <500 && AiProtocol.UnsupportedImages(bodyError))
                     throw new AiUnsupportedInputException("当前模型不支持识别图片，换一个支持识图的模型再试");
                 if((response.StatusCode==HttpStatusCode.BadRequest||!anthropic&&(int)response.StatusCode==422)&&retryBody!=null){var replacement=retryBody(bodyError);retryBody=null;if(replacement!=null){body=replacement;continue;}}
@@ -165,13 +189,21 @@ public sealed partial class AiService : IAiService,IAiSetup,IDisposable
         =>Stream(store.Current.Ai,messages.ToArray(),modelId,cancellationToken);
     async IAsyncEnumerable<string> Stream(AiSettings settings,IReadOnlyList<AiChatMessage> messages,string? modelId,[EnumeratorCancellation] CancellationToken cancellationToken,bool test=false)
     {
-        CancellationToken sessionToken;lock(gate)sessionToken=settings.Provider==AiProvider.ChatGpt?session.Token:default;
-        using var total=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken,lifetime.Token,sessionToken,ModuleToken());total.CancelAfter(TotalTimeout);
+        var moduleToken = ModuleToken();
+        var service = settings.UseCloud ? RequireCloud() : null;
+        var owner = service?.CurrentSession;
+        if (service != null && owner == null) throw new AiCloudException(AiCloudProblem.SignInRequired);
+        CancellationToken sessionToken;lock(gate)sessionToken=owner?.Token ?? (settings.Provider==AiProvider.ChatGpt?session.Token:default);
+        using var total=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken,lifetime.Token,sessionToken,moduleToken);total.CancelAfter(TotalTimeout);
         using var first=CancellationTokenSource.CreateLinkedTokenSource(total.Token);first.CancelAfter(FirstTimeout);
-        await using var iterator=RunCore(settings,messages,modelId,first,first.Token,test).GetAsyncEnumerator(first.Token);
+        var stream = service == null ? RunCore(settings,messages,modelId,first,first.Token,test)
+            : CloudStream(service,owner!,settings,messages,modelId,first,first.Token);
+        await using var iterator=stream.GetAsyncEnumerator(first.Token);
         while(true){
             bool next;
             try{next=await iterator.MoveNextAsync();}
+            catch(OperationCanceledException) when(owner?.Token.IsCancellationRequested == true && !cancellationToken.IsCancellationRequested)
+            { throw new AiCloudException(cloud == null ? AiCloudProblem.CloudOff : AiCloudProblem.SignInRequired); }
             catch(OperationCanceledException) when(!cancellationToken.IsCancellationRequested&&!lifetime.IsCancellationRequested&&!sessionToken.IsCancellationRequested&&moduleEnabled){throw new AiNetworkException(Strings.Ai_NoResponse);}
             catch(IOException){throw new AiNetworkException(Strings.Ai_StreamInterrupted);}
             catch(HttpRequestException){throw new AiNetworkException(Strings.Ai_StreamInterrupted);}
@@ -195,6 +227,10 @@ public sealed partial class AiService : IAiService,IAiSetup,IDisposable
             lock(gate)unsupportedReasoning.Add(capability);
             return Body(AiReasoningEffort.Default);
         }, hasImages: images != null);
+        await foreach (var part in ReadStream(response,chat,anthropic,first,ct)) yield return part;
+    }
+    static async IAsyncEnumerable<string> ReadStream(HttpResponseMessage response,bool chat,bool anthropic,CancellationTokenSource first,[EnumeratorCancellation] CancellationToken ct)
+    {
         using var stream=await response.Content.ReadAsStreamAsync(ct);using var reader=new StreamReader(stream,Encoding.UTF8);
         var frame=new StringBuilder();bool firstText=true;
         while(true){
@@ -222,12 +258,25 @@ public sealed partial class AiService : IAiService,IAiSetup,IDisposable
     }
     public async Task<IReadOnlyList<AiModel>> ListModelsAsync(CancellationToken cancellationToken)
     {
-        var settings=store.Current.Ai;CancellationToken sessionToken;lock(gate)sessionToken=settings.Provider==AiProvider.ChatGpt?session.Token:default;
+        var settings=store.Current.Ai;
+        if (settings.UseCloud)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, ModuleToken(), lifetime.Token);
+            deadline.CancelAfter(FirstTimeout);
+            var catalog = await Catalog(RequireCloud(), deadline.Token);
+            return catalog.Select(m => new AiModel(m.Id, m.DisplayName)).ToArray();
+        }
+        CancellationToken sessionToken;lock(gate)sessionToken=settings.Provider==AiProvider.ChatGpt?session.Token:default;
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken,lifetime.Token,sessionToken,ModuleToken());timeout.CancelAfter(FirstTimeout);
         try{return await Models(settings,timeout.Token);}catch(OperationCanceledException) when(!cancellationToken.IsCancellationRequested&&!lifetime.IsCancellationRequested&&!sessionToken.IsCancellationRequested&&moduleEnabled){throw new AiNetworkException(Strings.Ai_NoResponse);}
     }
-    public async Task TestAsync(CancellationToken cancellationToken){await foreach(var _ in Stream(store.Current.Ai,[new(AiChatRole.User,"只回答一个字：好")],null,cancellationToken,store.Current.Ai.Provider==AiProvider.Api&&store.Current.Ai.CurrentEndpoint.Format==AiApiFormat.Anthropic)){} } // 不翻译：协议提示词
-    public void Dispose(){store.Changed-=SettingsChanged;lifetime.Cancel();moduleLifetime.Cancel();lock(gate){pendingLogin?.Cancel();foreach(var client in clients.Values)client.Dispose();clients.Clear();}}
+    public async Task TestAsync(CancellationToken cancellationToken)
+    {
+        var settings = store.Current.Ai;
+        bool anthropic = !settings.UseCloud && settings.Provider == AiProvider.Api && settings.CurrentEndpoint.Format == AiApiFormat.Anthropic;
+        await foreach (var _ in Stream(settings, [new(AiChatRole.User,"只回答一个字：好")], null, cancellationToken, anthropic)) { } // 不翻译：协议提示词
+    }
+    public void Dispose(){if(cloud!=null)cloud.Changed-=CloudChanged;store.Changed-=SettingsChanged;lifetime.Cancel();moduleLifetime.Cancel();lock(gate){pendingLogin?.Cancel();foreach(var client in clients.Values)client.Dispose();clients.Clear();}}
 }
 
 internal sealed record AiEndpoints

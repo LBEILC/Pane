@@ -80,7 +80,7 @@ public sealed partial class AiCard : UserControl
         this.openSettings = openSettings;
         HeadIcon.Glyph = glyph;
         HeadTitle.Text = title;
-        HeadModel.Text = (req.ActionId == "translate" ? service.TranslationModelName : service.CurrentModelName) ?? "";   // 翻译用单独指定的快模型
+        HeadModel.Text = req.ActionId == "translate" ? "" : service.CurrentModelName ?? "";
         SourceText.Text = source ?? "";
         SourceBox.Visibility = string.IsNullOrEmpty(source) ? Visibility.Collapsed : Visibility.Visible;
         var size = compact ? 14.0 : 16.0;
@@ -224,7 +224,19 @@ public sealed partial class AiCard : UserControl
         RenderOut();
         ProblemBox.Visibility = Visibility.Collapsed;
         OutScroll.Visibility = Visibility.Visible;
-        if (ai!.Status != AiStatus.Ready)
+        var app = (App)Application.Current;
+        bool translating = request!.ActionId == "translate";
+        var translator = translating ? app.Translator : null;
+        if (translating && translator == null) { Cancel(); return; }
+        if (translator != null) HeadModel.Text = translator.Current.Name;
+        if (translator?.Status == TranslationStatus.AiDisabled)
+        {
+            ShowGuide((Strings.Translation_AiDisabled, Strings.Common_GoToSettings, "translate"));
+            return;
+        }
+        bool usesAi = translator == null || translator.Current.Source == Pane.Settings.TranslationSource.Ai;
+        if (usesAi && AiCloudGuide.ForStatus(ai!) is { } guide) { ShowGuide(guide); return; }   // 选了 Pane 云 AI 但停用了 Pane 云 / 没登录（PANE-35）
+        if (usesAi && ai!.Status != AiStatus.Ready)
         {
             ShowProblem(ai.Status == AiStatus.NeedsSignIn ? Strings.Ai_Card_LoginExpired : Strings.Ai_Card_NotConfigured, ai.Status == AiStatus.NeedsSignIn ? Strings.Ai_Card_LoginAgain : Strings.Common_GoToSettings, settings: true);
             return;
@@ -232,7 +244,10 @@ public sealed partial class AiCard : UserControl
         ShowWaiting(true);
         try
         {
-            await foreach (var chunk in ai.RunAsync(request!, cts.Token))
+            var stream = translator == null ? ai!.RunAsync(request!, cts.Token) :
+                translator.TranslateTextAsync(request.Text, request.TargetLanguage ?? (usesAi ? app.Store.Current.Ai.TranslateTarget :
+                    Languages.AutoTarget(request.Text, app.Store.Current.Ai.TranslateTarget)), cts.Token);
+            await foreach (var chunk in stream)
             {
                 if (cts.IsCancellationRequested) return;
                 if (waiting && chunk.Length > 0)
@@ -252,8 +267,16 @@ public sealed partial class AiCard : UserControl
             IsDone = true;
         }
         catch (OperationCanceledException) { return; }
+        catch (TranslationException e)
+        {
+            var message = Screenshot.TranslationText.Message(e);
+            if (e.Problem is TranslationProblem.NotConfigured or TranslationProblem.Credential or TranslationProblem.AiDisabled)
+                ShowGuide((message, Strings.Common_GoToSettings, "translate"));
+            else ShowProblem(message, Strings.Common_Retry, settings: false);
+        }
         catch (AiCredentialException) { ShowProblem(Strings.Ai_Card_InvalidKey, Strings.Common_GoToSettings, settings: true); }
         catch (AiSignInRequiredException) { ShowProblem(Strings.Ai_Card_LoginExpired, Strings.Ai_Card_LoginAgain, settings: true); }
+        catch (AiCloudException e) { ShowGuide(AiCloudGuide.For(e)); }
         catch (AiQuotaException e) { ShowProblem(string.IsNullOrEmpty(e.Message) ? Strings.Ai_Card_QuotaExceeded : e.Message, Strings.Common_Retry, settings: false); }
         catch (AiException e) { ShowProblem(e.Message, Strings.Common_Retry, settings: false); }
         catch (Exception) { ShowProblem(Strings.Ai_Card_Failed, Strings.Common_Retry, settings: false); }
@@ -273,9 +296,17 @@ public sealed partial class AiCard : UserControl
     }
 
     bool problemOpensSettings;
+    string? problemSection;   // Pane 云 AI 的引导：按钮打开哪个设置分区（"ai" / "account"）
+
+    void ShowGuide((string Text, string Button, string Section) guide)
+    {
+        ShowProblem(guide.Text, guide.Button, settings: true);
+        problemSection = guide.Section;
+    }
 
     void ShowProblem(string text, string button, bool settings)
     {
+        problemSection = null;
         ShowWaiting(false);
         blink.Stop();
         render.Stop();
@@ -292,7 +323,8 @@ public sealed partial class AiCard : UserControl
     void OnProblemButton(object sender, RoutedEventArgs e)
     {
         // 调用方没给就直接打开「设置 → AI」（issue 11：启动器里没传，点了没反应）
-        if (problemOpensSettings) (openSettings ?? (() => ((App)Application.Current).OpenSettings("ai")))();
+        if (problemSection is { } section && (section != "ai" || openSettings == null)) AiCloudGuide.Open(section);
+        else if (problemOpensSettings) (openSettings ?? (() => ((App)Application.Current).OpenSettings("ai")))();
         else Retry();
     }
 }

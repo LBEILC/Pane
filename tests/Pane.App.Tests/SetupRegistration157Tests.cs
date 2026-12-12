@@ -61,6 +61,6 @@ internal static partial class SetupTests
             Check(File.ReadAllText(legacy) == foreign, "安装和卸载保留其他程序登记");
             Console.WriteLine("PASS --157");
         }
-        finally { UninstallChain.IsolatedLogRoot = null; SetupFiles.Delete(root); }
+        finally { UninstallChain.IsolatedLogRoot = null; TestTemp.Delete(root, "Pane-018-157-"); }
     }
 }

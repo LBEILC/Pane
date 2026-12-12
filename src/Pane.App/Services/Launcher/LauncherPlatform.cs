@@ -11,6 +11,7 @@ internal static class LauncherNative
     [UnmanagedFunctionPointer(CallingConvention.Cdecl,CharSet=CharSet.Unicode)] internal delegate void AppRow([MarshalAs(UnmanagedType.LPWStr)]string name,[MarshalAs(UnmanagedType.LPWStr)]string id,[MarshalAs(UnmanagedType.LPWStr)]string target,[MarshalAs(UnmanagedType.LPWStr)]string args,[MarshalAs(UnmanagedType.LPWStr)]string parsing,int source);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl,CharSet=CharSet.Unicode)] internal delegate void FileRow([MarshalAs(UnmanagedType.LPWStr)]string name,[MarshalAs(UnmanagedType.LPWStr)]string folder,int isFolder);
     [DllImport("Pane.Native.dll",CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherEnumerate(AppRow callback);
+    [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherResolveEntry(string parsing,StringBuilder target,StringBuilder args,StringBuilder icon,out int index,StringBuilder startLink);
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherResolve(string parsing,StringBuilder target,StringBuilder args,StringBuilder icon,out int index);
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherResourceIcon(string path,int index,string output,out int width,out int height);
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherIcon(string parsing,string output);
@@ -22,7 +23,7 @@ internal static class LauncherNative
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherCopy(string text,int mode);
     [DllImport("Pane.Native.dll",CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherCommand(int command);
 }
-internal sealed record IndexedApp(string Id,SearchName Name,string Launch,bool Packaged,string? Icon) { public SearchName[] SecondaryNames {get;init;}=[]; public string? DarkIcon {get;init;} public string? LightIcon {get;init;} public string? Target {get;init;} public string[] Arguments {get;init;}=[]; public string? PortablePath {get;init;} public Pane.Settings.PortableKind? PortableKind {get;init;} }
+internal sealed record IndexedApp(string Id,SearchName Name,string Launch,bool Packaged,string? Icon) { public string? StartMenuFolder {get;init;} public SearchName[] SecondaryNames {get;init;}=[]; public string? DarkIcon {get;init;} public string? LightIcon {get;init;} public string? Target {get;init;} public string[] Arguments {get;init;}=[]; public string? PortablePath {get;init;} public Pane.Settings.PortableKind? PortableKind {get;init;} }
 internal sealed record IndexMetrics(int AppsFolder,int Shortcuts,int Filtered,int Duplicates,int Total,int Icons,double Milliseconds)
 {
     public Dictionary<string,string> Aliases {get;init;}=[];
@@ -49,12 +50,26 @@ internal sealed class WindowsAppCatalog(string directory,IReadOnlyList<IIconProc
         return string.Format(Strings.Launcher_WebAppName,name);
     }
     internal static bool IsAuxiliaryName(string name)=>SecondaryAppNames.Auxiliary(name);
+    internal static string? StartFolder(string path, IEnumerable<string> roots)
+    {
+        foreach (var root in roots)
+        {
+            if (string.IsNullOrEmpty(root) || !Path.IsPathFullyQualified(path)) continue;
+            string relative = Path.GetRelativePath(root, path);
+            int slash = relative.IndexOf(Path.DirectorySeparatorChar);
+            if (slash > 0 && !Path.IsPathRooted(relative) && relative[..slash] != "..") return relative[..slash];
+        }
+        return null;
+    }
+
     public AppIndex Build(PinyinTable table,CancellationToken token)
     {
         var watch=Stopwatch.StartNew();var apps=new List<IndexedApp>();var candidates=new List<CatalogEntry>();
+        string[] roots = [Environment.GetFolderPath(Environment.SpecialFolder.Programs), Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms)];
         int shell=0,links=0,filtered=0,icons=0,unresolvedMetadata=0;Exception? failure=null;var iconFailures=new Dictionary<int,int>();
         var cache=Path.Combine(directory,"launcher-icons");Directory.CreateDirectory(cache);
         var registered=UninstallMatching.Executables(new WindowsLauncherActionPlatform().ReadUninstall());
+        var startLink = new StringBuilder(32768);
         LauncherNative.AppRow row=(name,id,target,args,parsing,source)=>{
             if(token.IsCancellationRequested||failure!=null)return;
             try {
@@ -64,9 +79,12 @@ internal sealed class WindowsAppCatalog(string directory,IReadOnlyList<IIconProc
                 if(string.IsNullOrWhiteSpace(name)||string.IsNullOrWhiteSpace(parsing)||(!packaged&&ext.Length>0&&!new[]{".exe",".com",".msc",".cpl",".lnk"}.Contains(ext,StringComparer.OrdinalIgnoreCase))||source==1&&string.IsNullOrEmpty(target)&&string.IsNullOrEmpty(id)){filtered++;return;}
                 string stable=AppDeduplication.StableId(AppDeduplication.Identity(id,target,args,parsing));
                 var resolved=new StringBuilder(32768);var arguments=new StringBuilder(32768);var resource=new StringBuilder(32768);
-                if(LauncherNative.PaneLauncherResolve(parsing,resolved,arguments,resource,out int iconIndex)==1){if(resolved.Length>0)target=resolved.ToString();args=arguments.ToString();}
+                startLink.Clear();
+                if(LauncherNative.PaneLauncherResolveEntry(parsing,resolved,arguments,resource,out int iconIndex,startLink)==1){if(resolved.Length>0)target=resolved.ToString();args=arguments.ToString();}
                 if(SecondaryAppNames.Auxiliary(name,target,registered)){filtered++;return;}
-                candidates.Add(new(name,id,target,args,parsing,source,stable,resource.ToString(),iconIndex));
+                candidates.Add(new(name,id,target,args,parsing,source,stable,resource.ToString(),iconIndex) {
+                    StartMenuFolder=StartFolder(source==1 ? parsing : startLink.ToString(),roots)
+                });
             }catch(Exception e){failure=e;}
         };
         int hr=LauncherNative.PaneLauncherEnumerate(row);GC.KeepAlive(row);token.ThrowIfCancellationRequested();if(failure!=null)throw failure;if(hr<0)Marshal.ThrowExceptionForHR(hr);
@@ -89,7 +107,7 @@ internal sealed class WindowsAppCatalog(string directory,IReadOnlyList<IIconProc
             if(iconResult!=1)iconFailures[iconResult]=iconFailures.GetValueOrDefault(iconResult)+1;
             if(image!=null){foreach(var step in steps??[])image=step.Process(image,token);icons++;}
             var origin=app.Source==2?scan.Candidates.First(c=>c.Row==app):null;
-            apps.Add(new(group.StableId,table.Create(DisplayName(app.Name,app.Id,packaged)),packaged?app.Id:app.Parsing,packaged,image){SecondaryNames=SecondaryAppNames.Collect(table,DisplayName(app.Name,app.Id,packaged),app.Target,packaged),Target=app.Target,Arguments=app.Args.Length==0?[]:WindowsLauncherActionPlatform.Split("placeholder.exe "+app.Args)[1..],PortablePath=origin?.Owner,PortableKind=origin?.Kind});
+            apps.Add(new(group.StableId,table.Create(DisplayName(app.Name,app.Id,packaged)),packaged?app.Id:app.Parsing,packaged,image){StartMenuFolder=group.Rows.Select(r=>r.StartMenuFolder).FirstOrDefault(f=>f!=null),SecondaryNames=SecondaryAppNames.Collect(table,DisplayName(app.Name,app.Id,packaged),app.Target,packaged),Target=app.Target,Arguments=app.Args.Length==0?[]:WindowsCommandLine.Split("placeholder.exe "+app.Args)[1..],PortablePath=origin?.Owner,PortableKind=origin?.Kind});
             evidence.Add(new(app.Name,AppDeduplication.Key(app),group.Rows.Select(g=>g.Name).ToArray(),app.IconResource,app.IconIndex,width,height,direct));
         }
         File.WriteAllText(Path.Combine(directory,"catalog-evidence.json"),System.Text.Json.JsonSerializer.Serialize(evidence,CatalogEvidenceJson.Default.ListCatalogEvidence));
@@ -116,7 +134,7 @@ internal sealed class WindowsLauncherExecutor(Action<string> showPanel,Func<stri
     public Task CommandAsync(string id,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if(id is "clipboard" or "settings" or "memo"){showPanel("show-"+id);return Task.CompletedTask;}
+        if(id is "clipboard" or "settings" or "memo" or "memo-new" or "app-library"){showPanel("show-"+id);return Task.CompletedTask;}
         int command=id switch{"lock"=>0,"sleep"=>1,"restart"=>2,"shutdown"=>3,"recycle"=>4,"logoff"=>5,"hibernate"=>6,_=>throw new NotSupportedException(id)};
         return Run(()=>LauncherNative.PaneLauncherCommand(command),token);
     }

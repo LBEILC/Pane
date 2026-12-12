@@ -1,13 +1,13 @@
-using Microsoft.UI.Xaml.Hosting;
+using System.Diagnostics;
 
 namespace Pane.Hosting;
 
 public sealed partial class GlassPanel
 {
     const nuint DragOutTimer = 178;
-    const nint TransparentStyle = 0x20, LayeredStyle = 0x80000;
     bool dragOut, dragYielded;
-    nint inputDragStyles, visualDragStyles;
+    readonly Stopwatch dragFade = new();
+    float dragStartOpacity;
 
     void BeginDragOut(object? sender, EventArgs args)
     {
@@ -19,6 +19,7 @@ public sealed partial class GlassPanel
 
     void CheckDragOut()
     {
+        if (dragYielded) { StepDragFade(); return; }
         if (Native.GetCursorPos(out var point)) CheckDragOutAt(point.X, point.Y);
     }
 
@@ -27,23 +28,23 @@ public sealed partial class GlassPanel
         if (!dragOut || dragYielded || !Shown) return;
         double left = positionX + 48 * dpi, top = positionY + 48 * dpi;
         if (x >= left && x < left + Width * dpi && y >= top && y < top + Height * dpi) return;
-        Native.KillTimer(Input, DragOutTimer);
         dragYielded = true;
         if (animating) { animating = false; StopAnimations(); scale = 1; Layout(positionX, positionY); }
-        Fade(opacity, 0);
-        opacity = 0;
-        // 分层窗配合 WS_EX_TRANSPARENT 才能把跨进程命中测试交给下面的窗口。
-        inputDragStyles = AddDragStyles(Input);
-        visualDragStyles = AddDragStyles(Visual);
+        dragStartOpacity = opacity;
+        dragFade.Restart();
+        windows.SetDragThrough(true);
+        // OLE 拖动中常规队列计时器可能暂停；窗口计时器也推进同一份透明度。
+        Native.SetTimer(Input, DragOutTimer, 16, 0);
     }
 
-    static nint AddDragStyles(nint window)
+    void StepDragFade()
     {
-        nint style = GetWindowLongPtrW(window, -20);
-        nint added = (LayeredStyle | TransparentStyle) & ~style;
-        if (added != 0) SetWindowLongPtrW(window, -20, style | added);
-        if ((added & LayeredStyle) != 0) Native.SetLayeredWindowAttributes(window, 0, 255, 2);
-        return added;
+        if (!dragFade.IsRunning || animating) return;
+        double duration = Math.Max(1, GlassParameters.Token("PaneDurFast") * parameters.Current.MotionSpeed);
+        double t = Math.Min(1, dragFade.Elapsed.TotalMilliseconds / duration);
+        opacity = (float)(dragStartOpacity * (1 - Ease(t, smooth)));
+        windows.SetOpacity(opacity);
+        if (t >= 1) { dragFade.Stop(); Native.KillTimer(Input, DragOutTimer); }
     }
 
     void EndDragOut(object? sender, bool dropped)
@@ -52,15 +53,10 @@ public sealed partial class GlassPanel
         Native.KillTimer(Input, DragOutTimer);
         if (dragYielded)
         {
-            if (inputDragStyles != 0) SetWindowLongPtrW(Input, -20, GetWindowLongPtrW(Input, -20) & ~inputDragStyles);
-            if (visualDragStyles != 0) SetWindowLongPtrW(Visual, -20, GetWindowLongPtrW(Visual, -20) & ~visualDragStyles);
-            // 已放下时同一消息内紧接 CloseRequested，从透明状态收起，防止闪回。
+            dragFade.Stop();
+            windows.SetDragThrough(false);
             opacity = dropped || !Shown ? 0 : 1;
-            scene.Root.StopAnimation("Opacity");
-            scene.Root.Opacity = opacity;
-            var content = ElementCompositionPreview.GetElementVisual(root);
-            content.StopAnimation("Opacity");
-            content.Opacity = opacity;
+            windows.SetOpacity(opacity);
             dragYielded = false;
         }
         if (!dropped) Refocus();

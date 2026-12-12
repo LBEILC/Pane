@@ -9,7 +9,7 @@ namespace Pane.Services.Cloud;
 internal sealed partial class SyncService
 {
     readonly ClipboardCloudLink clipboard;
-    bool ClipboardEnabled(SyncOptions o)=>o.Clipboard && clipboard.History!=null;
+    bool ClipboardEnabled(SyncOptions o)=>o.Backend == SyncBackendKind.Cloud && o.Clipboard && clipboard.History!=null;
     void AcknowledgeClip(string id,SyncRecord r)
     {
         if(account.SyncIdentity().Owner is {} owner)
@@ -18,10 +18,10 @@ internal sealed partial class SyncService
     async Task<string> Upload(byte[] key,string kind,byte[] bytes,CancellationToken ct)
     {
         string id=CloudKeys.Encode(Guid.NewGuid().ToByteArray());
-        await account.Blob(id,kind,SyncCrypto.EncryptBlob(key,id,bytes),Token,ct);
+        await Backend.WriteBlobAsync(id,kind,SyncCrypto.EncryptBlob(key,id,bytes),ct);
         return id;
     }
-    sealed class ClipboardCategory(SyncService engine,string name):ISyncCategory
+    sealed class ClipboardCategory(SyncService engine,string name, bool supportsFiles = true):ISyncCategory
     {
         public string Name=>name;
         public bool Enabled(SyncOptions options)=>engine.ClipboardEnabled(options);
@@ -63,6 +63,8 @@ internal sealed partial class SyncService
             {
                 var r=c.Replica!;var e=c.Entry;
                 if(r.Origin==null && (e.Kind==ClipKind.Image && engine.Options.ClipScope==ClipSyncScope.Text || engine.Options.ExcludedApps?.Contains(r.Program??"",StringComparer.OrdinalIgnoreCase)==true))continue;
+                if (e.Kind == ClipKind.Files && (!supportsFiles || e.FileItems is not { Count: > 0 } ||
+                    engine.Options.ClipScope != ClipSyncScope.TextAndImages)) continue;
                 CaptureClip(j,device,c,r.Id);
                 foreach(string alias in r.Aliases??[])
                     if(j.Records.ContainsKey(alias))CaptureClip(j,device,c,alias);
@@ -91,10 +93,18 @@ internal sealed partial class SyncService
                 if(!alias){b["origin"]=r.Origin??device;b["source"]=e.Source;}
                 if(c.SyncHash!=null)b["h"]=c.SyncHash;
                 if(!alias)b["copied"]=(r.CopiedAt??e.CopiedAt).ToUnixTimeMilliseconds();
-                b["width"]=e.ImageWidth;b["height"]=e.ImageHeight;
-                b["text"]=e.Text;b.Remove("richBlocks");
-                var f=History.Formats(c);b["html"]=f==null?null:Convert.ToBase64String(f.Html);
-                b["rtf"]=f==null?null:Convert.ToBase64String(f.Rtf);
+                if (e.Kind == ClipKind.Files)
+                {
+                    b["v"] = 2;
+                    b["files"] = ClipFileManifest.Encode(e.FileItems!);
+                }
+                else
+                {
+                    b["width"]=e.ImageWidth;b["height"]=e.ImageHeight;
+                    b["text"]=e.Text;b.Remove("richBlocks");
+                    var f=History.Formats(c);b["html"]=f==null?null:Convert.ToBase64String(f.Html);
+                    b["rtf"]=f==null?null:Convert.ToBase64String(f.Rtf);
+                }
             }
             if(pin){b["pinAt"]=r.Pin;b["pinned"]=e.Pinned;}
             if(tags){b["tagsAt"]=r.Tags;b["tags"]=Strings(e.Tags);}
@@ -133,7 +143,7 @@ internal sealed partial class SyncService
                         catch(AccountService.Failure e) when(e.Code=="storage_full"){b["size"]=null;b.Remove("orig");}
                     }
                 }
-                if(!b.ContainsKey("richBlocks") && Compress(b).Length>48*1024)
+                if((int?)b["v"]==1 && !b.ContainsKey("richBlocks") && Compress(b).Length>48*1024)
                 {
                     var payload=new JsonObject();
                     foreach(var field in new[]{"text","html","rtf"})payload[field]=b[field]?.DeepClone();
@@ -157,7 +167,9 @@ internal sealed partial class SyncService
             if(!initial && local!=null && local.Base>=seq)return;
             var body=(bool?)wire["deleted"]==true?null:JsonNode.Parse(SyncCrypto.Decrypt(key,name,id,(string)wire["data"]!))!.AsObject();
             var remote=new SyncRecord{Category=name,Base=seq,Body=body,Device=device,LocalProgram=local?.LocalProgram};
-            if(body!=null && (int?)body["v"]!=1){remote.Body=null;remote.Unknown=wire.DeepClone().AsObject();j.Records[id]=remote;return;}
+            var files = supportsFiles && name == "clip" && engine.Options.ClipScope == ClipSyncScope.TextAndImages &&
+                body != null ? ClipFileManifest.Read(body) : null;
+            if(body!=null && (int?)body["v"]!=1 && files==null){remote.Body=null;remote.Unknown=wire.DeepClone().AsObject();j.Records[id]=remote;return;}
             if(local?.Dirty==true)
             {
                 long localAt=local.Body==null?local.DeletedAt:Time(local.Body,"at");
@@ -206,24 +218,31 @@ internal sealed partial class SyncService
         }
         async Task ApplyClip(JsonObject b,byte[] key,string id,string device,long basis,bool fresh,bool initial,CancellationToken ct)
         {
-            if(!Enum.TryParse<ClipKind>((string?)b["kind"],out var kind)||kind==ClipKind.Files)return;
+            if(!Enum.TryParse<ClipKind>((string?)b["kind"],out var kind))return;
+            var files = kind == ClipKind.Files ? ClipFileManifest.Read(b) : null;
+            if(kind == ClipKind.Files && files == null)return;
             string origin=(string?)b["origin"]??device;
             var fields=b;
-            if(b["richBlocks"]!=null)
+            if(files==null && b["richBlocks"]!=null)
             {
                 using var buf=new MemoryStream();
                 foreach(string block in Values(b["richBlocks"]))buf.Write(await engine.Download(block,"rich",key,ct));
                 buf.Position=0;using var zip=new DeflateStream(buf,CompressionMode.Decompress);
                 fields=JsonNode.Parse(zip)!.AsObject();
             }
-            RichFormats? formats=fields["html"]==null?null:new(Convert.FromBase64String((string)fields["html"]!),Convert.FromBase64String((string)fields["rtf"]!));
+            RichFormats? formats=files!=null || fields["html"]==null?null:new(Convert.FromBase64String((string)fields["html"]!),Convert.FromBase64String((string)fields["rtf"]!));
             string? orig=(string?)b["orig"];
-            var entry=new ClipEntry("",kind,(string?)fields["text"],null,null,(int?)b["width"],(int?)b["height"],(string?)b["source"]??"",null,
+            var entry=new ClipEntry("",kind,files==null?(string?)fields["text"]:null,null,null,files==null?(int?)b["width"]:null,files==null?(int?)b["height"]:null,(string?)b["source"]??"",null,
                 DateTimeOffset.FromUnixTimeMilliseconds((long)b["copied"]!),(bool?)b["pinned"]==true)
-                {Tags=Values(b["tags"]),Rich=formats!=null,Original=kind!=ClipKind.Image?ClipOriginal.Local:orig!=null?ClipOriginal.Remote:ClipOriginal.NotSynced};
+                {Tags=Values(b["tags"]), FileItems=files, Files=files == null ? null : [], Rich=formats!=null,Original=kind!=ClipKind.Image?ClipOriginal.Local:orig!=null?ClipOriginal.Remote:ClipOriginal.NotSynced};
             fresh=fresh && History.CloudLookup(Owner,id)==null;
             var clip=History.CloudApply(entry,new(Owner,id,origin==engine.localDeviceId?null:origin,Time(b,"at"),Time(b,"pinAt"),Time(b,"tagsAt"),(string?)b["thumb"],orig,(long?)b["size"],Base:basis,CopiedAt:entry.CopiedAt,
                 ReceivedAt:fresh && origin!=engine.localDeviceId ? (initial?entry.CopiedAt:History.CloudLink.Time.GetUtcNow()):null),formats,(string?)b["h"],fresh);
+            if (files != null)
+            {
+                if (!initial && fresh && clip != null && origin == device) engine.fileTransfer?.AutoReceive(clip);
+                return;
+            }
             if(initial || !fresh || !engine.Options.WriteToSystemClipboard || clip==null || origin!=device)return;
             if(kind==ClipKind.Image)
             {

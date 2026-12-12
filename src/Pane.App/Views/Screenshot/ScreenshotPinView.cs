@@ -49,6 +49,18 @@ internal interface IPinTarget
     void Save();
     void Recognize();
     void Translate();
+    /// <summary>原位译文（PANE-47，任务 196）的状态；只有静态图片贴图会不是 None。</summary>
+    PinTranslateState TranslateState => PinTranslateState.None;
+    /// <summary>有译文时正在看原图。</summary>
+    bool ShowingOriginal => false;
+    /// <summary>有译文时在「译文」和「原图」之间切换。</summary>
+    void ToggleOriginal() { }
+    /// <summary>复制译文（文字，按阅读顺序每块一行）。</summary>
+    void CopyTranslation() { }
+    /// <summary>对照阅读：打开翻译窗口，原文和这次的译文并排。</summary>
+    void CompareTranslation() { }
+    /// <summary>提取文字（PANE-46，任务 190）：图片、动图贴图打开提取文字窗口，不看 AI 开关。</summary>
+    void ExtractText();
     void Turn(PinTurn turn);
     void ResetSize();
     void Close();
@@ -84,6 +96,9 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
     public bool PassThrough { get; private set; }
     public bool Folded { get; private set; }
     bool hidden;
+    /// <summary>原位译文（PANE-47）：第一次在这张贴图上翻译时建，旋转后去掉。</summary>
+    PinTranslation? translation;
+    bool hovering;
 
     /// <summary>文字卡片最宽、最高（DIP），色卡大小。</summary>
     const double TextMaxWidth = 420, TextMaxHeight = 560, ColorWidth = 180, ColorHeight = 120, ThumbSize = 64;
@@ -201,8 +216,12 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
         DoubleTapped += (_, e) => { e.Handled = true; Close(); };
         RightTapped += (_, e) => { e.Handled = true; ShowMenu(); };
         KeyDown += OnKey;
+        KeyUp += (_, e) => { if (e.Key == VirtualKey.Space) translation?.Peek(false); };
+        PointerEntered += (_, _) => { hovering = true; UpdateTranslationChrome(); };
+        PointerExited += (_, _) => { hovering = false; UpdateTranslationChrome(); };
         Unloaded += (_, _) =>
         {
+            translation?.Cancel();
             host.ActiveChanged -= OnActive;
             zoomTimer.Stop();
             if (animation != null) { animation.Stop(); picture!.Source = null; animation = null; }
@@ -287,10 +306,11 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
         active = on;
         if (on) Focus(FocusState.Programmatic);
         UpdateFrame();
+        UpdateTranslationChrome();
     }
 
     /// <summary>右键菜单开着时这张仍算选中（菜单抢走了激活）。</summary>
-    public bool MenuOpen { get => menuOpen; set { menuOpen = value; UpdateFrame(); } }
+    public bool MenuOpen { get => menuOpen; set { menuOpen = value; UpdateFrame(); UpdateTranslationChrome(); } }
 
     void UpdateFrame()
     {
@@ -420,6 +440,7 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
         down = null;
         h.SetClickThrough(on);
         UpdateFrame();
+        UpdateTranslationChrome();
         app.PinsChanged(this);
     }
 
@@ -431,6 +452,7 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
         if (picture != null) picture.Stretch = on ? Stretch.UniformToFill : Stretch.Fill;
         if (animation != null) { if (on) animation.Stop(); else animation.Play(); }
         ApplySize();
+        UpdateTranslationChrome();
     }
 
     public void SetHidden(bool value)
@@ -445,10 +467,22 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
     public void Turn(PinTurn turn)
     {
         if (Kind != PinKind.Image) return;
+        // 转过以后坐标全变了：去掉译文，需要时重新翻译
+        RemoveTranslation();
         Image = Turned(Image, turn);
         natural = (Image.Width, Image.Height);
         picture!.Source = Bitmap(Image);
         ApplySize();
+    }
+
+    internal void RemoveTranslation()
+    {
+        if (translation is null) return;
+        translation.Remove();
+        translation.CopyRequested -= CopyTranslation;
+        root.Children.Remove(translation.Layer);
+        root.Children.Remove(translation.Chrome);
+        translation = null;
     }
 
     static ScreenshotImage Turned(ScreenshotImage s, PinTurn turn)
@@ -480,6 +514,7 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
         switch (e.Key)
         {
             case VirtualKey.Escape: Close(); break;
+            case VirtualKey.Space when translation is { State: PinTranslateState.Shown }: translation.Peek(true); break;
             case VirtualKey.C when ctrl: Copy(); break;
             case VirtualKey.S when ctrl: Save(); break;
             default: return;
@@ -499,18 +534,75 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
         {
             case PinKind.Text: app.CopyPinText(content.Text ?? "", Pane.Localization.Strings.Screenshot_TextCopied); break;
             case PinKind.Color: app.CopyScreenshotColor(ColorValue); break;
+            case PinKind.Image when translation is { ShowingTranslation: true } t: _ = CopyComposed(t); break;   // 显示译文时复制带译文的图
             default: app.CopyPin(Image); break;   // 动图复制第一帧
         }
     }
 
+    async Task CopyComposed(PinTranslation t) => app.CopyPin(await t.ComposeAsync(Image));
+    async Task SaveComposed(PinTranslation t) => app.SavePin(await t.ComposeAsync(Image));
+
     public void Save()
     {
         if (Kind == PinKind.Animation) app.SavePinAnimation(content.Gif!);
+        else if (Kind == PinKind.Image && translation is { ShowingTranslation: true } t) _ = SaveComposed(t);
         else if (Kind == PinKind.Image) app.SavePin(Image);
     }
 
     public void Recognize() { if (Kind is PinKind.Image or PinKind.Animation) _ = app.RecognizeScreenshot(Image); }
-    public void Translate() { if (Kind is PinKind.Image or PinKind.Animation) _ = app.TranslateScreenshot(Image); }
+
+    /// <summary>
+    /// 翻译（PANE-47 起）：静态图片且原位译文可用（设置 → 截图「截图翻译」选原位译文、服务就绪）时在这张贴图上原位显示译文；
+    /// 已有译文时切换译文 / 原图，失败后再点就是重试。动图和关掉原位译文时照旧识别文字后打开翻译窗口。
+    /// </summary>
+    public void Translate()
+    {
+        if (Kind == PinKind.Image && app.InPlaceTranslation)
+        {
+            switch (translation?.State)
+            {
+                case PinTranslateState.Shown: ToggleOriginal(); return;
+                case PinTranslateState.Recognizing or PinTranslateState.Translating: return;
+            }
+            TranslateInPlace();
+            return;
+        }
+        if (Kind is PinKind.Image or PinKind.Animation) _ = app.TranslateScreenshot(Image);
+    }
+
+    /// <summary>开始原位翻译：第一次建译文层（覆盖层放在图片上面，胶囊放在最上面），之后复用。</summary>
+    internal void TranslateInPlace()
+    {
+        if (Kind != PinKind.Image) return;
+        if (translation == null)
+        {
+            translation = new PinTranslation(app, Image, DpiScale());
+            translation.CopyRequested += CopyTranslation;
+            root.Children.Insert(picture is null ? 0 : root.Children.IndexOf(picture) + 1, translation.Layer);
+            root.Children.Add(translation.Chrome);
+        }
+        translation.Start();
+        UpdateTranslationChrome();
+    }
+
+    void UpdateTranslationChrome()
+    {
+        if (translation is not { } t) return;
+        bool show = !Folded && !PassThrough;
+        t.Layer.Visibility = Folded ? Visibility.Collapsed : Visibility.Visible;
+        t.Chrome.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        t.SetExpanded(hovering || active || menuOpen);
+    }
+
+    /// <summary>设计预览：当作鼠标悬停（胶囊展开）。</summary>
+    internal void DesignHover() { hovering = true; UpdateTranslationChrome(); }
+
+    public PinTranslateState TranslateState => translation?.State ?? PinTranslateState.None;
+    public bool ShowingOriginal => translation?.ShowingOriginal ?? false;
+    public void ToggleOriginal() => translation?.SetOriginal(!translation.ShowingOriginal);
+    public void CopyTranslation() { if (translation is { State: PinTranslateState.Shown } t) app.CopyPinText(t.TranslatedText, Pane.Localization.Strings.Pin_TranslationCopied); }
+    public void CompareTranslation() => translation?.Compare();
+    public void ExtractText() { if (Kind is PinKind.Image or PinKind.Animation) app.ExtractScreenshotText(Image); }
 
     /// <summary>关闭：先记下来（10 分钟内能恢复），在这一轮输入事件处理完后再关（双击、Esc 都在贴图自己的内容岛里派发）。</summary>
     public void Close()

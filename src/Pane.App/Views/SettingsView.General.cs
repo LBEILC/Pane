@@ -63,6 +63,7 @@ public sealed partial class SettingsView
         Group(Strings.Settings_Language, pending
             ? Row(Strings.Settings_UiLanguage, Strings.Settings_RestartRequired, seg, Button(Strings.Common_RestartNow, "refresh", app.Restart))
             : Row(Strings.Settings_UiLanguage, Strings.Settings_UiLanguage_Description, seg));
+        RenderTrayGroup();   // 托盘菜单（任务 196）
     }
 
     // 界面字体（2026-10-30）：从本机字体里选，能写中文的排前面；每个字体用它自己显示一行预览。换了字体重启 Pane 后生效

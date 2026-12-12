@@ -1,5 +1,6 @@
-param([Parameter(Mandatory)][string]$Wrapper)
+﻿param([Parameter(Mandatory)][string]$Wrapper)
 $ErrorActionPreference='Stop'
+. "$PSScriptRoot/../../scripts/remove-tree.ps1"
 $wrapperPath=(Resolve-Path -LiteralPath $Wrapper).Path
 $parent=[IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $testTemp=Join-Path $parent ('Pane-104-'+[Guid]::NewGuid().ToString('N'))
@@ -17,23 +18,21 @@ function Deny-Create([string]$Directory){
     Set-Acl -LiteralPath $Directory -AclObject $acl
 }
 function Run-Wrapper {
-    $info=[Diagnostics.ProcessStartInfo]::new($wrapperPath)
-    $info.UseShellExecute=$false
-    $info.CreateNoWindow=$true
-    $info.EnvironmentVariables['TEMP']=$testTemp
-    $info.EnvironmentVariables['TMP']=$testTemp
-    $info.ArgumentList.Add('--self-test-root')
-    $info.ArgumentList.Add($isolated)
-    $process=[Diagnostics.Process]::Start($info)
+    $savedTemp=$env:TEMP
+    $savedTmp=$env:TMP
+    try{
+        $env:TEMP=$testTemp
+        $env:TMP=$testTemp
+        $process=Start-Process -FilePath $wrapperPath -ArgumentList @('--self-test-root',('"'+$isolated+'"')) -WindowStyle Hidden -PassThru
+        $null=$process.Handle
+    }finally{$env:TEMP=$savedTemp;$env:TMP=$savedTmp}
     try{
         if(!$process.WaitForExit(90000)){
-            $process.Kill($true)
-            $process.WaitForExit()
             throw '隔离安装超时'
         }
         return $process.ExitCode
     }
-    finally{$process.Dispose()}
+    finally{try{Stop-PaneFixtureProcess $process}finally{$process.Dispose()}}
 }
 try{
     [IO.Directory]::CreateDirectory($stale) | Out-Null
@@ -53,6 +52,5 @@ try{
     'PASS setup-temp assertions=7'
 }finally{
     foreach($dir in $original.Keys){Set-Acl -LiteralPath $dir -AclObject $original[$dir]}
-    if([IO.Path]::GetDirectoryName($testTemp) -ne $parent.TrimEnd('\') -or [IO.Path]::GetFileName($testTemp) -notmatch '^Pane-104-[0-9a-f]{32}$'){throw '隔离目录无效'}
-    if(Test-Path -LiteralPath $testTemp){Remove-Item -LiteralPath $testTemp -Recurse -Force}
+    Remove-PaneTemporaryItem $testTemp 'Pane-104-'
 }

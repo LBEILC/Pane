@@ -5,7 +5,7 @@ static class FontTests
 {
     internal static int CheckFallback()
     {
-        var directory = Directory.CreateTempSubdirectory();
+        var directory = Directory.CreateTempSubdirectory("Pane-font-");
         try
         {
             const string local = "MiSans VF, MiSans, ";
@@ -32,7 +32,7 @@ static class FontTests
             Check("zh-Hant", "Example", "Example, " + hant);
             return checks;
         }
-        finally { directory.Delete(true); }
+        finally { TestTemp.Delete(directory.FullName, "Pane-font-"); }
     }
 
     public static async Task Run()

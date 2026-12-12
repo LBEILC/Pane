@@ -11,6 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../src/Pane.App/Hosting/ProcessErrorMode.cs" />
+    <Compile Include="../../tests/TestTemp.cs" />
     <Compile Include="../../tests/TestCrashDiagnostics.cs" />
   </ItemGroup>
 </Project>

@@ -11,8 +11,7 @@ static partial class Program
         string root = TestResults.NewDirectory("123-");
         string folder = Path.Combine(root,"备忘录");
         var recycled = new List<string>();
-        var location = new LargeFilesLocation(Path.Combine(root,"clipboard"),true,null,false);
-        var notes = new NoteStore(() => NoteDisk.FolderFor(root,location),new object(),p => { recycled.Add(p); File.Move(p,Path.Combine(root,"回收站.md")); });
+        var notes = new NoteStore(() => folder,new object(),p => { recycled.Add(p); File.Move(p,Path.Combine(root,"回收站.md")); });
         await notes.Completion;
         var first = notes.Add("# 无线:网络\nWiFi 密码");
         await notes.Completion;
@@ -47,6 +46,8 @@ static partial class Program
         Check(items.Length==3 && items.All(i=>i.Kind==LauncherItemKind.Note && i.Id.StartsWith("note:")),"启动器备忘录三条");
         await search.ExecuteAsync(items[0],default);
         Check((await search.SearchAsync("备忘录",default)).Items.Any(i=>i.Id=="command:memo"),"备忘录命令");
+        foreach (string query in new[]{"新建备忘录","xjbwl","new memo"})
+            Check((await search.SearchAsync(query,default)).Items.Any(i=>i.Id=="command:memo-new"),"新建命令搜索 "+query);
         search.NoteProvider=()=>null;
         Check(!(await search.SearchAsync("wifi",default)).Items.Any(i=>i.Group==LauncherGroups.Notes) &&
             !(await search.SearchAsync("备忘录",default)).Items.Any(i=>i.Id=="command:memo"),"能力停用");

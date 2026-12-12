@@ -1,0 +1,125 @@
+/*
+ * Pane 原型的底层样式：基础元素、磨砂玻璃、面板出现 / 消失、自绘滚动条。由 style.css 引入。
+ * 控件和组合件都在 ui/<名字>.css + .js（ui/index.js 统一引入），目录和用法见 components.html。
+ *
+ * 规矩：
+ * 1. 新功能的界面只用组件；需要新组件时先加到 ui/ 和 components.html，再在页面里用。
+ * 2. 取值只引用 tokens.css 的令牌（颜色、字号、控件高度、圆角、动效）；图标、指示点这类装饰尺寸除外。
+ * 3. 每个组件注明 WinUI 里对应的样式或控件（src/Pane.App/Themes/Controls.xaml、Views/Controls/），两边一起改。
+ * 4. 页面 CSS 只写版式（位置、宽高、列）和这一页独有的东西，不重新定义组件。
+ */
+
+/* ---------- 基础元素 ---------- */
+input, textarea, button { font: inherit; color: inherit; }
+input, textarea { user-select: text; }
+button { cursor: pointer; }
+
+svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--icon-stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* Lucide 没有实心版：固定等"开启"状态用主色并把图形内部填满 */
+.clip-meta .pin svg,
+.icon-btn.on svg { fill: currentColor; }
+
+
+/* ---------- 磨砂玻璃 ----------
+ * 层次（自下而上）：背后内容模糊+饱和 → 亮度层 → 着色层 → 噪点 → 高光边框
+ * 对应 Acrylic：Blur → Luminosity → Tint → Noise
+ */
+.glass {
+  position: fixed;
+  border-radius: var(--radius-panel);
+  background-color: color-mix(in srgb, var(--luminosity) calc(var(--glass-lum-opacity) * 100%), transparent);
+  background-image:
+    var(--noise-img, none),
+    linear-gradient(
+      color-mix(in srgb, var(--tint) calc(var(--glass-tint-opacity) * 100%), transparent),
+      color-mix(in srgb, var(--tint) calc(var(--glass-tint-opacity) * 100%), transparent));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  box-shadow:
+    0 0 0 1px var(--edge-outer),
+    0 calc(24px * var(--glass-shadow)) calc(64px * var(--glass-shadow)) rgb(var(--shadow-color) / calc(0.32 * var(--glass-shadow))),
+    0 2px 8px rgb(var(--shadow-color) / calc(0.12 * var(--glass-shadow)));
+}
+
+/* 高光边框：顶部亮、两侧渐隐，底部留一点反光（深色两侧也保留一圈淡白，见 tokens.css 的 --edge-mid 等） */
+.glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(180deg,
+    var(--edge-light) 0%,
+    color-mix(in srgb, var(--edge-light) var(--edge-mid), transparent) 30%,
+    color-mix(in srgb, var(--edge-light) var(--edge-low), transparent) 70%,
+    color-mix(in srgb, var(--edge-light) var(--edge-bottom), transparent) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+}
+
+/* ---------- 出现 / 消失：缩放 + 淡入淡出 ---------- */
+
+.panel {
+  /* 2026-11-13：出现缩短（缩放 220、淡入 120），同 WinUI GlassPanel */
+  transition:
+    opacity var(--dur-fast) var(--ease-smooth),
+    transform var(--dur-normal) var(--ease-spring),
+    visibility 0s;
+}
+.panel[data-open="false"] {
+  opacity: 0;
+  transform: scale(var(--enter-scale));
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--dur-fast) var(--ease-smooth),
+    transform var(--dur-fast) var(--ease-smooth),
+    visibility 0s linear var(--dur-fast);
+}
+
+
+/* ---------- 自绘滚动条：悬浮细条，滚动或悬停时出现，指针移上去变粗 ---------- */
+
+.results::-webkit-scrollbar,
+.clip-list::-webkit-scrollbar,
+.settings-body::-webkit-scrollbar { display: none; }
+
+/* 长页面（对比页、试验页）用 page-scroll.js 的页面级滚动条 */
+html.page-scroll { scrollbar-width: none; }
+html.page-scroll::-webkit-scrollbar { display: none; }
+#page-sb { position: fixed; top: 0; bottom: 0; right: 2px; height: auto; z-index: 90; }
+
+.sb {
+  position: absolute;
+  right: 2px;
+  width: 10px;
+  z-index: 5;
+  opacity: 0;
+  transition: opacity var(--dur-normal) var(--ease-smooth);
+}
+.sb.show { opacity: 1; }
+.sb.none { display: none; }
+.sb-thumb {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  width: 3px;
+  border-radius: 99px;
+  background: var(--text-3);
+  transition:
+    width var(--dur-fast) var(--ease-smooth),
+    background var(--dur-fast) var(--ease-smooth);
+}
+.sb:hover .sb-thumb,
+.sb.dragging .sb-thumb {
+  width: 6px;
+  background: var(--text-2);
+}

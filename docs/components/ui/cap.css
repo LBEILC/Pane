@@ -1,0 +1,23 @@
+/* 能力卡片（<pane-cap>）。WinUI：SettingsView.Modules.cs 的 RenderModules / CapCard / CapLine。
+ * 两列网格、间距 12、离上面 8；卡片圆角 item、控件底 + 描边、内边距 12 12 12 16，里面纵向间距 6；
+ * 头部最低 32、列间 10：图标块 32（选中底 + 描边、圆角 control、图形 17 text-1）、名字 md 半粗 text-1、开关；
+ * 说明 xs 行高 18 text-2；搭配用法 / 状态行：图标 12（离文字 5、上移 3 对齐首行）+ xs 行高 18 text-3，出错时图标警告色、文字 text-2。
+ * 停用：图标块 0.4，名字 text-2。 */
+
+.caps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 8px; }
+pane-cap { display: flex; flex-direction: column; gap: 6px; padding: 12px 12px 12px 16px; border-radius: var(--radius-item);
+  background: var(--fill-control); box-shadow: inset 0 0 0 1px var(--stroke); }
+.cap-head { display: flex; align-items: center; gap: 10px; min-height: var(--control-md); }
+.cap-ic { width: var(--control-md); height: var(--control-md); flex: none; display: grid; place-items: center; border-radius: var(--radius-control);
+  background: var(--fill-selected); box-shadow: inset 0 0 0 1px var(--stroke); color: var(--text-1); transition: opacity var(--dur-normal) var(--ease-smooth); }
+.cap-ic svg { width: 17px; height: 17px; }
+.cap-name { flex: 1; min-width: 0; font-size: var(--text-md); font-weight: 600; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: color var(--dur-normal) var(--ease-smooth); }
+.cap-desc { margin: 0; font-size: var(--text-xs); line-height: 18px; color: var(--text-2); }
+.cap-line { display: grid; grid-template-columns: 12px 1fr; gap: 5px; margin: 0; font-size: var(--text-xs); line-height: 18px; color: var(--text-3); }
+.cap-line svg { width: 12px; height: 12px; margin-top: 3px; }
+.cap-line.warn { color: var(--text-2); }
+.cap-line.warn svg { color: var(--warning); }
+.cap-btns { display: flex; gap: 8px; margin-top: 2px; }
+pane-cap:not([on]) .cap-ic { opacity: 0.4; }
+pane-cap:not([on]) .cap-name { color: var(--text-2); }

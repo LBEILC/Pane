@@ -34,6 +34,18 @@ static partial class Program
         Check(bindings.State(first.AppId)==AppHotkeyState.Occupied&&bindings.State(second.AppId)==AppHotkeyState.Occupied&&bindings.State("missing")==AppHotkeyState.AppMissing,"冲突与缺失");
         Bind(true,false,first with{Hotkey=new(KeyModifiers.None,162){DoubleTap=true}});
         Check(registered.Keys.SequenceEqual([1])&&bindings.State(first.AppId)==AppHotkeyState.Off,"双击停用");
+        var f1 = new Hotkey(KeyModifiers.None,112);
+        bindings.Bind([first],true,_=>true,(_,k)=>k==f1,new() { [first.AppId]=f1 });
+        Check(bindings.State(first.AppId)==AppHotkeyState.Active,"本机功能键交给实际注册");
+        bindings.Bind([first],true,_=>true,(_,_)=>false,new() { [first.AppId]=f1 });
+        Check(bindings.State(first.AppId)==AppHotkeyState.Occupied,"单键竞争显示占用");
+        bindings.Bind([first with { Hotkey=f1 }],true,_=>true,(_,_)=>throw new Exception("原字段裸键进入注册"));
+        Check(bindings.State(first.AppId)==AppHotkeyState.Off,"普通字段不获得裸键权限");
+        var mouse=new Hotkey(KeyModifiers.None,6);
+        bindings.Bind([first],true,_=>true,(_,_)=>throw new Exception("鼠标键进入键盘注册"),new(){[first.AppId]=mouse});
+        Check(bindings.State(first.AppId)==AppHotkeyState.Active && bindings.AppFor(5)==null,"鼠标应用走独立入口");
+        bindings.Bind([],true,_=>true,(_,_)=>false,new(){[first.AppId]=mouse});
+        Check(bindings.State(first.AppId)==AppHotkeyState.Off,"删除应用后残留覆盖不能启用");
         var windows = new WindowFixture180 { MinimizedWindow = 1 };
         int launches = 0;
         void Press(List<nint> handles) { if (!windows.TrySwitch(handles)) launches++; }
@@ -41,6 +53,7 @@ static partial class Program
         Check(launches == 1 && windows.Restored.SequenceEqual([1]) && windows.Activated.SequenceEqual([1]), "启动、还原和激活");
         Press([1,3,2]); Press([2,1,3]); Press([3,2,1]);
         Check(launches == 1 && windows.Activated.SequenceEqual([1,2,3,1]) && windows.Restored.SequenceEqual([1,1]), "三窗轮换");
+        Console.WriteLine($"PASS 122 assertions={checks}");
         await Task.CompletedTask;
     }
 

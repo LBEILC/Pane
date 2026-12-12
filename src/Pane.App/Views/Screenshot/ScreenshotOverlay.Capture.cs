@@ -20,15 +20,15 @@ public sealed partial class ScreenshotOverlay
     StackPanel? recordItems;
     Grid? mp4Chip, gifChip, systemAudioChip, microphoneChip, inputChip;
     PaneIcon? inputIcon, systemAudioIcon, microphoneIcon;
-    bool hintForRecord;
+    int hintMode;
 
-    /// <summary>截图工具条：「美化」后面一组「长截图」「录屏」。</summary>
+    /// <summary>截图工具条：「美化」后面一组「延时截图」（任务 194，总是有）「长截图」「录屏」（服务支持才出）。</summary>
     void BuildCaptureButtons()
     {
         var app = Session.App;
-        if (!app.CanLongShot && !app.CanRecord) return;
         captureSeparator = Separator();
         BarItems.Children.Add(captureSeparator);
+        BuildDelayButton();
         if (app.CanLongShot)
         {
             longShotButton = BarButton("longshot", Strings.Screenshot_LongShot, Session.LongShot).Button;
@@ -41,9 +41,10 @@ public sealed partial class ScreenshotOverlay
         }
     }
 
-    /// <summary>工具条刷新时：录屏模式换成录屏条；截图模式更新「长截图」「录屏」能不能点。</summary>
+    /// <summary>工具条刷新时：录屏模式换成录屏条、延时模式换成延时条；截图模式更新「延时截图」「长截图」「录屏」能不能点。</summary>
     void UpdateCaptureBar()
     {
+        if (UpdateDelayBar()) return;
         if (Session.RecordMode)
         {
             if (recordItems == null) BuildRecordItems();
@@ -150,20 +151,24 @@ public sealed partial class ScreenshotOverlay
 
     // ---------------- 底部提示、尺寸标牌 ----------------
 
-    /// <summary>截图模式和录屏模式的底部提示不同：模式变了就重建。</summary>
+    /// <summary>截图模式、录屏模式、延时模式的底部提示不同：模式变了就重建。</summary>
     void SyncHintMode()
     {
-        if (hintForRecord == Session.RecordMode) return;
+        if (hintMode == HintMode) return;
         HintItems.Children.Clear();
         MagnifierHint.Children.Clear();
         BuildHint();
     }
 
-    /// <summary>录屏模式的底部提示：拖动 框选录制区域 · 单击 选中窗口或整个屏幕 · 双击 直接开始录制 · Esc 退出。返回 true 表示已经建好。</summary>
+    int HintMode => Session.RecordMode ? 1 : Session.DelayMode ? 2 : 0;
+
+    /// <summary>录屏模式的底部提示：拖动 框选录制区域 · 单击 选中窗口或整个屏幕 · 双击 直接开始录制 · Esc 退出（延时模式见 BuildDelayHint）。返回 true 表示已经建好。</summary>
     bool BuildRecordHint(Action<string, string> mouse, Action<string, string> key)
     {
-        hintForRecord = Session.RecordMode;
-        if (!Session.RecordMode) return false;
+        hintMode = HintMode;
+        if (hintMode == 0) return false;
+        lastHint = null;
+        if (Session.DelayMode) { BuildDelayHint(mouse, key); return true; }
         mouse(Strings.Screenshot_Drag, Strings.Screenshot_HintRecordSelect);
         mouse(Strings.Screenshot_Click, Strings.Screenshot_HintRecordWindow);
         mouse(Strings.Screenshot_DoubleClick, Strings.Screenshot_HintRecordStart);

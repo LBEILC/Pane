@@ -25,6 +25,13 @@ public sealed record SelectionResult(string? Text, nint SourceWindow, SelectionF
     /// 选中文件（Files）优先于它：桌面 / 资源管理器不是对话框，二者不会同时有值。
     /// </summary>
     public FileDialogInfo? Dialog { get; init; }
+
+    /// <summary>
+    /// 触发时前台程序的完整路径（184，设计加，2026-12-03，docs/specs/184）：超级面板据此找按程序规则（<see cref="Settings.SuperPanelSettings.RuleFor"/>），
+    /// 在最前面追加该程序的专属动作。各场景（选中文字、选中文件、文件对话框、读不到）都给；取不到（权限更高、进程已退出）时为 null，这时不套程序规则。
+    /// 工程阶段 B 前读取器不填，为 null，面板照通用列表显示。
+    /// </summary>
+    public string? Program { get; init; }
 }
 
 /// <summary>读资源管理器 / 桌面里选中的文件（040，设计加），不借用剪贴板，不需要那个窗口在前台。</summary>
@@ -62,4 +69,27 @@ public interface ISelectionActions
     /// 剪贴板被占用照 080 退避重试，仍失败抛异常（Message 用 Strings.Clipboard_WriteFailed）。默认实现抛 NotSupportedException（工程实现前的过渡）。
     /// </summary>
     Task CopyFilesAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    /// <summary>
+    /// 自定义动作「发快捷键」（184，设计加，2026-12-03）：面板已收起后调用。先把 <paramref name="window"/> 切回前台（不激活打开时它本来就在前台），
+    /// 再依次按下 <paramref name="keys"/>（1～4 个组合键，允许单键；按法同鼠标手势的「快捷键」命令，同一套发键实现），每个组合键之间间隔同手势。
+    /// <paramref name="window"/> 为 0 或已不存在时发给当前前台窗口。目标窗口权限比 Pane 高、发不进去时抛异常（Message 用 Strings.SuperPanel_KeysElevated）。
+    /// 默认实现抛 NotSupportedException（工程实现前的过渡，界面报「暂不支持」）。
+    /// </summary>
+    Task SendKeysAsync(IReadOnlyList<Settings.Hotkey> keys, nint window, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    /// <summary>
+    /// 自定义动作「打开」（184，设计加）：按任务 184「OpenTarget 模板」替换 <paramref name="action"/> 的 Target / Arguments 里的变量后打开，面板已收起后调用。
+    /// <paramref name="context"/> 给变量的取值。变量只在 http / https 网址和参数里替换；程序、文件、文件夹路径本身带变量、替换后不是 http / https 网址、目标不存在时
+    /// 什么也不做并抛异常（Message 用 Strings.SuperPanel_OpenTargetInvalid / Strings.SuperPanel_OpenTargetMissing）。参数按数组传给系统，不拼命令行字符串，不提权。
+    /// 默认实现抛 NotSupportedException（工程实现前的过渡）。
+    /// </summary>
+    Task OpenCustomAsync(Settings.SuperCustomAction action, SuperActionContext context, CancellationToken cancellationToken) => throw new NotSupportedException();
 }
+
+/// <summary>
+/// 自定义动作执行时的变量取值（184，设计加）。<paramref name="Text"/>：选中的文字（选中文字场景），其余场景为 null；
+/// <paramref name="Paths"/>：选中的文件（选中文件场景，按资源管理器显示顺序），或选中文字本身是存在的路径时为这一个路径；其余为空。
+/// <paramref name="Window"/>：选区所在窗口（发快捷键、需要切回时用），没有时为 0。
+/// </summary>
+public sealed record SuperActionContext(string? Text, IReadOnlyList<string> Paths, nint Window);

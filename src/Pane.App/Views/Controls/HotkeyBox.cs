@@ -1,6 +1,6 @@
 using Pane.Localization;
 // 热键录入（原型 .hotkey）：显示成一串键帽；点一下进入录入（焦点光环），按下组合键即保存，Esc 取消；
-// 必须带修饰键；Win+V 在没打开「替换 Win+V」时不能选。
+// 全局功能键在松开后提交。面板键和发送按键按各自用途校验。
 // 悬停时底色加深一层（issue 102：框看不出能点，用户以为自动配的键改不了），同原型 pane-hotkey:hover。
 // AllowDoubleTap（054）：干净地连按两下同一个修饰键就录成双击（左右区分），显示成「左 Ctrl」键帽后跟「×2」。
 using Microsoft.UI.Input;
@@ -24,6 +24,19 @@ public sealed partial class HotkeyBox : UserControl
     readonly Brush stroke, ring;
     Hotkey value;
     bool recording;
+    Hotkey? pending;
+    TextBlock? warning;
+    internal HotkeyUse Use { get; set; } = HotkeyUse.GlobalKeyboard;
+    internal Func<Task>? WaitForSuspension { get; set; }
+    Microsoft.UI.Xaml.Input.Pointer? captured;
+    ushort capturedKey;
+    bool primaryTap;
+    internal ushort CapturedMouseKey => capturedKey;
+    internal event Action<ushort>? MouseReleasedForRecording;
+    internal static string Risk(Hotkey? key) => HotkeyPolicy.IsMouse(key)
+        ? Strings.Settings_Hotkey_GlobalRisk + "\n" + Strings.Settings_Hotkey_MouseRisk : Strings.Settings_Hotkey_GlobalRisk;
+    bool armed;
+    int session;
 
     /// <param name="labelProto">提示文字样板（录入中、出错时的说明）；<paramref name="kbdProto"/> 键帽样板（Border + TextBlock）。</param>
     public HotkeyBox(Hotkey value, TextBlock labelProto, Border kbdProto, Brush fill, Brush stroke, Brush accent)
@@ -34,14 +47,27 @@ public sealed partial class HotkeyBox : UserControl
         var radius = ((CornerRadius)Application.Current.Resources["PaneRadiusControl"]).TopLeft;
         box = new Border { MinWidth = 120, Height = PaneTokens.ControlMd, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(radius), Background = fill, BorderBrush = stroke, BorderThickness = new Thickness(1), Child = keys };
         hoverLayer = new Border { CornerRadius = box.CornerRadius, Background = fill, Opacity = 0, IsHitTestVisible = false };
-        Content = new Grid { Children = { hoverLayer, box } };
+        var input = new Grid { Children = { hoverLayer, box } };
+        Content = input;
+        Loaded += (_, _) => {
+            if (Use != HotkeyUse.GlobalRestricted || warning != null) return;
+            warning = new TextBlock { Text = Strings.Settings_Hotkey_GlobalRisk, MaxWidth = 168, Visibility = Visibility.Collapsed,
+                TextWrapping = TextWrapping.Wrap, FontSize = labelProto.FontSize, FontFamily = labelProto.FontFamily,
+                Foreground = labelProto.Foreground };
+            Content = null;
+            Content = new StackPanel { Spacing = 4, Children = { input, warning } };
+        };
         Show();
         PointerEntered += (_, _) => hoverLayer.Opacity = 1;
         PointerExited += (_, _) => hoverLayer.Opacity = 0;
-        PointerCanceled += (_, _) => hoverLayer.Opacity = 0;
-        Tapped += (_, _) => { if (!recording) Start(); };
-        KeyDown += OnKeyDown;
-        KeyUp += OnKeyUp;
+        PointerPressed += MousePressed;
+        PointerReleased += MouseReleased;
+        PointerCaptureLost += (_,e) => { if (captured?.PointerId==e.Pointer.PointerId) Stop(); };
+        PointerCanceled += (_, _) => { hoverLayer.Opacity=0; if(recording)Stop(); };
+        Tapped += (_, _) => { if (!recording && primaryTap) Start(); primaryTap=false; };
+        PreviewKeyDown += OnKeyDown;
+        PreviewKeyUp += OnKeyUp;
+        Unloaded += (_, _) => { if (recording) Stop(); };
         LostFocus += (_, _) => { if (recording) Stop(); };
     }
 
@@ -49,8 +75,11 @@ public sealed partial class HotkeyBox : UserControl
     /// <summary>录到新组合键。返回 null 表示接受；返回文字表示拒绝，并在框里显示这句原因。</summary>
     public Func<Hotkey, string?>? Validate { get; set; }
     /// <summary>允许不带修饰键的单键（手势动作里的 F5、Delete、Backspace……）。全局热键不允许。</summary>
-    public bool AllowBareKeys { get; set; }
-    /// <summary>允许录成「连按两下某个修饰键」（只有启动器、剪贴板热键）。</summary>
+    public bool AllowBareKeys {
+        get => Use is HotkeyUse.SendKeysAction or HotkeyUse.LocalPanelKey;
+        set => Use = value ? HotkeyUse.SendKeysAction : HotkeyUse.GlobalKeyboard;
+    }
+    /// <summary>允许录成「连按两下某个修饰键」（启动器、剪贴板、分词、备忘录）。</summary>
     public bool AllowDoubleTap { get; set; }
     /// <summary><see cref="Names"/> 里表示「按两下」的那一项：画成普通文字，不画键帽、前面不加「+」。</summary>
     public const string TwiceMark = "×2";
@@ -61,18 +90,26 @@ public sealed partial class HotkeyBox : UserControl
     /// <summary>直接进入录入（刚添加的应用快捷键：框一出现就等着按新组合键）。已在录入时不动。</summary>
     public void Record() { if (!recording) Start(); }
 
-    void Start()
+    async void Start()
     {
+        int token = ++session;
         recording = true;
+        armed = WaitForSuspension == null;
         box.BorderBrush = ring; box.BorderThickness = new Thickness(2);
         tapStage = 0;
-        Message(AllowBareKeys ? Strings.Common_RecordKey : AllowDoubleTap ? Strings.Common_RecordHotkeyOrDoubleTap : Strings.Common_RecordHotkey);
+        Message(Use == HotkeyUse.GlobalRestricted ? Strings.Settings_Hotkey_RestrictedHint : AllowBareKeys ? Strings.Common_RecordKey : AllowDoubleTap ? Strings.Common_RecordHotkeyOrDoubleTap : Strings.Common_RecordHotkey);
         Focus(FocusState.Programmatic);
         RecordingChanged?.Invoke(this, true);
+        if (WaitForSuspension != null) {
+            try { await WaitForSuspension(); if (session == token) armed = true; }
+            catch (IOException) { if (session == token) Stop(); }
+        }
     }
 
     void Stop()
     {
+        ++session;
+        ClearCandidate();
         recording = false;
         box.BorderBrush = stroke; box.BorderThickness = new Thickness(1);
         Show();
@@ -84,6 +121,11 @@ public sealed partial class HotkeyBox : UserControl
         if (!recording) { if (e.Key is VirtualKey.Enter or VirtualKey.Space) { Start(); e.Handled = true; } return; }
         e.Handled = true;
         if (e.Key == VirtualKey.Escape) { Stop(); return; }
+        if (!armed || Use == HotkeyUse.GlobalRestricted && e.KeyStatus.WasKeyDown) return;
+        if (captured!=null) { pending=null; Message(Strings.Settings_Hotkey_Invalid); return; }
+        if (pending != null) {
+            ClearCandidate();
+        }
         if (IsModifier(e.Key)) { if (AllowDoubleTap) TapDown(e); return; }
         tapStage = 0;
         KeyModifiers mods = 0;
@@ -91,8 +133,61 @@ public sealed partial class HotkeyBox : UserControl
         if (Down(VirtualKey.Menu)) mods |= KeyModifiers.Alt;
         if (Down(VirtualKey.Shift)) mods |= KeyModifiers.Shift;
         if (Down(VirtualKey.LeftWindows) || Down(VirtualKey.RightWindows)) mods |= KeyModifiers.Win;
-        if (mods == 0 && !AllowBareKeys) { Message(Strings.Common_ModifierRequired); return; }
-        Commit(new Hotkey(mods, (ushort)e.Key));
+        var candidate = new Hotkey(mods, (ushort)e.Key);
+        if (HotkeyPolicy.IsMouse(candidate) || !HotkeyPolicy.Allows(candidate, Use)) {
+            Message(Use == HotkeyUse.GlobalRestricted
+                ? candidate.VirtualKey == 0x7B && mods == 0 ? Strings.Settings_Hotkey_ReservedF12 : Strings.Settings_Hotkey_Invalid
+                : Strings.Common_ModifierRequired);
+            return;
+        }
+        if (Use == HotkeyUse.GlobalRestricted && HotkeyPolicy.IsFunction(candidate)) {
+            if (Validate?.Invoke(candidate) is { } problem) { Message(problem); return; }
+            pending = candidate;
+            Show(candidate);
+            if (warning != null) { warning.Text=Risk(candidate); warning.Visibility = Visibility.Visible; }
+            return;
+        }
+        Commit(candidate);
+    }
+
+    void MousePressed(object sender,PointerRoutedEventArgs e)
+    {
+        var kind=e.GetCurrentPoint(this).Properties.PointerUpdateKind;
+        bool mouse=e.Pointer.PointerDeviceType==PointerDeviceType.Mouse;
+        primaryTap=!mouse || kind==PointerUpdateKind.LeftButtonPressed;
+        if(!recording || !armed || Use!=HotkeyUse.GlobalRestricted || !mouse)return;
+        ushort key=kind switch { PointerUpdateKind.MiddleButtonPressed=>4,PointerUpdateKind.XButton1Pressed=>5,
+            PointerUpdateKind.XButton2Pressed=>6,_=>0 };
+        if(key==0)return;
+        ClearCandidate();
+        var candidate=new Hotkey(KeyModifiers.None,key);
+        if(!CapturePointer(e.Pointer)){Stop();return;}
+        captured=e.Pointer;capturedKey=key;e.Handled=true;tapStage=0;
+        if(e.KeyModifiers!=VirtualKeyModifiers.None){Message(Strings.Settings_Hotkey_Invalid);return;}
+        if(Validate?.Invoke(candidate) is {} problem){Message(problem);return;}
+        pending=candidate;Show(candidate);
+        if(warning!=null){warning.Text=Risk(candidate);warning.Visibility=Visibility.Visible;}
+    }
+    void MouseReleased(object sender,PointerRoutedEventArgs e)
+    {
+        if(captured?.PointerId!=e.Pointer.PointerId)return;
+        var kind=e.GetCurrentPoint(this).Properties.PointerUpdateKind;
+        ushort key=kind switch { PointerUpdateKind.MiddleButtonReleased=>4,PointerUpdateKind.XButton1Released=>5,
+            PointerUpdateKind.XButton2Released=>6,_=>0 };
+        if(capturedKey!=key)return;
+        e.Handled=true;
+        if(key is 5 or 6)MouseReleasedForRecording?.Invoke(key);
+        var next=pending;
+        ClearCandidate();
+        if(next!=null&&e.KeyModifiers==VirtualKeyModifiers.None)Commit(next);
+    }
+
+    void ClearCandidate()
+    {
+        pending = null;
+        var pointer=captured;captured=null;capturedKey=0;
+        if(pointer!=null)ReleasePointerCapture(pointer);
+        if (warning != null) warning.Visibility = Visibility.Collapsed;
     }
 
     void Commit(Hotkey next)
@@ -129,7 +224,14 @@ public sealed partial class HotkeyBox : UserControl
 
     void OnKeyUp(object sender, KeyRoutedEventArgs e)
     {
-        if (!recording || !AllowDoubleTap || !IsModifier(e.Key)) return;
+        if (recording && pending != null && pending.VirtualKey == (ushort)e.Key) {
+            e.Handled = true;
+            var candidate = pending;
+            ClearCandidate();
+            Commit(candidate);
+            return;
+        }
+        if (!recording || !armed || !AllowDoubleTap || !IsModifier(e.Key)) return;
         e.Handled = true;
         if (tapStage is not (1 or 3) || Down((VirtualKey)tapKey)) return;
         if (tapStage == 1) { tapStage = 2; tapAt = Environment.TickCount64; return; }
@@ -145,12 +247,13 @@ public sealed partial class HotkeyBox : UserControl
         keys.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, FontFamily = labelProto.FontFamily, FontSize = labelProto.FontSize, Foreground = labelProto.Foreground });
     }
 
-    void Show()
+    void Show(Hotkey? candidate = null)
     {
+        var shown = candidate ?? value;
         keys.Children.Clear();
-        if (value.VirtualKey == 0) { Message(Strings.Common_ClickToRecord); return; }   // 还没录过
+        if (shown.VirtualKey == 0) { Message(Strings.Common_ClickToRecord); return; }   // 还没录过
         bool first = true;
-        foreach (var name in Names(value))
+        foreach (var name in Names(shown))
         {
             if (name == TwiceMark) { keys.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center, FontFamily = labelProto.FontFamily, FontSize = labelProto.FontSize, Foreground = labelProto.Foreground }); continue; }
             if (!first) keys.Children.Add(new TextBlock { Text = "+", VerticalAlignment = VerticalAlignment.Center, FontFamily = labelProto.FontFamily, FontSize = labelProto.FontSize, Foreground = labelProto.Foreground });
@@ -175,6 +278,7 @@ public sealed partial class HotkeyBox : UserControl
     // 不用 Enum.ToString（NativeAOT 下可能拿不到名字），常用键手写
     static string KeyName(ushort vk) => vk switch
     {
+        4 => Strings.Settings_Hotkey_MouseMiddle, 5 => Strings.Settings_Hotkey_MouseBack, 6 => Strings.Settings_Hotkey_MouseForward,
         >= 0x41 and <= 0x5A or >= 0x30 and <= 0x39 => ((char)vk).ToString(),
         >= 0x70 and <= 0x87 => "F" + (vk - 0x6F),
         0x20 => "Space", 0x09 => "Tab", 0x0D => "Enter", 0x08 => "Backspace", 0x2E => "Delete", 0x2D => "Insert",

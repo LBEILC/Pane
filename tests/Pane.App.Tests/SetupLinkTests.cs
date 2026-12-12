@@ -25,7 +25,7 @@ internal static class SetupLinkTests
             foreach (string arg in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(AppContext.BaseDirectory, "create-junction.ps1"), "-Link", link, "-Target", target })
                 start.ArgumentList.Add(arg);
             using var process = Process.Start(start)!;
-            process.WaitForExit();
+            if (!process.WaitForExit(15000)) { process.Kill(true); process.WaitForExit(); throw new TimeoutException("创建测试 junction 超时"); }
             if (process.ExitCode != 0) throw new IOException("创建测试 junction 失败");
             links.Add(link);
         }
@@ -96,7 +96,7 @@ internal static class SetupLinkTests
                 if (!Path.GetFullPath(link).StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new IOException("测试清理路径越界");
                 if (Directory.Exists(link)) Directory.Delete(link, false);
             }
-            SetupFiles.Delete(root);
+            TestTemp.Delete(root, "Pane-018-links-");
         }
         Console.WriteLine($"PASS setup links assertions={count}; realRegistry=0; realShortcuts=0");
         return count;

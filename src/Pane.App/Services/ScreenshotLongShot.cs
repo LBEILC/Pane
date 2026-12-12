@@ -10,16 +10,17 @@ internal sealed partial class ScreenshotService
 {
     const int LongEscapeId = 176;
     ScreenshotLongShot? activeLongShot;
-    internal bool LongShotActive => activeLongShot != null;
-    internal Func<bool>? ScreenRecordingActive { get; init; }
     internal ScreenshotLongShotInput ScrollInput { get; init; } = new();
     public bool LongShotSupported => true;
 
-    public ILongShot? StartLongShot(ScreenRect area, nint window, int previewWidth, int previewHeight)
+    public ILongShot? StartLongShot(ScreenRect area, nint window, int previewWidth, int previewHeight) =>
+        StartLongShot(area, window, previewWidth, previewHeight, previewHeight, previewWidth);
+
+    public ILongShot? StartLongShot(ScreenRect area, nint window, int previewWidth, int previewHeight, int stripWidth, int stripHeight)
     {
         ObjectDisposedException.ThrowIf(disposed,this);
-        if (Busy || recording || LongShotActive || ScreenRecordingActive?.Invoke() == true) return null;
-        if (area.Width <= 0 || area.Height <= 0 || area.Height > LongShotLimits.MaxHeight ||
+        if (CaptureActive || recording) return null;
+        if (area.Width <= 0 || area.Height <= 0 || area.Width > LongShotLimits.MaxExtent || area.Height > LongShotLimits.MaxExtent ||
             (long)area.Width * area.Height > LongShotLimits.MaxPixels) throw new ArgumentOutOfRangeException(nameof(area));
         EndCountdown(-1);
         bool escape = bind && this.window != 0;
@@ -31,11 +32,11 @@ internal sealed partial class ScreenshotService
         }
         try
         {
-            if (window==0) Marshal.ThrowExceptionForHR(DwmFlush());
+            if (window==0) DwmFlush();
             var app = (App)Microsoft.UI.Xaml.Application.Current;
             var warning = (Windows.UI.Color)app.Resources["PaneWarningColor"];
             uint orange = (uint)warning.R << 16 | (uint)warning.G << 8 | warning.B;
-            return activeLongShot = new ScreenshotLongShot(area, window, previewWidth, previewHeight,
+            return activeLongShot = new ScreenshotLongShot(area, window, previewWidth, previewHeight, stripWidth, stripHeight,
                 app.ScreenshotAccent,orange,queue,settings.LongShotTrim,SaveFolder,Release,ScrollInput);
         }
         catch { Release(); throw; }
@@ -52,7 +53,15 @@ internal class ScreenshotLongShotInput
     internal virtual bool Position(out Native.Point p) => Native.GetCursorPos(out p);
     internal virtual nint At(Native.Point p) => WindowFromPoint(p);
     internal virtual nint Foreground => Native.GetForegroundWindow();
-    internal virtual bool Scroll() => Wheel();
+    internal bool Scroll(nint target, Native.Point center, LongShotDirection direction, bool fallback)
+    {
+        bool horizontal = direction is LongShotDirection.Left or LongShotDirection.Right;
+        int delta = direction is LongShotDirection.Up or LongShotDirection.Right ? 120 : -120;
+        return SendWheel(target, center, horizontal, delta, fallback);
+    }
+
+    internal virtual bool SendWheel(nint target, Native.Point center, bool horizontal, int delta, bool fallback) =>
+        fallback ? ShiftWheel(target, center, -delta) : Wheel(horizontal, delta);
     internal bool CanRoute(nint hit,nint active) => GetAncestor(hit,2)==GetAncestor(active,2) ||
         ScreenshotLongShotNative.PointerWheelRouting();
     internal virtual int ReadActivity(nint border,out uint down) => Activity(border,out down);
@@ -79,12 +88,12 @@ internal sealed class ScreenshotLongShot : ILongShot
     byte[] scratch;
     byte[]? spare;
     ScreenshotImage observed;
-    bool inRead, stopped, disposed, automatic, dirty, advanced, awaitingWheel;
+    bool inRead, stopped, disposed, automatic, dirty, advanced, awaitingWheel, fallback;
     int emptySteps, manualAttempts, nextInterval = 160;
     long lastRead, changedAt, sentAt, nextWheel, lastNotified, lastManual;
     LongShotProgress notified;
 
-    internal ScreenshotLongShot(ScreenRect area, nint hwnd, int pw, int ph, uint accent, uint warning,
+    internal ScreenshotLongShot(ScreenRect area, nint hwnd, int pw, int ph, int sw, int sh, uint accent, uint warning,
         DispatcherQueue queue, bool trim, Func<string?,string> folder, Action release, ScreenshotLongShotInput input)
     {
         initialArea = this.area = area;
@@ -105,7 +114,7 @@ internal sealed class ScreenshotLongShot : ILongShot
             byte[] first = new byte[checked(area.Width*area.Height*4)];
             Marshal.ThrowExceptionForHR(Read(source,first,true));
             observed = new(area.Width,area.Height,first);
-            document = new(observed,pw,ph);
+            document = new(observed,pw,ph,sw,sh);
             notified = document.Progress;
             scratch = GC.AllocateUninitializedArray<byte>(first.Length);
             Marshal.ThrowExceptionForHR(BorderOpen(Rect(area),hwnd,out border));
@@ -123,6 +132,11 @@ internal sealed class ScreenshotLongShot : ILongShot
         }
     }
 
+    internal ScreenRect Area => area;
+    internal void SetPanel(nint visual)
+    {
+        if (source!=0) SetPanelWindow(source,visual);
+    }
     public LongShotProgress Progress => document.Progress;
     public event EventHandler<LongShotProgress>? Changed;
     public event EventHandler? FinishRequested;
@@ -150,7 +164,7 @@ internal sealed class ScreenshotLongShot : ILongShot
             if (!input.CanRoute(target,foreground)) { SetStatus(LongShotStatus.AutoBlocked); return; }
             if (!input.Move(center)) { SetStatus(LongShotStatus.AutoBlocked); return; }
             automatic = true;
-            advanced = false;
+            advanced = fallback = false;
             emptySteps = manualAttempts = 0;
             nextWheel = 0;
             SetStatus(LongShotStatus.AutoScrolling);
@@ -167,8 +181,9 @@ internal sealed class ScreenshotLongShot : ILongShot
         for (nint w=target; w!=0; w=NativeParent(w))
         {
             var info = new ScrollInfo { Size=(uint)Marshal.SizeOf<ScrollInfo>(), Mask=7 };
-            if (GetScrollInfo(w,1,ref info) && info.Max>info.Min)
-                return info.Pos >= info.Max-Math.Max(0,(int)info.Page-1);
+            if (GetScrollInfo(w,Progress.Horizontal ? 0 : 1,ref info) && info.Max>info.Min)
+                return Progress.Direction is LongShotDirection.Up or LongShotDirection.Left
+                    ? info.Pos <= info.Min : info.Pos >= info.Max-Math.Max(0,(int)info.Page-1);
         }
         return advanced;
     }
@@ -188,7 +203,12 @@ internal sealed class ScreenshotLongShot : ILongShot
             {
                 if (!Native.GetWindowRect(hwnd,out var bounds) || IsIconic(hwnd)) { Lost(); return; }
                 var moved = initialArea with { X=initialArea.X+bounds.Left-initialWindow.Left,Y=initialArea.Y+bounds.Top-initialWindow.Top };
-                if (area!=moved) { area=moved; DrawBorder(); }
+                if (area!=moved)
+                {
+                    area=moved;
+                    DrawBorder();
+                    Changed?.Invoke(this,Progress);
+                }
             }
             if (automatic && !TargetUnchanged()) EndAuto(LongShotStatus.AutoPaused);
             if (stopped) return;
@@ -199,10 +219,20 @@ internal sealed class ScreenshotLongShot : ILongShot
             lastRead=now;
             inRead=true;
             var handle=source;
+            bool inside=InsideBorder(border);
+            bool hideFrame=inside && ReadsScreen(handle);
             int result;
-            try { result=await Task.Run(()=>Read(handle,scratch,false)); }
+            try
+            {
+                // 整屏的内框仅在屏幕回读时暂隐，窗口独立采集照常画框。
+                if (hideFrame) ShowBorder(border,false);
+                result=await Task.Run(()=>Read(handle,scratch,false));
+                // 本帧中途由窗口采集降级到屏幕时，下次去框后再接纳画面。
+                if (result==0 && inside && !hideFrame && ReadsScreen(handle)) result=1;
+            }
             finally
             {
+                if (!stopped && hideFrame) ShowBorder(border,true);
                 inRead=false;
                 if (stopped && source!=0) { Close(source); source=0; }
             }
@@ -213,6 +243,7 @@ internal sealed class ScreenshotLongShot : ILongShot
             if (changed)
             {
                 var previous=observed;
+                if (!dirty || !MinorChange(previous.Pixels,scratch)) changedAt=now;
                 observed=new(area.Width,area.Height,scratch);
                 if (ReferenceEquals(previous,document.Tail))
                 {
@@ -221,8 +252,7 @@ internal sealed class ScreenshotLongShot : ILongShot
                 }
                 else scratch=previous.Pixels;
                 dirty=true;
-                changedAt=now;
-                return;
+                if (now-changedAt<120) return;
             }
             if (dirty && (result==0 || now-changedAt>=120))
             {
@@ -230,15 +260,16 @@ internal sealed class ScreenshotLongShot : ILongShot
                 var previousTail=document.Tail;
                 int added=document.Accept(observed,automatic);
                 if (!ReferenceEquals(previousTail,document.Tail)) spare=previousTail.Pixels;
-                manualAttempts=emptySteps=0;
                 if (added>0)
                 {
+                    manualAttempts=emptySteps=0;
                     advanced=true;
                     awaitingWheel=false;
                     nextInterval=Math.Clamp(240-added*2,80,240);
                     nextWheel=Math.Max(now,sentAt+nextInterval);
                 }
-                if (Progress.Status is LongShotStatus.TooFast or LongShotStatus.Mismatch) automatic=awaitingWheel=false;
+                if (automatic && fallback && Progress.Status==LongShotStatus.Mismatch) EndAuto(LongShotStatus.AutoBlocked);
+                else if (Progress.Status is LongShotStatus.TooFast or LongShotStatus.Mismatch) automatic=awaitingWheel=false;
                 if (Progress.Status==LongShotStatus.Limit) Stop();
                 DrawBorder();
             }
@@ -248,12 +279,13 @@ internal sealed class ScreenshotLongShot : ILongShot
                 emptySteps++;
                 if (emptySteps>=3 && KnownBottom()) EndAuto(LongShotStatus.Bottom);
                 else if (emptySteps>=5) EndAuto(LongShotStatus.AutoBlocked);
+                else if (emptySteps>=2 && Progress.Horizontal && !advanced) fallback=true;
             }
             if (automatic && !dirty && !awaitingWheel && now>=nextWheel)
             {
                 // 取图返回界面线程后再次核对目标，避免把这一格送给刚刚接管鼠标的窗口。
                 if (!TargetUnchanged()) EndAuto(LongShotStatus.AutoPaused);
-                else if (!input.Scroll()) EndAuto(LongShotStatus.AutoBlocked);
+                else if (!input.Scroll(target,center,Progress.Direction,fallback)) EndAuto(LongShotStatus.AutoBlocked);
                 else { awaitingWheel=true; sentAt=now; }
             }
             if (!automatic && manualAttempts>=3 && !dirty && now-lastManual>=120 && Progress.Status is not
@@ -266,6 +298,17 @@ internal sealed class ScreenshotLongShot : ILongShot
         }
         catch (Exception) when (!disposed) { Lost(); }
         catch (Exception) when (disposed) { }
+    }
+
+    // 小光标和悬浮控件的动画不应让已经停稳的正文永远等不到匹配。
+    static bool MinorChange(byte[] previous, byte[] current)
+    {
+        var a=MemoryMarshal.Cast<byte,uint>(previous);
+        var b=MemoryMarshal.Cast<byte,uint>(current);
+        int step=Math.Max(1,a.Length/8192), changed=0, limit=(a.Length/step)/50;
+        for (int i=0;i<a.Length;i+=step)
+            if (a[i]!=b[i] && ++changed>limit) return false;
+        return true;
     }
 
     void EndAuto(LongShotStatus status)
@@ -292,7 +335,7 @@ internal sealed class ScreenshotLongShot : ILongShot
         if (border==0) return;
         var p=Progress;
         uint color=p.Status is LongShotStatus.Mismatch or LongShotStatus.TooFast ? warning : accent;
-        Marshal.ThrowExceptionForHR(Draw(border,Rect(area),p.FixedTop,p.FixedBottom,color,accent));
+        Marshal.ThrowExceptionForHR(Draw(border,Rect(area),p.FixedTop,p.FixedBottom,(int)p.Direction,color,accent));
     }
     void Lost() { Stop(); SetStatus(LongShotStatus.SourceLost); }
     void Stop()

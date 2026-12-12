@@ -39,6 +39,8 @@ public sealed partial class SettingsView
     CloudMemberGroup? acGroup;
     string? acGroupError;   // "subscription_required" 时只给一句；"not_configured" 时整行不出
     bool acChoosing;        // 正在选档位
+    bool acChoosingPack;    // 正在选流量包（187）
+    CloudTrafficPlans? acPacks;   // 流量包档位；服务不支持（not_supported）时为 null，整行不出
     CloudOrder? acOrder;    // 正在等付款的订单
     string? acOrderNote;    // 订单失效、金额不足、超时
     CancellationTokenSource? acPoll;
@@ -209,6 +211,19 @@ public sealed partial class SettingsView
         else acError = AcErrorText(result);
         Later(0);
     }
+
+    // 就地展开的表单（修改密码 / 忘记密码 / 注销账号，2026-12-10）：展开、收起走 Reveal / Collapse（原来直接重建，几行一下子出现 / 消失）。
+    // 同一时间只开一个：开新的先把开着的收回去
+    void AcToggle(string key)
+    {
+        if (acOpen == key) { Collapse("ac-" + key, () => { acOpen = null; acError = null; Render(); }); return; }
+        void Go() { acOpen = key; acError = null; if (key == "forgot") acCodeSent = false; revealKey = "ac-" + key; Render(); }
+        if (acOpen is { } other) Collapse("ac-" + other, () => { acOpen = null; Go(); });
+        else Go();
+    }
+
+    // 办成了：表单收起再清空（AcRun 随后的重建被 HoldRender 推迟到收完）
+    void AcClose(string key, Action clear) => Collapse("ac-" + key, () => { acOpen = null; clear(); Render(); });
 
     // 成功提示：分区顶上一行，3 秒后消失（设置窗口没有全局提示条）
     string? acNotice;
@@ -428,6 +443,7 @@ public sealed partial class SettingsView
             _ = account.RefreshAsync(CancellationToken.None);
             _ = AcLoadDevices(account);
             _ = AcLoadGroup(account);
+            _ = AcLoadPacks(account);
         }
         var founder = p.Badges.FirstOrDefault(b => b.Id == "founder");
         // 设计预览（只在演示模式）：PANE_DESIGN_PAY=1 打开时直接下一笔年卡订单，截图核对付款二维码
@@ -435,6 +451,12 @@ public sealed partial class SettingsView
         {
             acPayPreview = true;
             _ = AcBuy(account, new CloudPlan("pane_year", SubscriptionTier.Year, "69.90", 366, 2L << 30));
+        }
+        // 设计预览：PANE_DESIGN_PLANS=1 打开时直接展开「选择档位」，截图核对限时价（配合 PANE_DESIGN_YEAR_SALE=0 看原价）
+        if (!acPayPreview && Environment.GetEnvironmentVariable("PANE_DEMO") == "1" && Environment.GetEnvironmentVariable("PANE_DESIGN_PLANS") == "1")
+        {
+            acPayPreview = true;
+            AcChoose(account);
         }
 
         // 资料：头像 + 昵称 + 铭牌 + 邮箱；创始会员多一行公开开关
@@ -462,14 +484,14 @@ public sealed partial class SettingsView
                 AcButton(Strings.Settings_Account_FounderPage, "external", () => OpenUrl(FoundersUrl)),
                 Switch(founder.Public, on =>
                 {
-                    if (on) { acFounderConfirm = true; Later(0); return; }   // 打开前先确认（下一行）
+                    if (on) { acFounderConfirm = true; revealKey = "ac-founder"; Later(0); return; }   // 打开前先确认（下一行展开）
                     _ = AcRun("public", t => account.SetFounderPublicAsync(false, t), null, Strings.Settings_Account_FounderPublicOff);
                 })));
             if (acFounderConfirm && !founder.Public)
-                profile.Add(Row("", string.Format(Strings.Settings_Account_FounderPublicConfirm, p.Nickname),
-                    AcButton(Strings.Common_Cancel, null, () => { acFounderConfirm = false; Later(0); }),
+                profile.Add(Reveal("ac-founder", [Row("", string.Format(Strings.Settings_Account_FounderPublicConfirm, p.Nickname),
+                    AcButton(Strings.Common_Cancel, null, () => Collapse("ac-founder", () => { acFounderConfirm = false; Render(); })),
                     AcPrimary(Strings.Settings_Account_FounderPublicConfirmButton, () =>
-                        _ = AcRun("public", t => account.SetFounderPublicAsync(true, t), () => acFounderConfirm = false, Strings.Settings_Account_FounderPublicOn))));
+                        _ = AcRun("public", t => account.SetFounderPublicAsync(true, t), () => Collapse("ac-founder", () => { acFounderConfirm = false; Render(); }), Strings.Settings_Account_FounderPublicOn)))]));
         }
         Group(null, profile.ToArray(), Strings.Settings_Account_EditProfileDescription);
 
@@ -484,17 +506,18 @@ public sealed partial class SettingsView
             Row(Strings.Settings_Account_Logout, Strings.Settings_Account_LogoutDescription,
                 AcArmed("logout", Strings.Settings_Account_Logout, Strings.Settings_Account_ConfirmLogout, "logout", () => _ = AcRun("logout", t => account.SignOutAsync(t), AcReset))),
             Row(Strings.Settings_Account_Delete, Strings.Settings_Account_DeleteDescription,
-                AcButton(acOpen == "delete" ? Strings.Common_Collapse : Strings.Settings_Account_Delete, null, () => { acOpen = acOpen == "delete" ? null : "delete"; acError = null; Later(0); })),
+                AcButton(acOpen == "delete" ? Strings.Common_Collapse : Strings.Settings_Account_Delete, null, () => AcToggle("delete"))),
         };
         if (acOpen == "delete")
         {
-            end.Add(Row(Strings.Settings_Account_CurrentPassword, null, AcPassword(acOld, "", 220, v => acOld = v),
+            var form = new List<FrameworkElement> { Row(Strings.Settings_Account_CurrentPassword, null, AcPassword(acOld, "", 220, v => acOld = v),
                 AcArmed("delete", Strings.Settings_Account_Delete, Strings.Settings_Account_ConfirmDelete, "trash", () =>
                 {
                     if (acOld.Length == 0) { acError = Strings.Settings_Account_DeleteNeedPassword; Later(0); return; }
                     _ = AcRun("delete", t => account.DeleteAccountAsync(acOld, t), AcReset, Strings.Settings_Account_Deleted);
-                })));
-            if (AcErrorRow() is { } e) end.Add(e);
+                })) };
+            if (AcErrorRow() is { } e) form.Add(e);
+            end.Add(Reveal("ac-delete", form));
         }
         Group(null, end.ToArray());
     }
@@ -502,7 +525,7 @@ public sealed partial class SettingsView
     void AcReset()
     {
         acOpen = null; acArmed = null; acError = null; acOld = acPw = acPw2 = acCode = acRec = ""; acRecCode = null;
-        acDevices = null; acGroup = null; acGroupError = null; acOrder = null; acChoosing = false; acPoll?.Cancel(); acLoaded = false;
+        acDevices = null; acGroup = null; acGroupError = null; acOrder = null; acChoosing = false; acChoosingPack = false; acPacks = null; acPoll?.Cancel(); acLoaded = false;
     }
 
     void RenderSubscription(IAccountService account, CloudProfile p)
@@ -525,6 +548,18 @@ public sealed partial class SettingsView
             rows.Add(Row(Strings.Settings_Account_Traffic, string.Format(Strings.Settings_Account_TrafficDescription, q.ResetsAt.ToLocalTime().ToString("M月d日")), AcMeter(q.UsedBytes, q.LimitBytes)));
         if (s.Storage is { } st)
             rows.Add(Row(Strings.Settings_Account_Storage, Strings.Settings_Account_StorageDescription, AcMeter(st.UsedBytes, st.LimitBytes)));
+        // 通用高速中转流量包（187）：服务端支持时才出；有余额写剩余和最早到期的一笔，没有写用途；没有有效订阅或试用时不能买
+        if (acPacks is { } packs)
+        {
+            var t = s.Traffic;
+            string desc = !packs.Purchasable && (t is null || t.RemainingBytes <= 0) ? Strings.Settings_Account_TrafficPackLocked
+                : t is null || t.RemainingBytes <= 0 ? Strings.Settings_Account_TrafficPackNone
+                : t.NextExpiry is { } exp ? string.Format(Strings.Settings_Account_TrafficPackExpiry, AcSize(t.RemainingBytes), AcSize(t.NextExpiryBytes), AcDate(exp))
+                : string.Format(Strings.Settings_Account_TrafficPackDescription, AcSize(t.RemainingBytes));
+            var buy = AcButton(Strings.Settings_Account_TrafficPackBuy, null, () => { acChoosingPack = true; acChoosing = false; acOrder = null; acOrderNote = null; acError = null; Later(0); });
+            Enable(buy, packs.Purchasable);
+            rows.Add(Row(Strings.Settings_Account_TrafficPack, desc, buy));
+        }
         // 会员 QQ 群：没配群号整行不出；不是正式会员只说明
         if (acGroup is { } g)
             rows.Add(Row(Strings.Settings_Account_MemberGroup,
@@ -549,6 +584,13 @@ public sealed partial class SettingsView
     {
         var r = await account.GetDevicesAsync(CancellationToken.None);
         if (r.Ok) { acDevices = r.Value; Later(0); }
+    }
+
+    async Task AcLoadPacks(IAccountService account)
+    {
+        var r = await account.GetTrafficPlansAsync(CancellationToken.None);
+        acPacks = r.Ok ? r.Value : null;
+        Later(0);
     }
 
     async Task AcLoadGroup(IAccountService account)
@@ -601,6 +643,7 @@ public sealed partial class SettingsView
             Group(Strings.Settings_Account_Buy, pay);
             return;
         }
+        if (acChoosingPack) { RenderBuyPack(account); return; }
         if (!acChoosing) return;
         var rows = new List<FrameworkElement>();
         if (acPlans is { } plans)
@@ -608,25 +651,76 @@ public sealed partial class SettingsView
             {
                 string desc = plan.Tier switch
                 {
-                    SubscriptionTier.Month => Strings.Settings_Account_PlanMonth, SubscriptionTier.Year => Strings.Settings_Account_PlanYear,
+                    SubscriptionTier.Month => Strings.Settings_Account_PlanMonth,
+                    SubscriptionTier.Year => string.Format(Strings.Settings_Account_PlanYear, AcPerMonth(plan.Price)),
                     _ => Strings.Settings_Account_PlanLifetime,
                 };
                 var buy = plan.Tier == SubscriptionTier.Year ? AcPrimary(Strings.Settings_Account_Buy, () => _ = AcBuy(account, plan)) : AcButton(Strings.Settings_Account_Buy, null, () => _ = AcBuy(account, plan));
-                rows.Add(Row($"{AcTier(plan.Tier)}  ¥{plan.Price}", desc, buy));
+                var title = $"{AcTier(plan.Tier)}  ¥{plan.Price}";
+                rows.Add(plan.OnSale(DateTimeOffset.Now) ? Row(AcSaleTitle(title, plan), desc, [buy]) : Row(title, desc, buy));
             }
         if (AcErrorRow() is { } e) rows.Add(e);
         rows.Add(Row("", null, AcButton(Strings.Common_Cancel, null, () => { acChoosing = false; acError = null; Later(0); })));
         Group(Strings.Settings_Account_ChoosePlan, rows.ToArray(), Strings.Settings_Account_ChoosePlanNote);
     }
 
-    async Task AcBuy(IAccountService account, CloudPlan plan)
+    // 流量包（187）：档位列表照「选择档位」；下单、二维码、轮询到账和会员档位共用 AcPay
+    void RenderBuyPack(IAccountService account)
+    {
+        var rows = new List<FrameworkElement>();
+        if (acPacks is { } packs)
+            foreach (var pack in packs.Plans)
+            {
+                string valid = pack.ValidDays == 0 ? Strings.Settings_Account_TrafficPackForever
+                    : pack.ValidDays is 365 or 366 ? Strings.Settings_Account_TrafficPackYear
+                    : string.Format(Strings.Settings_Account_TrafficPackDays, pack.ValidDays);
+                var buy = AcButton(Strings.Settings_Account_Buy, null, () => _ = AcPay(account, pack.Id, () => string.Format(Strings.Settings_Account_TrafficPackDone, AcSize(pack.Bytes))));
+                Enable(buy, packs.Purchasable);
+                rows.Add(Row($"{AcSize(pack.Bytes)}  ¥{pack.Price}", valid, buy));
+            }
+        if (AcErrorRow() is { } e) rows.Add(e);
+        rows.Add(Row("", null, AcButton(Strings.Common_Cancel, null, () => { acChoosingPack = false; acError = null; Later(0); })));
+        Group(Strings.Settings_Account_ChooseTrafficPack, rows.ToArray(), Strings.Settings_Account_TrafficPackNote);
+    }
+
+    // 限时价（2026-12-11，docs/cloud-api.md「限时价」）：现价后面跟划线原价和「限时至12月25日」；到点后下次重绘就回到普通标题
+    FrameworkElement AcSaleTitle(string title, CloudPlan plan)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        panel.Children.Add(Text(title, LabelProto));
+        var list = Text($"¥{plan.ListPrice}", SmallProto);
+        list.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
+        panel.Children.Add(list);
+        var chip = AccentChip(string.Format(Strings.Settings_Account_SaleUntil, AcSaleDate(plan.SaleEndsAt!.Value)));
+        chip.Margin = new Thickness(2, 0, 0, 0);
+        panel.Children.Add(chip);
+        return panel;
+    }
+
+    // 取结束前一秒的本地日期（0 点结束算前一天），跨年才写年份
+    static string AcSaleDate(DateTimeOffset end)
+    {
+        var day = end.AddSeconds(-1).ToLocalTime();
+        return day.Year == DateTimeOffset.Now.Year ? string.Format(Strings.Files_MonthDay, day.Month, day.Day)
+            : string.Format(Strings.Files_YearMonthDay, day.Year, day.Month, day.Day);
+    }
+
+    // 年卡说明的「相当于每月 X 元」按现价算，保留一位小数（69.90 → 5.8，49.90 → 4.2）
+    static string AcPerMonth(string price) =>
+        decimal.TryParse(price, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var p)
+            ? Math.Round(p / 12, 1, MidpointRounding.AwayFromZero).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) : "—";
+
+    Task AcBuy(IAccountService account, CloudPlan plan) =>
+        AcPay(account, plan.Id, () => string.Format(Strings.Settings_Account_PayDone, AcTier(plan.Tier)));
+
+    async Task AcPay(IAccountService account, string planId, Func<string> doneText)
     {
         if (acBusy != null) return;
         acBusy = "buy"; acError = null; Later(0);
-        var r = await account.CreateOrderAsync(plan.Id, CancellationToken.None);
+        var r = await account.CreateOrderAsync(planId, CancellationToken.None);
         acBusy = null;
         if (!r.Ok || r.Value is not { } order) { acError = AcErrorText(r); Later(0); return; }
-        acOrder = order; acChoosing = false; acOrderNote = null; Later(0);
+        acOrder = order; acChoosing = false; acChoosingPack = false; acOrderNote = null; Later(0);
         acPoll?.Cancel();
         var cts = acPoll = new CancellationTokenSource(TimeSpan.FromMinutes(10));
         try
@@ -636,7 +730,7 @@ public sealed partial class SettingsView
                 await Task.Delay(3000, cts.Token);
                 var o = await account.GetOrderAsync(order.OrderNo, cts.Token);
                 if (!o.Ok || o.Value is not { } now) continue;   // 网络抖动，下次再查
-                if (now.Status == CloudOrderStatus.Paid) { acOrder = null; ShowNotice(string.Format(Strings.Settings_Account_PayDone, AcTier(plan.Tier))); _ = AcLoadGroup(account); Later(0); return; }
+                if (now.Status == CloudOrderStatus.Paid) { acOrder = null; ShowNotice(doneText()); _ = AcLoadGroup(account); _ = AcLoadPacks(account); Later(0); return; }
                 if (now.Status == CloudOrderStatus.Underpaid) { acOrderNote = Strings.Settings_Account_PayUnderpaid; Later(0); return; }
                 if (now.Status == CloudOrderStatus.Expired) { acOrderNote = Strings.Settings_Account_PayExpired; Later(0); return; }
             }
@@ -695,41 +789,47 @@ public sealed partial class SettingsView
         var rows = new List<FrameworkElement>
         {
             Row(Strings.Settings_Account_ChangePassword, Strings.Settings_Account_ChangePasswordDescription,
-                AcButton(acOpen == "password" ? Strings.Common_Collapse : Strings.Common_Change, null, () => { acOpen = acOpen == "password" ? null : "password"; acError = null; Later(0); })),
+                AcButton(acOpen == "password" ? Strings.Common_Collapse : Strings.Common_Change, null, () => AcToggle("password"))),
         };
         if (acOpen == "password")
         {
-            rows.Add(Row(Strings.Settings_Account_CurrentPassword, null, AcPassword(acOld, "", 220, v => acOld = v)));
-            rows.Add(Row(Strings.Settings_Account_NewPassword, null, AcPassword(acPw, Strings.Settings_Account_PasswordPlaceholder, 220, v => acPw = v)));
-            rows.Add(Row(Strings.Settings_Account_ConfirmNewPassword, null, AcPassword(acPw2, "", 220, v => acPw2 = v)));
-            if (AcErrorRow() is { } e) rows.Add(e);
-            rows.Add(Row("", null, AcPrimary(Strings.Common_Save, () =>
+            var form = new List<FrameworkElement>
+            {
+                Row(Strings.Settings_Account_CurrentPassword, null, AcPassword(acOld, "", 220, v => acOld = v)),
+                Row(Strings.Settings_Account_NewPassword, null, AcPassword(acPw, Strings.Settings_Account_PasswordPlaceholder, 220, v => acPw = v)),
+                Row(Strings.Settings_Account_ConfirmNewPassword, null, AcPassword(acPw2, "", 220, v => acPw2 = v)),
+            };
+            if (AcErrorRow() is { } e) form.Add(e);
+            form.Add(Row("", null, AcPrimary(Strings.Common_Save, () =>
             {
                 if (!AcNewPasswordOk()) return;
-                _ = AcRun("password", t => account.ChangePasswordAsync(acOld, acPw, t), () => { acOpen = null; acOld = acPw = acPw2 = ""; }, Strings.Settings_Account_PasswordChanged);
+                _ = AcRun("password", t => account.ChangePasswordAsync(acOld, acPw, t), () => AcClose("password", () => acOld = acPw = acPw2 = ""), Strings.Settings_Account_PasswordChanged);
             })));
+            rows.Add(Reveal("ac-password", form));
         }
         // 已登录时忘记密码：本机有数据密钥，重设后云端数据保留
         rows.Add(Row(Strings.Settings_Account_ForgotPassword, Strings.Settings_Account_ForgotInDescription,
-            AcButton(acOpen == "forgot" ? Strings.Common_Collapse : Strings.Settings_Account_ResetPassword, null, () => { acOpen = acOpen == "forgot" ? null : "forgot"; acCodeSent = false; acError = null; Later(0); })));
+            AcButton(acOpen == "forgot" ? Strings.Common_Collapse : Strings.Settings_Account_ResetPassword, null, () => AcToggle("forgot"))));
         if (acOpen == "forgot")
         {
+            var form = new List<FrameworkElement>();
             if (!acCodeSent)
-                rows.Add(Row(p.Email, null, AcPrimary(Strings.Settings_Account_SendCode, () => _ = AcRun("send", t => account.SendCodeAsync(p.Email, CodePurpose.Reset, t), () => acCodeSent = true))));
+                form.Add(Row(p.Email, null, AcPrimary(Strings.Settings_Account_SendCode, () => _ = AcRun("send", t => account.SendCodeAsync(p.Email, CodePurpose.Reset, t), () => acCodeSent = true))));
             else
             {
-                rows.Add(Row(Strings.Settings_Account_Code, string.Format(Strings.Settings_Account_CodeSent, p.Email), Wrap(AcField(acCode, "123456", 120, v => acCode = v)),
+                form.Add(Row(Strings.Settings_Account_Code, string.Format(Strings.Settings_Account_CodeSent, p.Email), Wrap(AcField(acCode, "123456", 120, v => acCode = v)),
                     AcButton(Strings.Settings_Account_Resend, null, () => _ = AcRun("send", t => account.SendCodeAsync(p.Email, CodePurpose.Reset, t)))));
-                rows.Add(Row(Strings.Settings_Account_NewPassword, null, AcPassword(acPw, Strings.Settings_Account_PasswordPlaceholder, 220, v => acPw = v)));
-                rows.Add(Row(Strings.Settings_Account_ConfirmNewPassword, null, AcPassword(acPw2, "", 220, v => acPw2 = v)));
-                if (AcErrorRow() is { } e) rows.Add(e);
-                rows.Add(Row("", null, AcPrimary(Strings.Settings_Account_ResetPassword, () =>
+                form.Add(Row(Strings.Settings_Account_NewPassword, null, AcPassword(acPw, Strings.Settings_Account_PasswordPlaceholder, 220, v => acPw = v)));
+                form.Add(Row(Strings.Settings_Account_ConfirmNewPassword, null, AcPassword(acPw2, "", 220, v => acPw2 = v)));
+                if (AcErrorRow() is { } e) form.Add(e);
+                form.Add(Row("", null, AcPrimary(Strings.Settings_Account_ResetPassword, () =>
                 {
                     if (!AcCodeOk() || !AcNewPasswordOk()) return;
                     _ = AcRun("reset", async t => (CloudResult)await account.ResetPasswordAsync(p.Email, acCode.Trim(), acPw, ResetMode.LocalKey, null, t),
-                        () => { acOpen = null; acCodeSent = false; acCode = acPw = acPw2 = ""; }, Strings.Settings_Account_ResetKept);
+                        () => AcClose("forgot", () => { acCodeSent = false; acCode = acPw = acPw2 = ""; }), Strings.Settings_Account_ResetKept);
                 })));
             }
+            rows.Add(Reveal("ac-forgot", form));
         }
         // 恢复码
         var recDesc = acArmed == "rec-gen" ? Strings.Settings_Account_RecoveryRegenerateWarning : acArmed == "rec-del" ? Strings.Settings_Account_RecoveryDeleteWarning

@@ -47,7 +47,7 @@ internal static class ReleaseTests
             Check(!store.Current.General.StartWithWindows,"注册失败不保存成功意图");
             Console.WriteLine($"PASS release assertions={count}; registryWrites=0");
             return count;
-        }finally {Directory.Delete(root,true);}
+        }finally {TestTemp.Delete(root, "Pane-017-unit-");}
     }
     internal sealed class RegistryFake:IStartupRegistry
     {

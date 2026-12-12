@@ -79,6 +79,17 @@ sealed class ScreenMark
         for (int i = 0; i < Points.Count; i++) Points[i] = new Point(Points[i].X + dx, Points[i].Y + dy);
     }
 
+    /// <summary>
+    /// 换到某块屏的局部物理像素（原点 = 那块屏左上角 (originX, originY)）的副本，只给绘制用，原标注不动。
+    /// 标注层画布以本屏左上角为 (0, 0)；副屏（原点不是 0，也可能是负数）不换的话标注全画到画布外，看不到也合成不进去（issue 111）。
+    /// </summary>
+    public ScreenMark ToLocal(double originX, double originY)
+    {
+        var m = Clone();
+        if (originX != 0 || originY != 0) m.Offset(-originX, -originY);
+        return m;
+    }
+
     /// <summary>点 (x, y)（物理像素）是否点中这个标注。线条只认线上（框内空白不算），文字、序号、马赛克认整块。</summary>
     public bool Hit(double x, double y)
     {

@@ -6,7 +6,7 @@ namespace Pane.Settings;
 [JsonSerializable(typeof(GlassCommand))]
 [JsonSerializable(typeof(RenameSettings))]
 [JsonSourceGenerationOptions(WriteIndented=true, UseStringEnumConverter=true,
-    Converters=[typeof(LauncherDefaultsConverter),typeof(AiDefaultsConverter),typeof(IconDefaultsConverter),typeof(RenameRuleDefaultsConverter)])]
+    Converters=[typeof(LocalHotkeysConverter),typeof(LauncherDefaultsConverter),typeof(AiDefaultsConverter),typeof(IconDefaultsConverter),typeof(RenameRuleDefaultsConverter),typeof(SuperPanelConverter)])]
 internal partial class SettingsJson : JsonSerializerContext { }
 public sealed class SettingsStore
 {
@@ -39,13 +39,20 @@ public sealed class SettingsStore
         StorageRecovery.RecoverAll(DirectoryPath);
         Directory.CreateDirectory(DirectoryPath);
         var path=Path.Combine(DirectoryPath,"settings.json");
-        if(!File.Exists(path)) { Save(Current with{LauncherSwitchesRestored=true,Update=Current.Update with{SeenVersion=CurrentVersion()}}); return; }
+        if(!File.Exists(path)) { Save(Current with{Storage=SeparateMemo(Current.Storage),LauncherSwitchesRestored=true,Update=Current.Update with{SeenVersion=CurrentVersion()}}); return; }
         try {
             using var document=JsonDocument.Parse(File.ReadAllText(path));
             var value=document.RootElement.Deserialize(SettingsJson.Default.PaneSettings)??throw new JsonException();
             if(!document.RootElement.TryGetProperty("Update",out var update)||!update.TryGetProperty("SeenVersion",out _))
                 value=value with{Update=value.Update with{SeenVersion="0"}};
+            if (value.Launcher?.Hotkey==null || value.Clipboard?.Hotkey==null)
+                throw new ArgumentException(Strings.Settings_InvalidVersion);
             bool migrate=value.Ai.ApiEndpoint==null || value.SuperPanel.Apps is null or { Length: > SuperPanelSettings.MaxApps };
+            if (!value.Storage.MemoSeparate)
+            {
+                value = value with { Storage = SeparateMemo(value.Storage) };
+                migrate = true;
+            }
             if (!value.LauncherSwitchesRestored)
             {
                 value = value with {
@@ -63,6 +70,14 @@ public sealed class SettingsStore
                 value = value with { RemoteAppExclusionMigrated = true };
                 migrate = true;
             }
+            // 旧版文件或手改原字段中的裸键不能成为本机授权，只恢复该动作。
+            foreach (var id in HotkeyPolicy.Actions) {
+                var k=HotkeyPolicy.BaseKey(value,id);
+                if (k!=null && !HotkeyPolicy.AllowsBase(id,k))
+                    value=HotkeyPolicy.SetBase(value,id,HotkeyPolicy.BaseKey(Defaults,id));
+            }
+            value=value with { Launcher=value.Launcher with { AppHotkeys=value.Launcher.AppHotkeys.Where(a=>
+                a!=null && HotkeyPolicy.IsBindingId(a.AppId) && HotkeyPolicy.Allows(a.Hotkey,HotkeyUse.GlobalKeyboard)).ToArray() } };
             value=Normalize(value);Validate(value);Current=value;
             if(migrate)SaveCore(value);
         }
@@ -81,8 +96,11 @@ public sealed class SettingsStore
         {
             var value = change(Current);
             if (ReferenceEquals(value,Current)) return;
+            bool? localTranslation = Current.Modules?.TryGetValue("translation", out var enabled) == true ? enabled : null;
+            value = MigrateIncomingTranslation(value, localTranslation);
             modulesChanged = value.Modules?.Any(p => Current.Modules?.GetValueOrDefault(p.Key) != p.Value) == true;
-            SaveCore(value);
+            // 来自其他设备的路径（包括未知的子路径）都不能覆盖本机占键。
+            SaveCore(value with { LocalHotkeys = Current.LocalHotkeys });
         }
         void Notify()
         {
@@ -91,6 +109,20 @@ public sealed class SettingsStore
         }
         if (DispatchSyncNotification is {} dispatch) dispatch(Notify); else Notify();
     }
+    // 旧设备没有独立翻译开关。本机已做过选择时保留，否则取对方升级前的 AI 状态。
+    internal static PaneSettings MigrateIncomingTranslation(PaneSettings incoming, bool? local)
+    {
+        var modules = incoming.Modules;
+        if (modules?.ContainsKey("translation") == true || modules == null && local == null) return incoming;
+        var values = modules == null ? new Dictionary<string, bool>
+        {
+            ["ai"] = !incoming.Ai.Disabled, ["clipboard"] = incoming.Clipboard.Enabled,
+            ["super-panel"] = incoming.SuperPanel.Enabled, ["folder-jump"] = incoming.FolderJump.Enabled
+        } : new(modules);
+        values["translation"] = local ?? values.GetValueOrDefault("ai", true);
+        return incoming with { Modules = values };
+    }
+
     readonly object writeLock=new();
     internal static string CurrentVersion()=>typeof(SettingsStore).Assembly.GetName().Version is {} v?$"{v.Major}.{v.Minor}.{Math.Max(0,v.Build)}":"0.1.0";
     public void Save(PaneSettings value)
@@ -103,11 +135,63 @@ public sealed class SettingsStore
         lock(writeLock){var value=change(Current);if(ReferenceEquals(value,Current))return;SaveCore(value);}
         Changed?.Invoke(this,EventArgs.Empty);
     }
-    internal void CommitStorage(string? folder,Action<Action> transaction)
+    // 只在用户编辑全局键时建立回滚点。重启时遇到占用继续显示诊断，不覆盖用户选择。
+    internal async Task<Hotkey?> ChangeHotkeyAsync(string id, Hotkey? key, bool restore, Func<Task<bool>> registered)
+    {
+        var before = Current;
+        var desired = before;
+        Update(s => {
+            before = s;
+            desired = restore || HotkeyPolicy.IsLocal(key)
+                ? HotkeyPolicy.SetOverride(s, id, restore ? null : key)
+                : HotkeyPolicy.SetBase(HotkeyPolicy.SetOverride(s, id, null), id, key);
+            return desired;
+        });
+        if (HotkeyPolicy.Effective(desired, id) is not { } candidate) return null;
+        try {
+            if (await registered()) return null;
+        } catch {
+            Update(s => HotkeyPolicy.Rollback(s, id, before, desired));
+            throw;
+        }
+        Update(s => HotkeyPolicy.Rollback(s, id, before, desired));
+        return candidate;
+    }
+
+    internal void ClearHotkey(string id) => WriteGlobalHotkey(id, Hotkey.Unset);
+    internal void RestoreDefaultHotkey(string id) => WriteGlobalHotkey(id, id switch {
+        "launcher" => Defaults.Launcher.Hotkey, "clipboard" => Defaults.Clipboard.Hotkey, _ => null
+    });
+
+    void WriteGlobalHotkey(string id, Hotkey? value)
+    {
+        if (!HotkeyPolicy.Actions.Contains(id) && id is not ("folder-jump" or "folder-menu"))
+            throw new ArgumentOutOfRangeException(nameof(id));
+        Update(s => HotkeyPolicy.SetBase(HotkeyPolicy.IsAction(id) ? HotkeyPolicy.SetOverride(s, id, null) : s, id, value));
+    }
+
+    internal bool TrySaveLibraryLayout(AppLibraryLayout? expected, AppLibraryLayout layout)
+    {
+        lock (writeLock)
+        {
+            if (!ReferenceEquals(Current.AppLibrary.Layout, expected)) return false;
+            SaveCore(Current with { AppLibrary = Current.AppLibrary with { Layout = layout } });
+        }
+        void Notify() => Changed?.Invoke(this,EventArgs.Empty);
+        if (DispatchSyncNotification is {} dispatch) dispatch(Notify); else Notify();
+        return true;
+    }
+
+    internal static StorageSettings SeparateMemo(StorageSettings storage) => storage.MemoSeparate ? storage : storage with {
+        MemoDirectory = storage.LargeFilesDirectory is {} large ? Path.Combine(large,"备忘录") : null,
+        MemoSeparate = true
+    };
+
+    internal void CommitStorage(Func<StorageSettings,StorageSettings> change,Action<Action> transaction)
     {
         lock(writeLock){
             var previous=Current;
-            try{transaction(()=>SaveCore(Current with{Storage=new(folder)}));}
+            try{transaction(()=>SaveCore(Current with{Storage=change(Current.Storage)}));}
             catch{Current=previous;throw;}
         }
     }
@@ -149,13 +233,27 @@ public sealed class SettingsStore
         }
         return result.ToArray();
     }
+    static string[]? NormalizeActionIds(string[]? ids, int limit) =>
+        ids?.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).Take(limit).ToArray();
+
     static PaneSettings Normalize(PaneSettings value) => value with {
+        General=value.General with { TrayItems=PaneFeatureIds.Normalize(value.General.TrayItems) },
         Ai=value.Ai.Migrate() with {ImageActions=NormalizeImageActions(value.Ai.ImageActions),Disabled=value.Modules is null?value.Ai.Disabled:!value.Modules.GetValueOrDefault("ai",true)},
         Launcher=value.Launcher with {Portable=value.Launcher.Portable.DistinctBy(e=>e.Path,StringComparer.OrdinalIgnoreCase).ToArray()},
-        Clipboard=value.Clipboard with {Enabled=value.Modules?.GetValueOrDefault("clipboard",true)??value.Clipboard.Enabled},
+        Clipboard=value.Clipboard with {Enabled=value.Modules?.GetValueOrDefault("clipboard",true)??value.Clipboard.Enabled,PanelWidth=ClipboardSettings.NormalizePanelWidth(value.Clipboard.PanelWidth)},
         SuperPanel=value.SuperPanel with {
+            Actions=NormalizeActionIds(value.SuperPanel.Actions, SuperPanelSettings.MaxActions),
+            FileActions=NormalizeActionIds(value.SuperPanel.FileActions, SuperPanelSettings.MaxFileActions),
+            HomeTools=NormalizeActionIds(value.SuperPanel.HomeTools, SuperPanelSettings.MaxHomeTools),
+            CustomActions=value.SuperPanel.CustomActions.Where(a => a is not null && !string.IsNullOrWhiteSpace(a.Id))
+                .DistinctBy(a => a.Id, StringComparer.Ordinal)
+                .Where(a => a.Kind != SuperCustomAction.SendKeys || a.Keys.All(k => HotkeyPolicy.Allows(k, HotkeyUse.SendKeysAction)))
+                .Take(SuperPanelSettings.MaxCustomActions).ToArray(),
+            ProgramRules=value.SuperPanel.ProgramRules?.Where(r => r is not null).Select(r => r with {
+                Actions=NormalizeActionIds(r.Actions, SuperPanelSettings.MaxRuleActions)!
+            }).ToArray(),
             Apps=value.SuperPanel.Apps switch {
-                null => value.Launcher.PinnedApps.Where(id=>id?.StartsWith("app:",StringComparison.Ordinal)==true).Take(SuperPanelSettings.MaxApps).ToArray(),
+                null => value.Launcher.PinnedApps.Where(id=>id?.StartsWith("app:",StringComparison.Ordinal)==true).Take(SuperPanelSettings.AppsPerPage).ToArray(),
                 { Length: > SuperPanelSettings.MaxApps } apps => apps[..SuperPanelSettings.MaxApps],
                 var apps => apps
             },
@@ -163,8 +261,7 @@ public sealed class SettingsStore
         FolderJump=NormalizeFolderJump(value.FolderJump) with {Enabled=value.Modules?.GetValueOrDefault("folder-jump",true)??value.FolderJump.Enabled} };
     internal static FolderJumpSettings NormalizeFolderJump(FolderJumpSettings value)
     {
-        const KeyModifiers mask=KeyModifiers.Ctrl|KeyModifiers.Alt|KeyModifiers.Shift|KeyModifiers.Win;
-        static bool ValidKey(Hotkey? key) => key is null || ((key.Modifiers & mask)!=0 && (key.Modifiers & ~mask)==0 && key.VirtualKey is >0 and <=255);
+        static bool ValidKey(Hotkey? key) => key is null or { IsUnset: true } || HotkeyPolicy.Allows(key, HotkeyUse.GlobalKeyboard);
         return value with { JumpHotkey=ValidKey(value.JumpHotkey)?value.JumpHotkey:null, MenuHotkey=ValidKey(value.MenuHotkey)?value.MenuHotkey:null };
     }
     internal static void Validate(PaneSettings s)
@@ -173,6 +270,9 @@ public sealed class SettingsStore
         if(s.Ai==null)throw new ArgumentException(Strings.Settings_Ai_Invalid);
         s.Ai.Validate();
         if(s.Version!=1||s.General==null||s.Launcher?.Hotkey==null||s.Clipboard?.Hotkey==null) throw new ArgumentException(Strings.Settings_InvalidVersion);
+        if (!Enum.IsDefined(s.AppLibrary.Arrange) || !Enum.IsDefined(s.Launcher.StartTarget) || s.AppLibrary.Layout?.Valid()==false)
+            throw new ArgumentException(Strings.Settings_InvalidVersion);
+        if (!HotkeyPolicy.ValidStoredBindings(s)) throw new ArgumentException(Strings.Settings_Hotkey_Invalid);
         if(s.SuperPanel is null || !Enum.IsDefined(s.SuperPanel.TriggerButton) || s.SuperPanel.HoldMilliseconds<=0 || s.SuperPanel.DisabledPrograms is null) throw new ArgumentException(Strings.Settings_Super_Invalid);
         if(s.Icons.Overrides.Any(p=>string.IsNullOrWhiteSpace(p.Key)||!Enum.IsDefined(p.Value))||s.Icons.CustomIcons.Any(p=>string.IsNullOrWhiteSpace(p.Key)||string.IsNullOrWhiteSpace(p.Value)))throw new ArgumentException(Strings.Settings_Icons_Invalid); var g=s.General;
         var c=s.Clipboard;

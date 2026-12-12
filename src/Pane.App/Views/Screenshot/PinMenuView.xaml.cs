@@ -57,10 +57,20 @@ public sealed partial class PinMenuView : UserControl, IPanelView
         if (kind != PinKind.Live)
             Item("copy", "copy", kind switch { PinKind.Text => Strings.Screenshot_CopyText, PinKind.Color => Strings.Screenshot_CopyColor, _ => Strings.Common_Copy }, ["Ctrl", "+", "C"]);
         if (picture) Item("save", "save", Strings.Common_Save, ["Ctrl", "+", "S"]);
-        if (picture && canAi)
+        // 提取文字（PANE-46）：不看 AI 开关
+        if (picture) Item("extract", "scan-text", Strings.Screenshot_ExtractText);
+        if (picture && canAi) Item("recognize", "ai", Strings.Screenshot_AiImage);
+        // 翻译归「翻译」能力（任务 196），AI 停用时照样出
+        if (picture && app?.ScreenshotTranslateOn != false)
         {
-            Item("recognize", "ai", Strings.Image_Title);
-            Item("translate", "translate", Strings.Common_Translate);
+            // 原位译文（PANE-47）：有译文时「翻译」换成切换译文 / 原图，并多出复制译文、对照阅读
+            if (pin.TranslateState == PinTranslateState.Shown)
+            {
+                Item("translate", pin.ShowingOriginal ? "translate" : "image", pin.ShowingOriginal ? Strings.Pin_ShowTranslation : Strings.Pin_ShowOriginal, pin.ShowingOriginal ? null : [Strings.Common_SpaceKey]);
+                Item("copy-translation", "copy", Strings.Pin_TranslateCopy);
+                Item("compare", "compare", Strings.Pin_TranslateCompare);
+            }
+            else Item("translate", "translate", Strings.Common_Translate);
         }
         if (Root.Children.Count > 0) Separator();
 
@@ -227,8 +237,11 @@ public sealed partial class PinMenuView : UserControl, IPanelView
         {
             case "copy": pin.Copy(); break;
             case "save": pin.Save(); break;
+            case "extract": pin.ExtractText(); break;
             case "recognize": pin.Recognize(); break;
             case "translate": pin.Translate(); break;
+            case "copy-translation": pin.CopyTranslation(); break;
+            case "compare": pin.CompareTranslation(); break;
             case "pass-through":
                 pin.SetPassThrough(true);
                 owner?.ScreenshotNotice(Strings.Screenshot_PassThroughOn);

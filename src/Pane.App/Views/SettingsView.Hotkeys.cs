@@ -18,9 +18,10 @@ public sealed partial class SettingsView
         var global = new List<FrameworkElement>();
         // 「用启动器替换开始菜单」紧跟启动器热键行（PANE-34，PR #97），两行与启动器「呼出」组共用
         if (ModuleGate.On(ModuleIds.Launcher)) { global.Add(LauncherHotkeyRow(Strings.Common_Launcher)); global.AddRange(StartKeyRows()); }
+        if (ModuleGate.On(ModuleIds.AppLibrary)) global.Add(AppLibraryHotkeyRow(Strings.Module_AppLibrary_Name));   // 任务 196
         if (ModuleGate.On(ModuleIds.Clipboard)) global.Add(ClipboardHotkeyRow(Strings.Common_Clipboard));
-        if (ModuleGate.On(ModuleIds.Words)) global.Add(WordsHotkeyRow(s.Words.Hotkey, s.Launcher.Hotkey, Strings.Module_Words_Name));
-        if (ModuleGate.On(ModuleIds.Memo)) global.Add(MemoHotkeyRow(s.Memo.Hotkey, s.Launcher.Hotkey, Strings.Memo_Title));
+        if (ModuleGate.On(ModuleIds.Words)) global.Add(WordsHotkeyRow(Strings.Module_Words_Name));
+        if (ModuleGate.On(ModuleIds.Memo)) { global.Add(MemoOpenHotkeyRow()); global.Add(MemoHotkeyRow()); }   // 198：打开 / 新建两个
         if (ModuleGate.On(ModuleIds.Screenshot)) {
             global.Add(ScreenshotHotkeyRow(Strings.Screenshot_Title));
             global.Add(DelayHotkeyRow(Strings.Tray_DelayScreenshot));   // 延时截图（PANE-26）
@@ -39,9 +40,16 @@ public sealed partial class SettingsView
         if (ModuleGate.On(ModuleIds.Launcher) || ModuleGate.On(ModuleIds.Clipboard))
             global.Add(Row(Strings.Settings_Hotkeys_DoubleTapFullscreen, Strings.Settings_Hotkeys_DoubleTapFullscreenDescription,
                 Switch(s.General.DoubleTapPauseInFullscreen, v => SaveGeneral(g => g with { DoubleTapPauseInFullscreen = v }))));
+        // 已停用能力通常收起；批量导入后仍提供冲突行，以便直接改键。
+        bool InactiveConflict(string id) => !ModuleGate.On(HotkeyPolicy.ModuleFor(id)) &&
+            s.LocalHotkeys.TryGetValue(id,out var key) && BindingProblem(id,key)!=null;
+        foreach(var id in HotkeyPolicy.Actions.Where(InactiveConflict))
+            global.Add(GlobalRow(id,ActionName(id),null));
         if (global.Count > 0) Group(Strings.Settings_Hotkeys_Activation, global.ToArray(), Strings.Settings_Hotkeys_ActivationNote);
         if (ModuleGate.On(ModuleIds.FolderJump)) Group(Strings.Settings_Hotkeys_Dialog, FolderJumpHotkeyRows(), Strings.Settings_Hotkeys_DialogNote);
         if (ModuleGate.On(ModuleIds.Launcher)) Group(Strings.Settings_Hotkeys_Apps, AppHotkeyRows(), Strings.Settings_Hotkeys_AppsNote);
+        else if(s.Launcher.AppHotkeys.Any(h=>InactiveConflict(h.AppId)))
+            Group(Strings.Settings_Hotkeys_Apps, AppHotkeyRows(InactiveConflict), Strings.Settings_Hotkeys_AppsNote);
     }
 
     /// <summary>启动器 Ctrl+K「设置快捷键」加进来的那一项：打开快捷键页时把它的热键框设为正在录入。</summary>
@@ -50,7 +58,7 @@ public sealed partial class SettingsView
     // 设计预览（只在演示模式）：PANE_DESIGN_APPHOTKEY_ADD=关键字，进页面就展开「添加应用」，展开动画播完后再填入关键字（issue 102 复现：候选是展开之后才长出来的）
     string? designAppHotkeyAdd = Environment.GetEnvironmentVariable("PANE_DEMO") == "1" ? Environment.GetEnvironmentVariable("PANE_DESIGN_APPHOTKEY_ADD") : null;
 
-    FrameworkElement[] AppHotkeyRows()
+    FrameworkElement[] AppHotkeyRows(Func<string,bool>? include=null)
     {
         var launcher = app.Store.Current.Launcher;
         var apps = app.AppIcons.Apps().ToDictionary(a => a.Id);
@@ -61,30 +69,47 @@ public sealed partial class SettingsView
         if (demo) list = apps.Values.Take(2).Select((a, i) => new AppHotkey(a.Id, a.Name, new(KeyModifiers.Ctrl | KeyModifiers.Alt, i == 0 ? 'W' : 'C'))).ToArray();
         foreach (var h in list)
         {
+            if(include!=null && !include(h.AppId))continue;
             apps.TryGetValue(h.AppId, out var info);
             var state = demo ? (h == list[0] ? AppHotkeyState.Active : AppHotkeyState.Occupied) : app.AppHotkeys?.State(h.AppId) ?? AppHotkeyState.Off;
             var sub = state switch
             {
                 AppHotkeyState.Active => Strings.Settings_Hotkeys_AppSub,
-                AppHotkeyState.Occupied => Strings.Settings_Hotkeys_AppOccupied,
+                AppHotkeyState.Occupied => Strings.Settings_Hotkeys_AppSub,
                 AppHotkeyState.AppMissing => Strings.Settings_Hotkeys_AppMissing,
                 _ => Strings.Settings_Hotkeys_AppOff,
             };
             var entry = h;
-            var box = Hotkey(h.Hotkey, launcher.Hotkey, k => SaveLauncher(x => x with { AppHotkeys = x.AppHotkeys.Select(a => a.AppId == entry.AppId ? a with { Hotkey = k } : a).ToArray() }));
+            var value = HotkeyPolicy.Effective(app.Store.Current, h.AppId) ?? h.Hotkey;
+            var box = GlobalBox(h.AppId, value);
+            if (editProblems.TryGetValue(h.AppId, out var failed)) sub = failed + " · " + sub;
+            if (HotkeyPolicy.IsLocal(value) && GlobalProblem(h.AppId) is {} problem)sub=problem;
+            if (HotkeyPolicy.IsLocal(value)) sub += "\n" + Controls.HotkeyBox.Risk(value);
             // 刚加进来的这一项：框直接进入录入（原来只给焦点，框上看不出变化，用户以为自动配的键改不了，issue 102）。
             // 等框真的显示出来才消费标记：保存后宿主重新注册会再触发一次重建，先建的框可能还没显示就被换掉
             if (FocusAppHotkey == h.AppId) box.Loaded += (_, _) => { if (FocusAppHotkey != entry.AppId) return; FocusAppHotkey = null; box.Record(); };
-            var remove = IconButton("close", Strings.Common_Remove, () => { SaveLauncher(x => x with { AppHotkeys = x.AppHotkeys.Where(a => a.AppId != entry.AppId).ToArray() }); Render(); });
-            var label = Text(info?.Name ?? h.Name, LabelProto);
-            rows.Add(state == AppHotkeyState.Occupied
-                ? ListRow(AppIcon(info?.Icon), label, Strings.Settings_Hotkeys_AppSub, false, Status(false, sub), box, remove)
-                : ListRow(AppIcon(info?.Icon), label, sub, false, box, remove));
+            var controls = new List<FrameworkElement>();
+            if (!HotkeyPolicy.IsMouse(value) && state == AppHotkeyState.Occupied) controls.Add(Status(false, Strings.Settings_Hotkeys_AppOccupied));
+            controls.Add(box);
+            if (app.Store.Current.LocalHotkeys.ContainsKey(entry.AppId)) controls.Add(RestoreHotkey(entry.AppId));
+            controls.Add(IconButton("close", Strings.Common_Remove, () => {
+                app.Store.Update(s => HotkeyPolicy.SetOverride(s, entry.AppId, null) with {
+                    Launcher = s.Launcher with { AppHotkeys = s.Launcher.AppHotkeys.Where(a => a.AppId != entry.AppId).ToArray() }
+                });
+                editProblems.Remove(entry.AppId);
+                Render();
+            }));
+            rows.Add(Appear("apphotkey:" + h.AppId, ListRow(AppIcon(info?.Icon), Text(info?.Name ?? h.Name, LabelProto), sub, false, controls.ToArray())));
         }
+        if(include!=null)return rows.ToArray();
         if (designAppHotkeyAdd != null && appHotkeyQuery == null) { appHotkeyQuery = ""; revealKey = "apphotkey"; }
-        rows.Add(appHotkeyQuery == null
-            ? AddRow(Button(Strings.Settings_Hotkeys_AddApp, "plus", () => { appHotkeyQuery = ""; revealKey = "apphotkey"; Render(); }))
-            : Reveal("apphotkey", [AppHotkeyPicker(apps.Values, launcher)]));
+        FrameworkElement AddApp() => AddRow(Button(Strings.Settings_Hotkeys_AddApp, "plus", () => { appHotkeyQuery = ""; revealKey = "apphotkey"; Render(); }));
+        rows.Add(appHotkeyQuery == null ? AddApp() : Reveal("apphotkey", [AppHotkeyPicker(apps.Values, launcher)], AddApp));
+        // 演示预览 PANE_DESIGN_REVEAL=apphotkey（加 :save 第二下改成选中第一个还没加的应用）
+        DesignEditor("apphotkey", () => appHotkeyQuery != null, () => { appHotkeyQuery = ""; revealKey = "apphotkey"; Render(); }, "apphotkey", () => appHotkeyQuery = null, () =>
+        {
+            if (apps.Values.FirstOrDefault(a => launcher.AppHotkeys.All(h => h.AppId != a.Id)) is { } a) PickAppHotkey(a.Id, a.Name);
+        });
         return rows.ToArray();
     }
 
@@ -115,7 +140,9 @@ public sealed partial class SettingsView
                 pick.Children.Add(name);
                 pick.PointerEntered += (_, _) => pick.Background = SelectedProto.Background;
                 pick.PointerExited += (_, _) => pick.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                pick.Tapped += (_, _) => { appHotkeyQuery = null; AddAppHotkey(a.Id, a.Name); Render(); };
+                // 选中（2026-12-10）：搜索框先收回成「添加应用」那一行，收完再存（存了宿主马上重新注册、通知重建，先存会把收起截断），
+                // 新的一项接着在它上面长出来，长出来后热键框进入录入
+                pick.Tapped += (_, _) => PickAppHotkey(a.Id, a.Name);
                 results.Children.Add(pick);
             }
             if (results.Children.Count == 0) results.Children.Add(Text(Strings.Common_NotFound, DescProto));
@@ -131,6 +158,9 @@ public sealed partial class SettingsView
         Fill();
         return panel;
     }
+
+    void PickAppHotkey(string id, string name) =>
+        Collapse("apphotkey", () => { appHotkeyQuery = null; AddAppHotkey(id, name); appearing.Add("apphotkey:" + id); Render(); });
 
     /// <summary>加一项应用快捷键（设置页「添加应用」、启动器 Ctrl+K「设置快捷键」共用）；已有的不重复加。打开快捷键页时它的热键框进入录入。</summary>
     void AddAppHotkey(string appId, string name)

@@ -141,9 +141,11 @@ public sealed partial class SettingsView
     void SaveSource(IUpdateService u, UpdateSource next)
     {
         if (app.Store.Current.Update.Source == next) return;
+        // 选 Mirror酱 多出来的 CDK 那一两行、说明跟着换：切换容器 upd-source 交接过渡（PANE-62，原来是展开 / 收起，换 GitHub ↔ Pane 云时说明一帧换掉）
+        BeginSwap("upd-source");
         app.Store.Save(app.Store.Current with { Update = app.Store.Current.Update with { Source = next } });
-        if (next == UpdateSource.MirrorChyan) { revealKey = "mirror"; Later(); CheckNow(u); }
-        else Collapse("mirror", () => { Render(); CheckNow(u); });
+        CheckNow(u);
+        Later(0);
     }
 
     IEnumerable<FrameworkElement> SourceRows(IUpdateService u)
@@ -169,12 +171,12 @@ public sealed partial class SettingsView
         (string, string)[] options = cloudOn
             ? [(nameof(UpdateSource.GitHub), "GitHub"), (nameof(UpdateSource.MirrorChyan), Strings.Update_SourceMirror), (nameof(UpdateSource.PaneCloud), Strings.Update_SourceCloud)]
             : [(nameof(UpdateSource.GitHub), "GitHub"), (nameof(UpdateSource.MirrorChyan), Strings.Update_SourceMirror)];
-        var seg = Seg(options, source.ToString(), v => SaveSource(u, Enum.Parse<UpdateSource>(v)));
+        var seg = Seg(options, source.ToString(), v => SaveSource(u, Enum.Parse<UpdateSource>(v)), swap: "upd-source");
         // 选了 Pane 云但不是会员（或到期、没登录）：给去「账号」的入口
         yield return cloud && (!member || u.CloudFallbackReason is "subscription_required" or "signed_out")
-            ? Row(Strings.Update_Source, desc, Button(member ? Strings.Settings_Account_Renew : Strings.Settings_Account, null, () => ShowSection("account")), seg)
-            : Row(Strings.Update_Source, desc, seg);
-        if (mirror) yield return Reveal("mirror", MirrorRows(u));
+            ? SwapText("upd-source", Row(Strings.Update_Source, desc, Button(member ? Strings.Settings_Account_Renew : Strings.Settings_Account, null, () => ShowSection("account")), seg))
+            : SwapText("upd-source", Row(Strings.Update_Source, desc, seg));
+        yield return Swap("upd-source", mirror ? MirrorRows(u) : []);
     }
 
     List<FrameworkElement> MirrorRows(IUpdateService u)

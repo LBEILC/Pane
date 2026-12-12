@@ -4,11 +4,43 @@ namespace Pane.DesignData;
 
 public sealed class CloudSample : IAccountService, ISyncService, IAsyncDisposable
 {
+    // 通用高速中转流量包（187）：演示三档；买了的到账成一批，1 年后到期
+    static readonly CloudTrafficPlans TrafficPrices = new([
+        new("traffic_10g", "39.90", 10L << 30, 366), new("traffic_50g", "179.00", 50L << 30, 366), new("traffic_100g", "329.00", 100L << 30, 366)], true);
+    public async Task<CloudResult<CloudTrafficPlans>> GetTrafficPlansAsync(CancellationToken ct)
+    {
+        await Delay(ct);
+        bool can = Profile?.Subscription.Status is SubscriptionStatus.Active or SubscriptionStatus.Trial;
+        return new(TrafficPrices with { Purchasable = can });
+    }
+    public async Task<CloudResult<CloudTrafficLedger>> GetTrafficLedgerAsync(string? cursor, CancellationToken ct)
+    {
+        await Delay(ct);
+        var now = DateTimeOffset.Now;
+        return new(new CloudTrafficLedger([
+            new(now.AddHours(-2), CloudTrafficKind.Relay, 0, 8 * MB + 300 * 1024, "书房台式机"),
+            new(now.AddDays(-1), CloudTrafficKind.Update, 5 * MB, 0, null),
+            new(now.AddDays(-20), CloudTrafficKind.Purchase, 0, 10L << 30, null)], null));
+    }
+    void AddTraffic(CloudTrafficPlan plan)
+    {
+        if (Profile == null) return;
+        var now = DateTimeOffset.Now;
+        var old = Profile.Subscription.Traffic;
+        var batches = (old?.Batches ?? []).Append(new CloudTrafficBatch(Guid.NewGuid().ToString("N"), plan.Bytes, plan.Bytes, now, plan.ValidDays > 0 ? now.AddDays(plan.ValidDays) : null, "order")).ToList();
+        var next = batches.Where(b => b.RemainingBytes > 0 && b.ExpiresAt != null).OrderBy(b => b.ExpiresAt).FirstOrDefault();
+        Profile = Profile with { Subscription = Profile.Subscription with { Traffic = new(batches.Sum(b => b.RemainingBytes), 0, next?.ExpiresAt, next?.RemainingBytes ?? 0, batches) } };
+    }
+
     const long MB = 1048576;
     const string Recovery = "7GYK-WFT0-8514-6H25-8S3M-GJAA-9D64-TKJF";
     static readonly CloudPlans Prices = new([
         new("pane_month", SubscriptionTier.Month, "9.90", 31, 1024 * MB),
-        new("pane_year", SubscriptionTier.Year, "69.90", 366, 2048 * MB),
+        // 2.0 年卡限时价（2026-12-11，docs/cloud-api.md「限时价」）：演示时照服务端用 pane_year_sale 顶替 pane_year，15 天后零点结束；
+        // PANE_DESIGN_YEAR_SALE=0 看平时的原价
+        Environment.GetEnvironmentVariable("PANE_DESIGN_YEAR_SALE") == "0"
+            ? new("pane_year", SubscriptionTier.Year, "69.90", 366, 2048 * MB)
+            : new("pane_year_sale", SubscriptionTier.Year, "49.90", 366, 2048 * MB) { ListPrice = "69.90", SaleEndsAt = new DateTimeOffset(DateTime.Today.AddDays(15)) },
         new("pane_life", SubscriptionTier.Lifetime, "299.00", 0, 2048 * MB)], 7, 200 * MB, 100, 93);
     readonly List<CloudDevice> devices = [
         new("desktop", "书房台式机", true, new(2026,10,15,0,0,0,TimeSpan.Zero), DateTimeOffset.Now),
@@ -20,20 +52,30 @@ public sealed class CloudSample : IAccountService, ISyncService, IAsyncDisposabl
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.Token);
         await Task.Delay(160, linked.Token);
     }
-    public async ValueTask DisposeAsync() => await lifetime.CancelAsync();
+    public async ValueTask DisposeAsync() { Sync.Changed -= SyncChanged; await lifetime.CancelAsync(); }
+    void SyncChanged(object? sender, EventArgs e) => Changed?.Invoke(this, EventArgs.Empty);
 
-    // 同步的演示状态（设计预览）：PANE_DESIGN_SYNC = off（默认）/ idle / error / expired / needssignin / merge；不是 off 时同步和剪贴板同步都开着
-    static readonly string syncMode = Environment.GetEnvironmentVariable("PANE_DESIGN_SYNC") ?? "off";
-    SyncState syncState = syncMode switch { "idle" => SyncState.Idle, "error" => SyncState.Error, "expired" or "needssignin" or "merge" => SyncState.Paused, _ => SyncState.Off };
-    SyncState ISyncService.State => Options.Enabled ? syncState == SyncState.Off ? SyncState.Idle : syncState : SyncState.Off;
-    public SyncPauseReason? PauseReason => syncMode switch { "expired" => SyncPauseReason.NoSubscription, "needssignin" => SyncPauseReason.NeedsSignIn, "merge" => SyncPauseReason.NeedsMergeChoice, _ => null };
-    public string? ErrorCode => syncMode == "error" ? "network" : null;
-    public DateTimeOffset? LastSuccessAt { get; private set; } = DateTimeOffset.Now.AddMinutes(-2);
-    public SyncOptions Options { get; private set; } = syncMode == "off" ? new() : new(Enabled: true, Clipboard: true, ExcludedApps: ["KeePassXC.exe"]);
-    public IReadOnlyList<CloudDevice> OtherDevices => State == AccountState.SignedIn ? devices.Where(d => !d.Current).ToArray() : [];
-    public async Task ApplyAsync(SyncOptions options, CancellationToken ct) => await Update(ct, () => Options = options);
-    public async Task SyncNowAsync(CancellationToken ct) => await Update(ct, () => { syncState = SyncState.Idle; LastSuccessAt = DateTimeOffset.Now; });
-    public async Task ResolveMergeAsync(SyncMergeChoice choice, CancellationToken ct) => await Update(ct, () => syncState = SyncState.Idle);
+    // 同步的演示状态（设计预览）：三种后端共用 SyncSample.Shared，这里只转发（环境变量见 SyncSample.cs，PANE_DESIGN_SYNC 照旧）
+    static SyncSample Sync => SyncSample.Shared;
+    SyncState ISyncService.State => Sync.State;
+    public SyncPauseReason? PauseReason => Sync.PauseReason;
+    public string? ErrorCode => Sync.ErrorCode;
+    public DateTimeOffset? LastSuccessAt => Sync.LastSuccessAt;
+    public SyncOptions Options => Sync.Options;
+    public IReadOnlyList<CloudDevice> OtherDevices => Sync.OtherDevices;
+    public Task ApplyAsync(SyncOptions options, CancellationToken ct) => Sync.ApplyAsync(options, ct);
+    public Task SyncNowAsync(CancellationToken ct) => Sync.SyncNowAsync(ct);
+    public Task ResolveMergeAsync(SyncMergeChoice choice, CancellationToken ct) => Sync.ResolveMergeAsync(choice, ct);
+    public IReadOnlyList<SyncBackendKind> Backends => Sync.Backends;
+    public SyncLibrary? Library => Sync.Library;
+    public IReadOnlyList<SyncLibraryInfo> OtherLibraries => Sync.OtherLibraries;
+    public Task<CloudResult<SyncProbe>> ProbeAsync(SyncTarget target, string? davPassword, CancellationToken ct) => Sync.ProbeAsync(target, davPassword, ct);
+    public Task<CloudResult> CreateLibraryAsync(SyncTarget target, string? davPassword, string passphrase, bool rememberKey, CancellationToken ct) => Sync.CreateLibraryAsync(target, davPassword, passphrase, rememberKey, ct);
+    public Task<CloudResult> JoinLibraryAsync(SyncTarget target, string? davPassword, string libraryId, SyncJoinChoice choice, string passphrase, bool rememberKey, CancellationToken ct) => Sync.JoinLibraryAsync(target, davPassword, libraryId, choice, passphrase, rememberKey, ct);
+    public Task<CloudResult> UnlockAsync(string passphrase, bool rememberKey, CancellationToken ct) => Sync.UnlockAsync(passphrase, rememberKey, ct);
+    public Task<CloudResult> ChangePassphraseAsync(string currentPassphrase, string newPassphrase, CancellationToken ct) => Sync.ChangePassphraseAsync(currentPassphrase, newPassphrase, ct);
+    public Task<CloudResult> UpdateLocationAsync(SyncTarget target, string? davPassword, CancellationToken ct) => Sync.UpdateLocationAsync(target, davPassword, ct);
+    public Task<CloudResult> ForgetLibraryAsync(CancellationToken ct) => Sync.ForgetLibraryAsync(ct);
     public AccountState State { get; private set; }
     public CloudProfile? Profile { get; private set; }
     public string? LastEmail { get; private set; }
@@ -43,6 +85,9 @@ public sealed class CloudSample : IAccountService, ISyncService, IAsyncDisposabl
 
     public CloudSample()
     {
+        Sync.SignedIn = () => State == AccountState.SignedIn;
+        Sync.CloudDevices = () => devices;
+        Sync.Changed += SyncChanged;
         var mode = Environment.GetEnvironmentVariable("PANE_DESIGN_ACCOUNT");
         if (mode is "year" or "lifetime" or "new" or "expired")
         {
@@ -50,6 +95,13 @@ public sealed class CloudSample : IAccountService, ISyncService, IAsyncDisposabl
             if (mode is "year" or "lifetime")
             {
                 Activate(mode == "year" ? SubscriptionTier.Year : SubscriptionTier.Lifetime);
+                // 截图核对用（187）：PANE_DESIGN_TRAFFIC=pack 时已有一笔 10 GB 流量包、用掉一部分
+                if (Environment.GetEnvironmentVariable("PANE_DESIGN_TRAFFIC") == "pack")
+                {
+                    var granted = DateTimeOffset.Now.AddDays(-20);
+                    var batch = new CloudTrafficBatch("demo", 10L << 30, (10L << 30) - 1380 * MB, granted, granted.AddDays(366), "order");
+                    Profile = Profile! with { Subscription = Profile.Subscription with { Traffic = new(batch.RemainingBytes, 0, batch.ExpiresAt, batch.RemainingBytes, [batch]) } };
+                }
                 Profile = Profile! with { RecoveryCreatedAt = new DateTimeOffset(2026,11,2,0,0,0,TimeSpan.FromHours(8)) };
             }
             if (mode == "expired") Profile = Profile! with { Subscription = Profile.Subscription with {
@@ -139,9 +191,11 @@ public sealed class CloudSample : IAccountService, ISyncService, IAsyncDisposabl
     {
         await Delay(ct);
         var plan = Prices.Plans.FirstOrDefault(p=>p.Id==planId);
-        if (plan==null) return new(null,"not_found");
+        // Pane 云 AI 的点数包（PANE-35）、流量包（187）也走这里下单
+        var price = plan?.Price ?? TrafficPrices.Plans.FirstOrDefault(p=>p.Id==planId)?.Price ?? AiCloudSample.Current?.OrderPrice(planId);
+        if (price==null) return new(null,"not_found");
         var now=DateTimeOffset.UtcNow;
-        var order=new CloudOrder(Guid.NewGuid().ToString("N"),planId,CloudOrderStatus.Pending,plan.Price,now,null,
+        var order=new CloudOrder(Guid.NewGuid().ToString("N"),planId,CloudOrderStatus.Pending,price,now,null,
             // 演示：长度和真实的爱发电付款链接差不多（商品、规格、订单号都是假的），二维码的疏密照真实的看
             $"https://ifdian.net/order/create?product_type=1&plan_id=0123456789abcdef0123456789abcdef&sku=%5B%7B%22sku_id%22%3A%22fedcba9876543210fedcba9876543210%22%2C%22count%22%3A1%7D%5D&custom_order_id=P{now:yyyyMMddHHmmss}DEMO",now.AddHours(1));
         orders.Add(order.OrderNo,order); return new(order);
@@ -153,7 +207,9 @@ public sealed class CloudSample : IAccountService, ISyncService, IAsyncDisposabl
         if (order.Status==CloudOrderStatus.Pending && DateTimeOffset.UtcNow-order.CreatedAt>=TimeSpan.FromSeconds(6))
         {
             orders[orderNo]=order=order with { Status=CloudOrderStatus.Paid, PaidAt=DateTimeOffset.UtcNow };
-            Activate(Prices.Plans.First(p=>p.Id==order.PlanId).Tier); Changed?.Invoke(this,EventArgs.Empty);
+            if (Prices.Plans.FirstOrDefault(p=>p.Id==order.PlanId) is { } paid) { Activate(paid.Tier); Changed?.Invoke(this,EventArgs.Empty); }
+            else if (TrafficPrices.Plans.FirstOrDefault(p=>p.Id==order.PlanId) is { } pack) { AddTraffic(pack); Changed?.Invoke(this,EventArgs.Empty); }
+            else AiCloudSample.Current?.Paid(order.PlanId);
         }
         return new(order);
     }

@@ -11,9 +11,10 @@ internal interface IRecordFrameSource : IDisposable
 internal sealed class RecordFrameSource : IRecordFrameSource
 {
     nint capture;
-    internal RecordFrameSource(RecordRequest request,int width,int height) =>
-        Marshal.ThrowExceptionForHR(ScreenshotRecordNative.PaneRecordCaptureOpen(request.Window,new(request.Area),
-            width,height,request.Options.Cursor?1:0,out capture));
+    internal RecordFrameSource(RecordRequest request,int width,int height,bool followPanel=false) =>
+        Marshal.ThrowExceptionForHR(followPanel
+            ? ScreenshotRecordNative.PaneRecordPanelCaptureOpen(request.Window,width,height,request.Options.Cursor?1:0,out capture)
+            : ScreenshotRecordNative.PaneRecordCaptureOpen(request.Window,new(request.Area),width,height,request.Options.Cursor?1:0,out capture));
     public int Read(byte[] pixels,ref ScreenshotRecordNative.Bounds area) => ScreenshotRecordNative.PaneRecordRead(capture,pixels,ref area);
     public void Dispose()
     {
@@ -35,11 +36,19 @@ internal static class ScreenshotRecordNative
     }
 
     [DllImport(Dll)] internal static extern RecordSupport PaneRecordSupport();
+    [DllImport(Dll)] internal static extern RecordSupport PaneRecordAudioSupport();
     [DllImport(Dll, CharSet=CharSet.Unicode, ExactSpelling=true)]
-    internal static extern int PaneRecordEncoderOpen(string path, [MarshalAs(UnmanagedType.I1)] bool gif, int width, int height, int fps, out nint encoder);
+    internal static extern int PaneRecordEncoderOpen(string path, [MarshalAs(UnmanagedType.I1)] bool gif, int width, int height, int fps, [MarshalAs(UnmanagedType.I1)] bool audio, out nint encoder);
+    [DllImport(Dll)] internal static extern int PaneRecordAudioOpen([MarshalAs(UnmanagedType.I1)] bool microphone, out nint input);
+    [DllImport(Dll)] internal static extern int PaneRecordAudioCollect(nint input);
+    [DllImport(Dll)] internal static extern void PaneRecordAudioMix(nint input, [In,Out] int[] sum, long start, int count);
+    [DllImport(Dll)] internal static extern void PaneRecordAudioClose(nint input);
+    [DllImport(Dll)] internal static extern int PaneRecordWriteAudio(nint encoder, short[] pcm, int count, long firstFrame);
     [DllImport(Dll)] internal static extern int PaneRecordWrite(nint encoder, byte[] pixels, long time, long duration);
     [DllImport(Dll)] internal static extern int PaneRecordFinalize(nint encoder);
     [DllImport(Dll)] internal static extern void PaneRecordEncoderClose(nint encoder);
+    [DllImport(Dll)] internal static extern nint PaneGlassPanelInput(nint window);
+    [DllImport(Dll)] internal static extern int PaneRecordPanelCaptureOpen(nint input,int width,int height,int cursor,out nint capture);
     [DllImport(Dll)] internal static extern int PaneRecordCaptureOpen(nint window, Bounds area, int width, int height, int cursor, out nint capture);
     [DllImport(Dll)] internal static extern int PaneRecordRead(nint capture, [Out] byte[] pixels, ref Bounds area);
     [DllImport(Dll)] internal static extern void PaneRecordCaptureClose(nint capture);

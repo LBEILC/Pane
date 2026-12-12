@@ -1,0 +1,31 @@
+/* 键帽与组合键（<pane-keys>、<pane-hints>）。每个键一个键帽，组合键之间画「+」，不把两个键写进一个键帽。
+ * 放在主题色底上（主按钮）时加 .on-accent。WinUI：Themes/Controls.xaml 的 PaneKbdBorder / PaneKbdText，Views/Controls/KeyHints、KeyCombo。 */
+
+kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--fill-control);
+  box-shadow: inset 0 0 0 1px var(--stroke);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: 16px;
+  text-align: center;
+  color: var(--text-2);
+}
+
+/* ---------- 组合键（.kcombo；WinUI：Views/Controls/KeyHints、KeyCombo） ----------
+ * 每个键一个键帽，组合键之间用「+」连接：<span class="kcombo"><kbd>Ctrl</kbd><i>+</i><kbd>Enter</kbd></span>
+ * 页面里用 <pane-keys keys="Ctrl+Enter">，脚本里用 Pane.keysHtml("Ctrl+Enter")；不要把两个键写进一个键帽。
+ * 放在主按钮上（主题色底白字）时加 .on-accent。 */
+.kcombo { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.kcombo i { font-style: normal; font-size: var(--text-xs); color: var(--text-3); }
+.kcombo.on-accent kbd { background: rgb(255 255 255 / 0.18); box-shadow: none; color: #fff; }
+.kcombo.on-accent i { color: rgb(255 255 255 / 0.7); }
+
+/* 按键提示行：组与组之间 12（WinUI 剪贴板底栏 HorizontalSpacing 12），行距 4；说明用 xs、提示色，和键帽之间空 3 */
+pane-keys { display: inline-flex; }
+pane-hints { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: var(--text-xs); color: var(--text-3); }
+pane-hint { display: inline-flex; align-items: center; white-space: nowrap; }
+pane-hint .hint-label { margin-left: 3px; }

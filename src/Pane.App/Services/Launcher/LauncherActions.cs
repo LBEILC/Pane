@@ -33,7 +33,7 @@ internal static class UninstallMatching
             // 兼容登记里未加引号的带空格路径。
             int end=command.IndexOf(".exe",StringComparison.OrdinalIgnoreCase);
             string executable=command[0]!='"'&&end>=0&&(end+4==command.Length||char.IsWhiteSpace(command[end+4]))
-                ?command[..(end+4)]:WindowsLauncherActionPlatform.Split(command)[0];
+                ?command[..(end+4)]:WindowsCommandLine.Split(command)[0];
             if(Normalize(executable,false) is {} path)paths.Add(path);
         }
         return paths;
@@ -128,16 +128,9 @@ internal sealed class WindowsLauncherActionPlatform:LauncherActionPlatform
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Xml.XmlException) { }
         return null;
     }
-    [DllImport("shell32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern nint CommandLineToArgvW(string command,out int count);
-    [DllImport("kernel32.dll")] static extern nint LocalFree(nint memory);
     [DllImport("ole32.dll")] static extern int CoInitializeEx(nint reserved,uint flags);
     [DllImport("ole32.dll")] static extern void CoUninitialize();
     [DllImport("shell32.dll",CharSet=CharSet.Unicode,SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] static extern bool SHObjectProperties(nint owner,uint type,string path,string? page);
-    internal static string[] Split(string command)
-    {
-        var memory=CommandLineToArgvW(command,out int count);if(memory==0)throw new Win32Exception(Marshal.GetLastWin32Error());
-        try{return Enumerable.Range(0,count).Select(i=>Marshal.PtrToStringUni(Marshal.ReadIntPtr(memory,i*IntPtr.Size))!).ToArray();}finally{LocalFree(memory);}
-    }
     internal override ActionTarget? Resolve(string launch)
     {
         string? path=UninstallMatching.Normalize(launch);string[] args=[];string raw="";
@@ -147,7 +140,7 @@ internal sealed class WindowsLauncherActionPlatform:LauncherActionPlatform
                 var target=new StringBuilder(32768);var arguments=new StringBuilder(32768);var icon=new StringBuilder(32768);
                 if(LauncherNative.PaneLauncherResolve(launch,target,arguments,icon,out _)!=1)return null;
                 path=UninstallMatching.Normalize(target.ToString());
-                raw=arguments.ToString();if(arguments.Length>0)args=Split("placeholder.exe "+arguments)[1..];
+                raw=arguments.ToString();if(arguments.Length>0)args=WindowsCommandLine.Split("placeholder.exe "+arguments)[1..];
             }finally{if(hr>=0)CoUninitialize();}
         }
         return path!=null&&Path.GetExtension(path).Equals(".exe",StringComparison.OrdinalIgnoreCase)&&File.Exists(path)?new(path,args){RawArguments=raw}:null;
@@ -239,7 +232,7 @@ internal sealed class LauncherActions(LauncherActionPlatform platform,ILauncherE
             case LauncherItemAction.Properties:await platform.PropertiesAsync(target.Path,token);break;
             case LauncherItemAction.Uninstall:
                 var entry=UninstallMatching.Match(target.Path,platform.ReadUninstall())??throw new LauncherActionException(Strings.Launcher_ActionUnavailable);
-                var parts=WindowsLauncherActionPlatform.Split(entry.Command!);token.ThrowIfCancellationRequested();
+                var parts=WindowsCommandLine.Split(entry.Command!);token.ThrowIfCancellationRequested();
                 await process.StartAsync(new(parts[0],parts[1..],""),token);break;
         }
     }
@@ -248,7 +241,7 @@ internal sealed class LauncherActions(LauncherActionPlatform platform,ILauncherE
 internal sealed partial class LauncherSearch
 {
     readonly LauncherActions actions;
-    IndexedApp? ActionApp(LauncherItem item)=>Volatile.Read(ref snapshot).Apps.FirstOrDefault(a=>a.Id==item.Id);
+    IndexedApp? ActionApp(LauncherItem item)=>AppIndex.Current.Apps.FirstOrDefault(a=>a.Id==item.Id);
     public async Task<IReadOnlyList<LauncherItemAction>> GetActionsAsync(LauncherItem item,CancellationToken cancellationToken)
     {
         try

@@ -45,6 +45,10 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 foreach($file in Get-ChildItem -LiteralPath $source -File -Recurse){
     if($file.Extension -eq '.pdb' -or $file.Name -eq 'release-notes.md'){continue}
     $relative=$file.FullName.Substring($source.TrimEnd('\').Length+1)
+    # -NoBuild 可读取开发者实际运行过的输出目录；按需资源和下载缓存不属于基础安装包。
+    if($relative -match '(^|[\\/])(ocr-engine|ocr-models|ocr-cache)([\\/]|$)' -or
+        $file.Name -match '^(Pane\.OcrHost\.exe|onnxruntime.*\.dll|(?:engine-win-x64|models-cjk)-.*\.zip)$' -or
+        $file.Extension -eq '.onnx'){continue}
     $target=Join-Path $stage $relative
     New-Item -ItemType Directory -Path (Split-Path $target -Parent) -Force | Out-Null
     Copy-Item -LiteralPath $file.FullName -Destination $target

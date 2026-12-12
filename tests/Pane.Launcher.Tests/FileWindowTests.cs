@@ -58,7 +58,7 @@ static partial class Program
 
             timer.Restart();Check((await service.PreviewAsync(new(dir,"folder",FileCategory.Folder,null,null),default)).FolderItems==7,"folder");Console.WriteLine($"preview folder ms={timer.Elapsed.TotalMilliseconds:F3}");
             Console.WriteLine($"file-window assertions={checks-before}");
-        }finally{Directory.Delete(dir,true);}
+        }finally{TestTemp.Delete(dir, "pane021-");}
     }
     static async Task TimeoutTests(){
         int code=0;
@@ -112,6 +112,6 @@ static partial class Program
             var second=await service.SearchAsync(new(query,FileCategory.Text,FileSort.Modified),50,50,default);
             if(second.Items.Count!=20||second.Total!=70||second.Items.Any(h=>h.Size!=7||h.Modified==null)||!second.Items.Select(h=>h.Modified).SequenceEqual(second.Items.Select(h=>h.Modified).OrderDescending()))throw new Exception("real paging metadata");
             Console.WriteLine($"real Everything fixture=70; firstMedianMs={direct.Order().ElementAt(10):F3}; coldCountsMedianMs={counts.Order().ElementAt(10):F3}; cachedCountsMedianMs={cached.Order().ElementAt(10):F3}; launcherFilesMedianMs={launcher.Order().ElementAt(10):F3}");
-        }finally{Directory.Delete(dir,true);}
+        }finally{TestTemp.Delete(dir, "pane021-");}
     }
 }

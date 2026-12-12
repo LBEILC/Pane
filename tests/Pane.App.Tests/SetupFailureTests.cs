@@ -85,7 +85,7 @@ internal static class SetupFailureTests
             foreach (uint code in new uint[] { 0x80070005, 0x80070020, 0x80070021, 0x80070070 })
                 Check(UninstallChain.Reason(new IOException("reason", unchecked((int)code))).Contains($"0x{code:X8}"), "提示包含错误码");
         }
-        finally { SetupFiles.Delete(temp); File.Delete(temp + ".lease"); SetupFiles.Delete(root); }
+        finally { TestTemp.Delete(temp, "Pane-Setup-"); TestTemp.Delete(temp + ".lease", "Pane-Setup-"); TestTemp.Delete(root, "Pane-018-061-unit-"); }
         Console.WriteLine($"PASS setup061-unit assertions={checks}"); return checks;
     }
     sealed class LongStackException : Exception { public override string StackTrace => new('s', 4096); }

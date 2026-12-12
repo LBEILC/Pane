@@ -20,7 +20,7 @@ namespace Pane.Views;
 
 public sealed partial class DialogSearchView : UserControl, IPanelView
 {
-    /// <summary>一条结果：文件夹或文件。Group：Explorer / Recent / Folders / Files / More（「查看全部」那一行）。</summary>
+    /// <summary>一条结果：文件夹或文件。Group：Explorer / Arke / Recent / Folders / Files / More（「查看全部」那一行）。</summary>
     sealed record Item(string Path, string Name, bool Folder, string Group, IReadOnlyList<TextSpan>? Highlights = null)
     {
         public bool More => Group == "more";
@@ -193,7 +193,7 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
             try
             {
                 foreach (var e in Entries())
-                    list.Add(new Item(e.Path, e.Name, true, e.Source == FolderJumpSource.Explorer ? "explorer" : "recent"));
+                    list.Add(new Item(e.Path, e.Name, true, e.Source switch { FolderJumpSource.Explorer => "explorer", FolderJumpSource.Arke => "arke", _ => "recent" }));
             }
             catch (Exception) { }
         }
@@ -231,7 +231,7 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
                 Rows.Children.Add(new TextBlock
                 {
                     Style = LabelProto.Style,
-                    Text = it.Group switch { "explorer" => Strings.FolderJump_Explorer, "recent" => Strings.FolderJump_Recent, "folders" => Strings.DialogSearch_Folders, _ => Strings.DialogSearch_Files },
+                    Text = it.Group switch { "explorer" => Strings.FolderJump_Explorer, "arke" => Strings.FolderJump_Arke, "recent" => Strings.FolderJump_Recent, "folders" => Strings.DialogSearch_Folders, _ => Strings.DialogSearch_Files },
                 });
             }
             var row = RowFor(it);
@@ -407,8 +407,8 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
 
     void OnExplorerClick(object sender, RoutedEventArgs e)
     {
-        // 同 Ctrl+G：跳到最近用的资源管理器文件夹；没有开着的就列出文件夹
-        var first = Entries().FirstOrDefault(x => x.Source == FolderJumpSource.Explorer);
+        // 同 Ctrl+G：跳到最近用的开着的文件夹（资源管理器或 Arke，199：服务已把更近用过的那组排在前面）；没有开着的就列出文件夹
+        var first = Entries().FirstOrDefault(x => x.Source != FolderJumpSource.Recent);
         if (first is null) { Input.Text = ""; FocusSearch(); return; }
         Navigate?.Invoke(this, (first.Path, null, false));
     }

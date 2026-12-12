@@ -81,7 +81,10 @@ public sealed partial class MemoView : UserControl, ISecondaryView, IDisposable
         FocusEditor();
     }
 
-    /// <summary>从启动器搜到的、托盘：选中那一条（id 为 null = 不新建，选第一条）。</summary>
+    /// <summary>选中的那条（还没存的新建、没有选中时为 null）：窗口收起时 App 记下，下次「打开」回到它（198）。</summary>
+    public string? SelectedNoteId => selected is { Length: > 0 } id ? id : null;
+
+    /// <summary>从启动器搜到的、「打开备忘录」：选中那一条（id 为 null 或已不在 = 选第一条），不新建。</summary>
     public void OpenNote(string? id)
     {
         store.Refresh();

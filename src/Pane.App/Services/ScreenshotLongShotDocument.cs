@@ -3,335 +3,315 @@ using Pane.Contracts;
 
 namespace Pane.Services;
 
-// 已确认的前缀按条带保存，末帧单独保留。这样固定底栏始终只在输出的末尾出现一次。
 internal sealed class ScreenshotLongShotDocument : IDisposable
 {
-    const int Budget = 64 << 20;
-    readonly List<byte[]> blocks = [];
-    readonly List<int> seams = [];
-    readonly int rowsPerBlock, stride, previewWidth, previewHeight;
-    FileStream? spill;
-    int spilled, prefixRows, tailStart, fixedTop, fixedBottom, acceptedScrollbar;
-    bool hasMatch, recovering;
+    readonly record struct Strip(int Address, int Offset, int Size, int Width);
+    readonly record struct Region(int X, int Y, int W, int H);
+    readonly ScreenshotLongShotStore store = new();
+    readonly List<Strip> strips = [];
+    readonly int previewWidth, previewHeight, stripWidth, stripHeight;
     ScreenshotImage last;
+    LongShotMatch? locked;
+    int extension, seedAddress;
+    uint[]? leftSidebar, rightSidebar;
+
     internal ScreenshotImage Tail => last;
-    internal string? BackingFile => spill?.Name;
+    internal string? BackingFile => store.BackingFile;
     public LongShotProgress Progress { get; private set; }
 
-    internal ScreenshotLongShotDocument(ScreenshotImage first, int pw, int ph)
+    internal ScreenshotLongShotDocument(ScreenshotImage first, int pw, int ph) : this(first, pw, ph, ph, pw) { }
+    internal ScreenshotLongShotDocument(ScreenshotImage first, int pw, int ph, int sw, int sh)
     {
         last = first;
-        stride = checked(first.Width * 4);
-        rowsPerBlock = Math.Min(1024, Math.Max(1, (1 << 22) / stride));
-        previewWidth = Math.Clamp(pw, 1, first.Width);
-        previewHeight = Math.Max(ph, 1);
+        previewWidth = Math.Max(1, pw);
+        previewHeight = Math.Max(1, ph);
+        stripWidth = Math.Max(1, sw);
+        stripHeight = Math.Max(1, sh);
         Progress = new(LongShotStatus.Ready, first.Width, first.Height, null, [], 0);
-        Refresh(0, AtLimit ? LongShotStatus.Limit : LongShotStatus.Ready);
+        Refresh(0, (long)first.Width * first.Height == LongShotLimits.MaxPixels ? LongShotStatus.Limit : LongShotStatus.Ready);
     }
 
-    int Height => prefixRows + last.Height - tailStart;
-    int MaxRows => (int)Math.Min(LongShotLimits.MaxHeight, LongShotLimits.MaxPixels / last.Width);
-    bool AtLimit => Height >= MaxRows;
-
+    bool Horizontal => locked?.Horizontal == true;
+    bool Reverse => locked?.Shift < 0;
+    int Axis => Horizontal ? last.Width : last.Height;
+    int Breadth => Horizontal ? last.Height : last.Width;
+    int Width => last.Width + (Horizontal ? extension : 0);
+    int Height => last.Height + (Horizontal ? 0 : extension);
     internal void Status(LongShotStatus status) => Progress = Progress with { Status = status, Appended = 0 };
 
     internal int Accept(ScreenshotImage frame, bool automatic)
     {
-        if (AtLimit) return 0;
+        if (Progress.Status == LongShotStatus.Limit) return 0;
         if (frame.Width != last.Width || frame.Height != last.Height) throw new ArgumentException(nameof(frame));
         var normal = automatic ? LongShotStatus.AutoScrolling : LongShotStatus.Stitching;
         if (frame.Pixels.AsSpan().SequenceEqual(last.Pixels))
         {
-            if (recovering) { recovering = false; Status(normal); }
-            return 0;
+            if (Progress.Status is LongShotStatus.TooFast or LongShotStatus.Mismatch) Status(normal);
+            return NoChange();
         }
+        var candidate = ScreenshotLongShotMatch.Find(last, frame, locked, out bool quiet);
+        if (candidate is not { } match)
+        {
+            if (!quiet) Status(LongShotStatus.Mismatch);
+            return NoChange();
+        }
+        int distance = Math.Abs(match.Shift);
+        if (locked is { } prior && Math.Sign(match.Shift) != Math.Sign(prior.Shift)) { Status(normal); return 0; }
+        if (distance < 2) return NoChange();
+        int axis = match.Horizontal ? frame.Width : frame.Height, breadth = match.Horizontal ? frame.Height : frame.Width;
+        if (distance > axis * 2 / 3 || distance >= match.End - match.Start) { Status(LongShotStatus.TooFast); return 0; }
+        int maximum = (int)Math.Min(LongShotLimits.MaxExtent, LongShotLimits.MaxPixels / breadth);
+        int take = Math.Min(distance, maximum - axis - extension);
+        if (take <= 0) { Status(LongShotStatus.Limit); return 0; }
 
-        int width = frame.Width, height = frame.Height;
-        int bar = Math.Min(Scrollbar(last), Scrollbar(frame));
-        int compared = width - bar;
-        var oldHashes = Signatures(last, compared);
-        var newHashes = Signatures(frame, compared);
-        bool Equal(int a, int b) => oldHashes[a] == newHashes[b] &&
-            last.Pixels.AsSpan(a * stride, compared * 4).SequenceEqual(frame.Pixels.AsSpan(b * stride, compared * 4));
-        int top = 0, bottom = 0;
-        while (top < height && Equal(top, top)) top++;
-        while (bottom < height - top && Equal(height - bottom - 1, height - bottom - 1)) bottom++;
-        if (hasMatch)
+        bool reverse = match.Shift < 0;
+        int start = reverse ? match.Start + distance - take : match.End - distance;
+        int x = match.Horizontal ? start : 0, y = match.Horizontal ? 0 : start;
+        int w = match.Horizontal ? take : frame.Width, h = match.Horizontal ? frame.Height : take;
+        if (locked == null)
         {
-            if (top < fixedTop || bottom < fixedBottom) return Fail(LongShotStatus.Mismatch);
-            top = fixedTop;
-            bottom = fixedBottom;
+            seedAddress = store.Length;
+            store.Append(last.Pixels);
+            leftSidebar = SidebarBackground(last, match, 0, match.AcrossStart);
+            rightSidebar = SidebarBackground(last, match, match.AcrossEnd, breadth);
         }
-        int end = height - bottom, body = end - top;
-        int minOverlap = Math.Clamp(height / 8, 4, 48);
-        int? found = null;
-        for (int shift = minOverlap - body; shift <= body - minOverlap; shift++)
-        {
-            if (shift == 0) continue;
-            int start = Math.Max(top, top - shift), stop = Math.Min(end, end - shift);
-            // 先比较稀疏行签名，再逐行逐像素复核整段重叠。纯色和周期性内容不能作为唯一锚点。
-            if (oldHashes[start + shift] != newHashes[start] || oldHashes[stop - 1 + shift] != newHashes[stop - 1]) continue;
-            var band = newHashes.AsSpan(start, stop - start);
-            if (!band.SequenceEqual(oldHashes.AsSpan(start + shift, band.Length)) ||
-                !band.ContainsAnyExcept(band[0])) continue;
-            bool exact = true;
-            for (int y = start; y < stop && exact; y++) exact = Equal(y + shift, y);
-            if (!exact) continue;
-            if (found.HasValue) return Fail(LongShotStatus.Mismatch);
-            found = shift;
-        }
-        if (!found.HasValue) return Fail(LongShotStatus.Mismatch);
-        int dy = found.Value;
-        if (dy < 0) { recovering = false; Status(normal); return 0; }
-        if (dy > height * 2 / 3) return Fail(LongShotStatus.TooFast);
-        if (recovering) return 0;
-
-        // 边缘偶然相同的空行仍属于正文。向外验证位移，把固定区缩到维持像素一致所需的最小值。
-        if (!hasMatch)
-        {
-            while (top > 0 && Equal(top - 1 + dy, top - 1)) top--;
-            while (bottom > 0 && Equal(height - bottom, height - bottom - dy)) bottom--;
-        }
-        int take = Math.Min(dy, MaxRows - Height);
-        // 距离上限不足一整步时保留旧帧正文，再接新帧能容纳的正文和最后的底栏。
-        int savedPrefix = prefixRows, savedTail = tailStart;
-        try
-        {
-            if (take < dy)
-            {
-                Append(last.Pixels, tailStart, height - bottom - tailStart);
-                Append(frame.Pixels, height - bottom - dy, take);
-                tailStart = height - bottom;
-            }
-            else
-            {
-                Append(last.Pixels, tailStart, top + dy - tailStart);
-                tailStart = top;
-            }
-        }
-        catch
-        {
-            // 写临时文件失败后会停止采集，仍可读取此前已确认的全部行。
-            prefixRows = savedPrefix;
-            tailStart = savedTail;
-            throw;
-        }
-        seams.Add(Height - take - bottom);
+        var strip = new Strip(store.Length, extension, take, w);
+        if (w == frame.Width) store.Append(frame.Pixels.AsSpan(y * w * 4, h * w * 4));
+        else for (int row = y; row < y + h; row++) store.Append(frame.Pixels.AsSpan((row * frame.Width + x) * 4, w * 4));
+        // 完整写入才发布条带索引。采集失败后输出仍只读取之前确认的片段。
+        strips.Add(strip);
+        extension += take;
+        locked = locked is { } old ? old with { AcrossStart = Math.Min(old.AcrossStart, match.AcrossStart),
+            AcrossEnd = Math.Max(old.AcrossEnd, match.AcrossEnd) } : match;
         last = frame;
-        fixedTop = top;
-        fixedBottom = bottom;
-        acceptedScrollbar = hasMatch ? Math.Min(acceptedScrollbar, bar) : bar;
-        hasMatch = true;
-        Refresh(take, AtLimit ? LongShotStatus.Limit : normal);
+        Refresh(take, axis + extension == maximum ? LongShotStatus.Limit : normal);
         return take;
     }
 
-    int Fail(LongShotStatus status) { recovering = true; Status(status); return 0; }
-
-    static uint[] Signatures(ScreenshotImage image, int width)
+    int NoChange()
     {
-        var pixels = MemoryMarshal.Cast<byte, uint>(image.Pixels);
-        var result = new uint[image.Height];
-        int step = Math.Max(1, width / 64);
-        for (int y = 0; y < result.Length; y++)
-        {
-            uint hash = 2166136261;
-            for (int x = 0; x < width; x += step) hash = unchecked((hash ^ pixels[y * image.Width + x]) * 16777619);
-            result[y] = hash;
-        }
-        return result;
-    }
-
-    // 滚动条须在窄边缘，具有贯穿多列的同色轨道和滑块，且各次采集位置一致。
-    static int Scrollbar(ScreenshotImage image)
-    {
-        int w = image.Width, h = image.Height;
-        var p = MemoryMarshal.Cast<byte, uint>(image.Pixels);
-        int limit = Math.Min(w / 8, 32);
-        for (int x = w - 1; x >= w - limit + 2; x--)
-        {
-            int runs = 1;
-            uint track = p[x], thumb = track;
-            bool fits = true;
-            for (int y = 1; y < h && fits; y++)
-            {
-                uint c = p[y * w + x];
-                if (c != p[(y - 1) * w + x]) runs++;
-                if (c != track && thumb == track) thumb = c;
-                fits = runs <= 3 && (c == track || c == thumb);
-            }
-            if (runs == 1) continue;
-            if (!fits) return 0;
-            int left = x;
-            while (left > w - limit)
-            {
-                bool same = true;
-                for (int y = 0; y < h && same; y++) same = p[y*w+left-1] == p[y*w+x];
-                if (!same) break;
-                left--;
-            }
-            return x - left >= 2 ? w - left : 0;
-        }
+        if (Progress.Appended != 0) Status(Progress.Status);
         return 0;
     }
 
-    void Append(byte[] source, int first, int count)
+    static uint[]? SidebarBackground(ScreenshotImage image, LongShotMatch m, int lo, int hi)
     {
-        while (count > 0)
+        // 纯色边距和只有几列纹理的细边框直接随完整条带拼接。
+        if (hi - lo < 4) return null;
+        int along = m.Horizontal ? 1 : image.Width, cross = m.Horizontal ? image.Width : 1;
+        var pixels = MemoryMarshal.Cast<byte, uint>(image.Pixels);
+        int axis = m.Horizontal ? image.Width : image.Height;
+        int corner = (lo == 0 ? lo : hi - 1) * cross + (m.Shift < 0 ? 0 : axis - 1) * along;
+        var background = new uint[hi - lo];
+        int textured = 0;
+        for (int c = lo; c < hi; c++)
         {
-            int offset = prefixRows % rowsPerBlock;
-            if (offset == 0)
-            {
-                int size = rowsPerBlock * stride;
-                if ((long)(blocks.Count + 1) * size > Budget && blocks.Count > 0)
-                {
-                    spill ??= new FileStream(SpillPath(), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
-                        4096, FileOptions.DeleteOnClose);
-                    spill.Position = spill.Length;
-                    spill.Write(blocks[0]);
-                    var reuse = blocks[0];
-                    blocks.RemoveAt(0);
-                    blocks.Add(reuse);
-                    spilled++;
-                }
-                else blocks.Add(GC.AllocateUninitializedArray<byte>(size));
-            }
-            int rows = Math.Min(count, rowsPerBlock - offset);
-            Buffer.BlockCopy(source, first * stride, blocks[^1], offset * stride, rows * stride);
-            prefixRows += rows;
-            first += rows;
-            count -= rows;
+            int at = c * cross;
+            uint color = pixels[at + ((m.Start + m.End) / 2) * along];
+            int different = 0;
+            for (int i = m.Start; i < m.End; i++)
+                if (pixels[at + i * along] != color) different++;
+            if (different > 0) textured++;
+            // 同一侧栏外面的留白、分隔线可能各有底色，沿各列延伸；复杂图文才退回边角底色。
+            background[c - lo] = different <= (m.End - m.Start) / 16 ? color : pixels[corner];
         }
+        return textured >= 4 ? background : null;
     }
 
-    static string SpillPath()
+    // 从物理坐标读取任意矩形。首帧固定端单独映射，倒向扩展只改变条带摆放的坐标。
+    void Read(Region area, Span<byte> destination)
     {
-        string dir = Path.Combine(Path.GetTempPath(), "Pane");
-        Directory.CreateDirectory(dir);
-        return Path.Combine(dir, $"longshot-{Guid.NewGuid():N}.tmp");
-    }
-
-    void ReadRow(int row, Span<byte> destination, int x = 0)
-    {
-        if (row >= prefixRows)
+        if (locked is not { } m)
         {
-            last.Pixels.AsSpan((tailStart + row - prefixRows) * stride + x * 4, destination.Length).CopyTo(destination);
+            Blit(new(0, 0, last.Width, last.Height), 0, last.Width, area, destination, true);
             return;
         }
-        int block = row / rowsPerBlock;
-        if (block < spilled)
+        int split = Reverse ? m.Start : m.End;
+        // 靠近新增内容的固定端取最后一个成功采集的视口，含该端最新的光标或状态图标。
+        Blit(AxisRegion(0, split, 0, Breadth), Reverse ? 0 : seedAddress, last.Width, area, destination, Reverse);
+        int sourceOffset = Horizontal ? split : split * last.Width;
+        Blit(AxisRegion(split + extension, Axis - split, 0, Breadth), (Reverse ? seedAddress : 0) + sourceOffset * 4,
+            last.Width, area, destination, !Reverse);
+        int areaStart = Horizontal ? area.X : area.Y;
+        int areaEnd = areaStart + (Horizontal ? area.W : area.H);
+        int lo = Reverse ? extension - (areaEnd - split) : areaStart - split;
+        int hi = Reverse ? extension - (areaStart - split) : areaEnd - split;
+        int begin = 0, end = strips.Count;
+        while (begin < end)
         {
-            spill!.Position = (long)row * stride + x * 4;
-            spill.ReadExactly(destination);
+            int mid = begin + (end - begin) / 2;
+            if (strips[mid].Offset + strips[mid].Size <= lo) begin = mid + 1;
+            else end = mid;
         }
-        else blocks[block - spilled].AsSpan(row % rowsPerBlock * stride + x * 4, destination.Length).CopyTo(destination);
+        for (int i = begin; i < strips.Count && strips[i].Offset < hi; i++)
+        {
+            var strip = strips[i];
+            int at = split + (Reverse ? extension - strip.Offset - strip.Size : strip.Offset);
+            Blit(AxisRegion(at, strip.Size, 0, Breadth), strip.Address, strip.Width, area, destination);
+        }
+        if (leftSidebar != null) DrawSide(0, m.AcrossStart, leftSidebar, 0, area, destination);
+        if (rightSidebar != null) DrawSide(m.AcrossEnd, Breadth, rightSidebar, Breadth - rightSidebar.Length, area, destination);
+    }
+
+    Region AxisRegion(int main, int length, int cross, int breadth) => Horizontal
+        ? new(main, cross, length, breadth) : new(cross, main, breadth, length);
+
+    void DrawSide(int lo, int hi, uint[] background, int origin, Region area, Span<byte> destination)
+    {
+        if (hi <= lo) return;
+        int seedAt = Reverse ? extension : 0;
+        int start = Horizontal ? lo * last.Width : lo;
+        Blit(AxisRegion(seedAt, Axis, lo, hi - lo), seedAddress + start * 4, last.Width, area, destination);
+        // 侧栏只摆在首帧。延伸部分取该栏边角底色，避免文字和图标再次出现。
+        var fill = AxisRegion(Reverse ? 0 : Axis, extension, lo, hi - lo);
+        var intersection = Intersect(area, fill);
+        if (intersection.W <= 0 || intersection.H <= 0) return;
+        for (int y = intersection.Y; y < intersection.Y + intersection.H; y++)
+        {
+            var row = MemoryMarshal.Cast<byte, uint>(destination.Slice(((y - area.Y) * area.W + intersection.X - area.X) * 4, intersection.W * 4));
+            if (Horizontal) row.Fill(background[y - origin]);
+            else background.AsSpan(intersection.X - origin, intersection.W).CopyTo(row);
+        }
+    }
+
+    static Region Intersect(Region a, Region b)
+    {
+        int x = Math.Max(a.X, b.X), y = Math.Max(a.Y, b.Y);
+        return new(x, y, Math.Min(a.X + a.W, b.X + b.W) - x, Math.Min(a.Y + a.H, b.Y + b.H) - y);
+    }
+
+    void Blit(Region source, int address, int stride, Region area, Span<byte> destination, bool fromLast = false)
+    {
+        var r = Intersect(source, area);
+        if (r.W <= 0 || r.H <= 0) return;
+        int input = address + ((r.Y - source.Y) * stride + r.X - source.X) * 4;
+        int output = ((r.Y - area.Y) * area.W + r.X - area.X) * 4;
+        void Copy(int at, Span<byte> data)
+        {
+            if (fromLast) last.Pixels.AsSpan(at, data.Length).CopyTo(data);
+            else store.Read(at, data);
+        }
+        if (r.W == stride && r.W == area.W) { Copy(input, destination.Slice(output, r.W * r.H * 4)); return; }
+        for (int y = 0; y < r.H; y++)
+            Copy(input + y * stride * 4, destination.Slice(output + y * area.W * 4, r.W * 4));
     }
 
     void Refresh(int added, LongShotStatus status)
     {
-        int w = last.Width, h = Height, pw = previewWidth;
-        double scale = (double)pw / w;
-        int ScaledHeight(int rows) => (int)(((long)rows*pw+w-1)/w);
-        int scaled = ScaledHeight(h), ph = Math.Min(previewHeight, scaled);
-        int origin = scaled - ph;
-        byte[] pixels = new byte[pw * ph * 4], row = new byte[stride];
-        // 每个目标像素累加其覆盖的源像素，保留缩小后的文字和细线。
-        int reused = 0;
-        if (added > 0 && acceptedScrollbar == 0 && Progress.Preview is { } previous)
-        {
-            int oldOrigin = ScaledHeight(Progress.Height) - previous.Height;
-            int unchanged = (int)((long)seams[^1]*pw/w);
-            reused = Math.Clamp(unchanged-origin,0,ph);
-            if (reused > 0) previous.Pixels.AsSpan((origin-oldOrigin)*pw*4,reused*pw*4).CopyTo(pixels);
-        }
-        long[] sums = new long[pw * 3];
-        for (int py = reused; py < ph; py++)
+        int cross = Horizontal ? stripHeight : previewWidth;
+        int scaled = (int)(((long)(Axis + extension) * cross + Breadth - 1) / Breadth);
+        int main = Math.Min(scaled, Horizontal ? stripWidth : previewHeight);
+        int origin = Reverse ? 0 : scaled - main;
+        int pw = Horizontal ? main : cross, ph = Horizontal ? cross : main;
+        int Source(int n) => (int)((long)n * Breadth / cross);
+        int ox = Horizontal ? origin : 0, oy = Horizontal ? 0 : origin;
+        int x0 = Source(ox), x1 = Math.Min(Width, Math.Max(x0 + 1, Source(ox + pw)));
+        byte[] pixels = new byte[checked(pw * ph * 4)], row = new byte[(x1 - x0) * 4];
+        var sums = new long[pw * 3];
+        for (int py = 0; py < ph; py++)
         {
             Array.Clear(sums);
-            int y0 = (int)((long)(origin+py)*w/pw), y1 = Math.Min(h,(int)((long)(origin+py+1)*w/pw));
-            for (int y = y0; y < y1; y++)
+            int top = Source(oy + py), bottom = Math.Min(Height, Math.Max(top + 1, Source(oy + py + 1)));
+            for (int y = top; y < bottom; y++)
             {
-                ReadRow(y, row);
+                Read(new(x0, y, x1 - x0, 1), row);
                 for (int px = 0; px < pw; px++)
                 {
-                    int x0=(int)((long)px*w/pw), x1=(int)((long)(px+1)*w/pw);
-                    for (int x = x0; x < x1; x++)
+                    int l = Source(ox + px) - x0, r = Math.Min(x1 - x0, Math.Max(l + 1, Source(ox + px + 1) - x0));
+                    for (int x = l; x < r; x++)
                     {
-                        sums[px*3] += row[x*4];
-                        sums[px*3+1] += row[x*4+1];
-                        sums[px*3+2] += row[x*4+2];
+                        sums[px * 3] += row[x * 4];
+                        sums[px * 3 + 1] += row[x * 4 + 1];
+                        sums[px * 3 + 2] += row[x * 4 + 2];
                     }
                 }
             }
             for (int px = 0; px < pw; px++)
             {
-                long n = ((long)(px+1)*w/pw - (long)px*w/pw) * (y1-y0);
-                for (int c = 0; c < 3; c++) pixels[(py*pw+px)*4+c] = (byte)((sums[px*3+c]+n/2)/n);
-                pixels[(py*pw+px)*4+3] = 255;
+                int left = Source(ox + px), right = Math.Min(x1, Math.Max(left + 1, Source(ox + px + 1)));
+                long count = (long)(right - left) * (bottom - top);
+                for (int c = 0; c < 3; c++) pixels[(py * pw + px) * 4 + c] = (byte)((sums[px * 3 + c] + count / 2) / count);
+                pixels[(py * pw + px) * 4 + 3] = 255;
             }
         }
-        var visible = seams.Select(y => (int)Math.Round(y * scale) - origin).Where(y => y >= 0 && y < ph).ToArray();
-        Progress = new(status, w, h, new(pw,ph,pixels), visible, Math.Clamp((int)Math.Round(added*scale),0,ph), fixedTop,fixedBottom);
+        int Scale(int n) => (int)Math.Round((double)n * cross / Breadth);
+        var seams = new List<int>();
+        foreach (var strip in strips)
+        {
+            int seam = Reverse ? locked!.Value.Start + extension - strip.Offset : locked!.Value.End + strip.Offset;
+            int pos = Scale(seam) - origin;
+            if (pos >= 0 && pos < main) seams.Add(pos);
+        }
+        if (Reverse) seams.Reverse();
+        var direction = Horizontal ? (Reverse ? LongShotDirection.Left : LongShotDirection.Right)
+            : (Reverse ? LongShotDirection.Up : LongShotDirection.Down);
+        Progress = new(status, Width, Height, new(pw, ph, pixels), seams, Math.Clamp(Scale(added), 0, main),
+            locked?.Start ?? 0, Axis - (locked?.End ?? Axis), direction);
     }
 
     internal (int Left, int Width) Crop(bool trim, CancellationToken ct)
     {
-        int width = last.Width;
-        if (!trim) return (0, width);
-        byte[] first = new byte[stride], row = new byte[stride];
-        ReadRow(0, first);
-        int left = width, right = width - acceptedScrollbar;
-        int end = right, rightCount = right;
-        for (int y = 1; y < Height && (left > 0 || rightCount > 0); y++)
+        if (!trim) return (0, Breadth);
+        ct.ThrowIfCancellationRequested();
+        if (locked is { } m) return (m.AcrossStart, m.AcrossEnd - m.AcrossStart);
+        var pixels = last.Pixels;
+        bool Blank(int x)
         {
-            ct.ThrowIfCancellationRequested();
-            ReadRow(y, row);
-            int x = 0;
-            while (x < left && Near(first, row, x)) x++;
-            left = x;
-            x = 0;
-            while (x < rightCount && Near(first, row, end - x - 1)) x++;
-            rightCount = x;
+            for (int y = 1; y < last.Height; y++)
+                for (int c = 0; c < 3; c++)
+                    if (Math.Abs(pixels[x * 4 + c] - pixels[(y * last.Width + x) * 4 + c]) > 2) return false;
+            return true;
         }
-        // 纯色选区没有可靠的内容边界，保留原宽。
-        return left >= end - rightCount ? (0, width) : (left, end - rightCount - left);
+        int left = 0, right = last.Width;
+        while (left < right && Blank(left)) left++;
+        while (right > left && Blank(right - 1)) right--;
+        return right > left ? (left, right - left) : (0, last.Width);
     }
 
-    static bool Near(byte[] a, byte[] b, int x) => Math.Abs(a[x*4]-b[x*4]) <= 2 &&
-        Math.Abs(a[x*4+1]-b[x*4+1]) <= 2 && Math.Abs(a[x*4+2]-b[x*4+2]) <= 2;
+    Region OutputRegion(bool trim, CancellationToken ct)
+    {
+        var (start, size) = Crop(trim, ct);
+        return AxisRegion(0, Axis + extension, start, size);
+    }
 
     internal ScreenshotImage Compose(bool trim, CancellationToken ct)
     {
-        var (x,w) = Crop(trim, ct);
-        if ((long)w * Height > LongShotLimits.MaxComposePixels) throw new InvalidOperationException("长截图超过复制像素上限");
-        byte[] image = GC.AllocateUninitializedArray<byte>(w * Height * 4);
-        for (int y = 0; y < Height; y++)
+        var r = OutputRegion(trim, ct);
+        if ((long)r.W * r.H > LongShotLimits.MaxComposePixels) throw new InvalidOperationException("长截图超过复制像素上限");
+        byte[] image = GC.AllocateUninitializedArray<byte>(r.W * r.H * 4);
+        foreach (var band in Bands(r, ct))
+            Read(band, image.AsSpan((band.Y - r.Y) * r.W * 4, band.H * r.W * 4));
+        return new(r.W, r.H, image);
+    }
+
+    static int BandHeight(int width) => Math.Max(1, (1 << 20) / (width * 4));
+
+    static IEnumerable<Region> Bands(Region r, CancellationToken ct)
+    {
+        int rows = BandHeight(r.W);
+        for (int offset = 0; offset < r.H; offset += rows)
         {
             ct.ThrowIfCancellationRequested();
-            ReadRow(y, image.AsSpan(y*w*4,w*4), x);
+            yield return new(r.X, r.Y + offset, r.W, Math.Min(rows, r.H - offset));
         }
-        return new(w,Height,image);
     }
 
     internal void WritePng(string staging, bool trim, CancellationToken ct)
     {
-        var (x,w) = Crop(trim, ct);
-        Marshal.ThrowExceptionForHR(ScreenshotLongShotNative.PngOpen(staging, w, Height, out var encoder));
+        var r = OutputRegion(trim, ct);
+        Marshal.ThrowExceptionForHR(ScreenshotLongShotNative.PngOpen(staging, r.W, r.H, out var encoder));
         try
         {
-            int rows = Math.Min(Height, Math.Max(1, (1<<20) / (w*4)));
-            byte[] buffer = new byte[w*4*rows];
-            for (int y = 0; y < Height; y += rows)
+            byte[] buffer = new byte[r.W * 4 * Math.Min(r.H, BandHeight(r.W))];
+            foreach (var band in Bands(r, ct))
             {
-                ct.ThrowIfCancellationRequested();
-                int n = Math.Min(Height-y,rows);
-                for (int i = 0; i < n; i++) ReadRow(y+i,buffer.AsSpan(i*w*4,w*4),x);
-                Marshal.ThrowExceptionForHR(ScreenshotLongShotNative.PngRows(encoder, buffer, n, w * 4));
+                Read(band, buffer);
+                Marshal.ThrowExceptionForHR(ScreenshotLongShotNative.PngRows(encoder, buffer, band.H, r.W * 4));
             }
             Marshal.ThrowExceptionForHR(ScreenshotLongShotNative.PngCommit(encoder));
         }
         finally { ScreenshotLongShotNative.PngClose(encoder); }
     }
 
-    public void Dispose() { spill?.Dispose(); blocks.Clear(); }
+    public void Dispose() => store.Dispose();
 }

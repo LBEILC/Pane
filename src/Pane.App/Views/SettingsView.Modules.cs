@@ -25,12 +25,18 @@ public sealed partial class SettingsView
     {
         ModuleIds.Launcher => (Strings.Common_Launcher, "search", Strings.Module_Launcher_Description,
             [(ModuleIds.Ai, Strings.Module_Launcher_WithAi), (ModuleIds.Clipboard, Strings.Module_Launcher_WithClipboard)]),
+        // 应用库（2026-12-09，任务 196）：和启动器共用应用索引
+        ModuleIds.AppLibrary => (Strings.Module_AppLibrary_Name, "app", Strings.Module_AppLibrary_Description,
+            [(ModuleIds.Launcher, Strings.Module_AppLibrary_WithLauncher)]),
         ModuleIds.Clipboard => (Strings.Common_Clipboard, "clipboard", Strings.Module_Clipboard_Description,
             [(ModuleIds.Ai, Strings.Module_Clipboard_WithAi), (ModuleIds.Launcher, Strings.Module_Clipboard_WithLauncher)]),
         ModuleIds.Gestures => (Strings.Module_Gestures_Name, "gesture", Strings.Module_Gestures_Description, []),
         ModuleIds.SuperPanel => (Strings.Common_SuperPanel, "pointer", Strings.Module_SuperPanel_Description,
             [(ModuleIds.Ai, Strings.Module_Super_WithAi), (ModuleIds.Rename, Strings.Module_Super_WithRename)]),
         ModuleIds.Ai => ("AI", "ai", Strings.Module_Ai_Description, []),
+        // 翻译（2026-12-09 从 AI 拆出，任务 196）：AI 只是可选的翻译服务之一，所以是软依赖
+        ModuleIds.Translation => (Strings.Common_Translate, "translate", Strings.Module_Translation_Description,
+            [(ModuleIds.Ai, Strings.Module_Translation_WithAi), (ModuleIds.Screenshot, Strings.Module_Translation_WithScreenshot)]),
         ModuleIds.FolderJump => (Strings.Module_FolderJump_Name, "folder", Strings.Module_FolderJump_Description, []),
         ModuleIds.Rename => (Strings.Common_Rename, "pencil", Strings.Module_Rename_Description,
             [(ModuleIds.Launcher, Strings.Module_Rename_FromLauncher), (ModuleIds.SuperPanel, Strings.Module_Rename_FromSuper)]),

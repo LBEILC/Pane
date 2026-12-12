@@ -23,8 +23,10 @@ public sealed partial class App
     static readonly TimeSpan ClosedPinsKeep = TimeSpan.FromMinutes(10);
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetDpiForSystem();
 
-    /// <summary>AI 能力开着（识别图片、翻译入口）。</summary>
+    /// <summary>AI 能力开着（识别图片入口）。</summary>
     internal bool ScreenshotAiOn => Modules is not { } m || m.IsActive(ModuleIds.Ai);
+    /// <summary>「翻译」能力开着（截图工具条、贴图右键、提取文字结果里的「翻译」；2026-12-09 起与 AI 分开，任务 196）。</summary>
+    internal bool ScreenshotTranslateOn => Modules is not { } m || m.IsActive(ModuleIds.Translation);
 
     internal int PinCount => pinTargets.Count;
     internal bool PinsHidden => pinsHidden && pinTargets.Count > 0;
@@ -125,6 +127,7 @@ public sealed partial class App
         closedPinsTimer?.Stop();
         lastCapture = null;
         lastCaptureTimer?.Stop();
+        RemoveSecondary(SecondaryId.Ocr);   // 提取文字窗口跟着截图能力走（PANE-46）
     }
 
     /// <summary>「恢复关闭的贴图」热键和托盘项：最近关掉的那一批按原来的位置、大小、透明度、分组贴回去。</summary>
@@ -173,17 +176,35 @@ public sealed partial class App
         catch (Exception e) { ReportFailure(Strings.Common_Save, e); }
     }
 
-    /// <summary>翻译（issue 104）：本机识别文字后打开翻译窗口；不自动发送图片。</summary>
-    internal async Task TranslateScreenshot(ScreenshotImage image)
+    /// <summary>
+    /// 翻译（issue 104）：本机识别文字后打开翻译窗口；不自动发送图片。
+    /// 任务 190 起识别走 <see cref="RecognizeText"/>：按设置优先用离线增强模型，没就绪或失败时这一次用系统 OCR（翻译窗口不另提示）。
+    /// </summary>
+    internal async Task TranslateScreenshot(ScreenshotImage image, ScreenRect? bounds = null)
     {
-        if (Screenshot is not { } service || !AllowModule(ModuleIds.Ai)) return;
+        if (Screenshot is null || !AllowModule(ModuleIds.Translation)) return;
+        // 原位译文（PANE-47，任务 196）：截图工具条带着选区来，原位贴出来再在贴图上翻译
+        if (bounds is { } at && InPlaceTranslation)
+        {
+            PinScreenshot(image, at)?.TranslateInPlace();
+            return;
+        }
         try
         {
-            var text = await service.RecognizeTextAsync(image, CancellationToken.None);
-            if (text == null) { ScreenshotNotice(Strings.Screenshot_TextUnavailable); return; }
-            if (string.IsNullOrWhiteSpace(text)) { ScreenshotNotice(Strings.Screenshot_NoText); return; }
-            ShowTranslate(text);
+            if (translationService is not Services.Translation.TranslationService service) return;
+            using var run = service.Begin(cancellation.Token);
+            var result = await RecognizeText(image, run.Token);
+            run.Token.ThrowIfCancellationRequested();
+            switch (result.Outcome)
+            {
+                case OcrOutcome.Unavailable:
+                    ScreenshotNotice(OcrModels is { State.Installed: false } ? Strings.Ocr_UnavailableDownload : Strings.Screenshot_TextUnavailable);
+                    return;
+                case OcrOutcome.NoText: ScreenshotNotice(Strings.Screenshot_NoText); return;
+            }
+            ShowTranslate(result.Text);
         }
+        catch (OperationCanceledException) { }
         catch (Exception e) { ReportFailure(Strings.Common_Translate, e); }
     }
 
@@ -204,7 +225,7 @@ public sealed partial class App
         catch (Exception e) { ReportFailure(Strings.Screenshot_LivePin, e); }
     }
 
-    /// <summary>实时贴图在菜单和集中管理里的样子：没有复制、保存、识别、翻译、旋转。</summary>
+    /// <summary>实时贴图在菜单和集中管理里的样子：没有复制、保存、提取文字、识别、翻译、旋转。</summary>
     sealed class LivePinTarget(App app, ILivePin live) : IPinTarget
     {
         int? group;
@@ -229,6 +250,7 @@ public sealed partial class App
         public void Save() { }
         public void Recognize() { }
         public void Translate() { }
+        public void ExtractText() { }
         public void Turn(PinTurn turn) { }
         public void ResetSize() => live.ResetSize();
         public void Close() => live.Close();
@@ -278,7 +300,10 @@ public sealed partial class App
     /// </summary>
     internal void OnScreenshotCountdown(object? sender, ScreenshotCountdown countdown)
     {
-        if (closing || gestures == null) return;
+        if (closing) return;
+        // 选区后延时截图（任务 194）：倒计时条放在选区旁边，不用屏幕中间的提示
+        if (DelayCountdown(countdown)) return;
+        if (gestures == null) return;
         if (countdown.Remaining > 0)
         {
             gestures.Hint(new(GestureHintKind.Notice, [], CommandName: string.Format(Strings.Screenshot_Countdown, countdown.Remaining)));

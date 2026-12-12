@@ -1,0 +1,100 @@
+{
+  "version": "2026.12.1",
+  "abi": 1,
+  "architecture": "x64",
+  "minimumPane": "1.4.1",
+  "engine": {
+    "name": "engine-win-x64-2026.12.1.zip",
+    "length": 5567156,
+    "hash": "3ecc36177844c359cd9006af1aac4adbeff2c33ff6887b9cae3a34641ec749be",
+    "expanded": 14845602,
+    "urls": [
+      "https://github.com/LBEILC/Pane/releases/download/ocr-2026.12.1/engine-win-x64-2026.12.1.zip",
+      "https://pane.lubeiluchen.com/downloads/ocr/2026.12.1/engine-win-x64-2026.12.1.zip"
+    ],
+    "files": [
+      {
+        "name": "ORT-LICENSE.txt",
+        "length": 1094,
+        "hash": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+      },
+      {
+        "name": "Pane-EXCEPTION.md",
+        "length": 2254,
+        "hash": "f9d4f1caca06cc560c03bd524694655b8c1e4daca6299652f4bf2905bd17b21c"
+      },
+      {
+        "name": "Pane-LICENSE.txt",
+        "length": 35823,
+        "hash": "230184f60bae2feaf244f10a8bac053c8ff33a183bcc365b4d8b876d2b7f4809"
+      },
+      {
+        "name": "Pane.OcrHost.exe",
+        "length": 264704,
+        "hash": "8f4042ff081c8e79b4b138fa50df011f8a51d889ac079859a8687f0adfc5bc9c"
+      },
+      {
+        "name": "SHA256SUMS.txt",
+        "length": 601,
+        "hash": "80e29135f9de0d6c32e5f8de0e1b77045c132e7833aad84af7d466def7cb8af6"
+      },
+      {
+        "name": "ThirdPartyNotices.txt",
+        "length": 333022,
+        "hash": "e00f828e0a33de591a355ae6606d2625f5758da7d2c844db7821c9dd3e3647b6"
+      },
+      {
+        "name": "onnxruntime.dll",
+        "length": 14186016,
+        "hash": "dec964ab1ee36cc9b0ae247d13b376627992fc57dec0454354017ab8fd84f1ea"
+      },
+      {
+        "name": "onnxruntime_providers_shared.dll",
+        "length": 22088,
+        "hash": "a2b3a50956aa75a9879c8472bc7df4f7a8072bcd2db19a1b7d988e7688f293ef"
+      }
+    ]
+  },
+  "models": {
+    "name": "models-cjk-2026.12.1.zip",
+    "length": 27111277,
+    "hash": "f304ecdc2d6ab4f36ef3fd22c955a476d1939ac150ef24ec502cbd2d80012a7b",
+    "expanded": 31769777,
+    "urls": [
+      "https://github.com/LBEILC/Pane/releases/download/ocr-2026.12.1/models-cjk-2026.12.1.zip",
+      "https://pane.lubeiluchen.com/downloads/ocr/2026.12.1/models-cjk-2026.12.1.zip"
+    ],
+    "files": [
+      {
+        "name": "Apache-2.0.txt",
+        "length": 11422,
+        "hash": "3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333"
+      },
+      {
+        "name": "MODEL_LICENSES.md",
+        "length": 8398,
+        "hash": "c5fd0e8603d3df743355b546121e6fe0f4ef8ff455c5a85c1681fd3ae520e153"
+      },
+      {
+        "name": "PP-OCRv6_det_small.onnx",
+        "length": 9929594,
+        "hash": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f"
+      },
+      {
+        "name": "PP-OCRv6_rec_small.onnx",
+        "length": 21234383,
+        "hash": "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884"
+      },
+      {
+        "name": "SHA256SUMS.txt",
+        "length": 448,
+        "hash": "5be1de0a00f6d4865ba967813609ac55c37581b458c6e53531cf3a95bddf0585"
+      },
+      {
+        "name": "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+        "length": 585532,
+        "hash": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c"
+      }
+    ]
+  }
+}

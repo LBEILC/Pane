@@ -83,7 +83,7 @@ public sealed partial class ScreenshotOverlay : UserControl
         Root.PointerPressed += OnPressed;
         Root.PointerMoved += OnMoved;
         Root.PointerReleased += OnReleased;
-        Root.PointerCaptureLost += (_, _) => { if (drag != DragKind.None) EndDrag(); };
+        Root.PointerCaptureLost += (_, _) => { middleDown = null; if (drag != DragKind.None) EndDrag(); };
         Root.PointerExited += (_, _) => { hovering = false; Magnifier.Visibility = Visibility.Collapsed; };
         Root.PointerEntered += (_, _) => hovering = true;
         Root.DoubleTapped += OnDoubleTapped;
@@ -186,6 +186,7 @@ public sealed partial class ScreenshotOverlay : UserControl
         Focus(FocusState.Programmatic);
         if (SizeMenu.Visibility == Visibility.Visible) { HideSizeMenu(); e.Handled = true; return; }
         if (point.Properties.IsRightButtonPressed) { e.Handled = true; RightClick(); return; }
+        if (point.Properties.IsMiddleButtonPressed) { e.Handled = true; MiddlePressed(e, point); return; }
         if (!point.Properties.IsLeftButtonPressed) return;
         if (EditingText) { CommitText(); e.Handled = true; return; }
         downDip = point.Position;
@@ -298,6 +299,7 @@ public sealed partial class ScreenshotOverlay : UserControl
 
     void OnReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (middleDown is { } at) { MiddleReleased(e, at); return; }
         if (drag == DragKind.None) return;
         Root.ReleasePointerCapture(e.Pointer);
         EndDrag();
@@ -342,12 +344,42 @@ public sealed partial class ScreenshotOverlay : UserControl
         var (px, py) = ToPhysical(p);
         e.Handled = true;
         if (MarkAt(px, py) is { Kind: MarkTool.Text } text && IsOwner) { EditText(text, false); return; }
-        // 双击吸到的窗口 / 选区：直接复制（选了工具时双击是在画）；录屏模式 = 开始录制
+        // 双击吸到的窗口 / 选区：直接复制（选了工具时双击是在画）；录屏模式 = 开始录制；延时模式 = 开始倒计时（任务 194）
         if (Session.Selection is { } sel && Session.Owner == this && Session.Tool == MarkTool.None && sel.Contains((int)px, (int)py))
         {
             if (Session.RecordMode) Session.StartRecord();
+            else if (Session.DelayMode) Session.StartDelay();
             else Session.Copy();
         }
+    }
+
+    // 选区内中键贴图（195，PANE-51）：按下记住位置，松开时 4 DIP 内算点击。
+    // 有选区：在选区内点击 = 贴图（带标注，正在输入文字先确认）；没选区：选中鼠标下吸附的那块并贴图。
+    // 左键拖动中、录屏模式、设置关掉时不响应。鼠标钩子在截图层上整次放行中键，这里是唯一的处理者。
+    Point? middleDown;
+
+    void MiddlePressed(PointerRoutedEventArgs e, PointerPoint point)
+    {
+        middleDown = null;
+        if (drag != DragKind.None || Session.RecordMode || !Session.App.Store.Current.Screenshot.SelectionMiddlePin) return;
+        if (Root.CapturePointer(e.Pointer)) middleDown = point.Position;
+    }
+
+    void MiddleReleased(PointerRoutedEventArgs e, Point at)
+    {
+        middleDown = null;
+        e.Handled = true;
+        var position = e.GetCurrentPoint(Root).Position;
+        Root.ReleasePointerCapture(e.Pointer);
+        if (Session.Finishing || Math.Abs(position.X - at.X) >= 4 || Math.Abs(position.Y - at.Y) >= 4) return;
+        var (px, py) = ToPhysical(position);
+        if (Session.Selection is { } sel)
+        {
+            if (!IsOwner || !sel.Contains((int)px, (int)py)) return;
+            if (EditingText) CommitText();
+            Session.Pin();
+        }
+        else if (SelectSnap()) Session.Pin();
     }
 
     void RightClick()

@@ -13,7 +13,7 @@
 #include "ReadSnapshot.h"
 #define API extern "C" __declspec(dllexport)
 namespace {
-struct Event {int kind,x,y,value; intptr_t window; uint32_t pid,dpi;};
+struct Event {int kind;union{int x,mouseGeneration;};union{int y,mouseRevision;};int value; intptr_t window; uint32_t pid,dpi;};
 std::atomic<uint64_t> version=0;
 // 后台缓存用原子字段；首次按下另用完整配置同步确认，不等待服务线程。
 std::atomic<intptr_t> pw=0;std::atomic<DWORD> pp=0;
@@ -95,6 +95,44 @@ void repairHook(int reason){
 std::atomic<uint64_t> count=0,total=0,maximum=0;
 Event ring[8192];uint64_t ringEpoch[8192]{};std::atomic<unsigned> head=0,tail=0;
 pane::Capture capture;Event context{};LARGE_INTEGER frequency{};
+pane::ShortPress shortPress;
+std::atomic<bool> mouseOwned=false;
+std::atomic<int> desiredMouseGeneration=0;
+std::atomic<intptr_t> recordingWindow=0;
+uint64_t pressRevision=0;
+int passingButtons=0;
+// 仅在接管短按期间观察修饰键按下，避免极短的按下/松开落在两帧之间。
+HHOOK modifierWatch=nullptr;
+bool modifierKey(DWORD vk){
+ return vk==VK_SHIFT||vk==VK_CONTROL||vk==VK_MENU||vk==VK_LWIN||vk==VK_RWIN||
+  (vk>=VK_LSHIFT&&vk<=VK_RMENU);
+}
+LRESULT CALLBACK modifierEvent(int code,WPARAM msg,LPARAM data){
+ if(code==HC_ACTION&&(msg==WM_KEYDOWN||msg==WM_SYSKEYDOWN)){
+  auto key=reinterpret_cast<KBDLLHOOKSTRUCT*>(data);
+  if(!(key->flags&LLKHF_INJECTED)&&modifierKey(key->vkCode))shortPress.cancelled=true;
+ }
+ return CallNextHookEx(nullptr,code,msg,data);
+}
+bool startModifierWatch(){
+ modifierWatch=SetWindowsHookExW(WH_KEYBOARD_LL,modifierEvent,hookModule,0);
+ return modifierWatch!=nullptr;
+}
+void stopModifierWatch(){
+ if(modifierWatch){UnhookWindowsHookEx(modifierWatch);modifierWatch=nullptr;}
+}
+void endShortPress(){
+ stopModifierWatch();shortPress={};mouseOwned=false;
+}
+bool modifiersDown(){
+ for(int key:{VK_SHIFT,VK_CONTROL,VK_MENU,VK_LWIN,VK_RWIN})if(GetAsyncKeyState(key)&0x8000)return true;
+ return false;
+}
+bool otherButtonDown(int button){
+ for(auto [mask,vk]:{std::pair{16,VK_LBUTTON},{1,VK_RBUTTON},{2,VK_MBUTTON},{4,VK_XBUTTON1},{8,VK_XBUTTON2}})
+  if(mask!=button&&(GetAsyncKeyState(vk)&0x8000))return true;
+ return false;
+}
 void invalidatePolicy(){policyRevision.fetch_add(1);if(!policyPending.exchange(true))if(auto wake=wakeEvent.load())SetEvent(wake);}
 void CALLBACK windowEvent(HWINEVENTHOOK,DWORD event,HWND window,LONG object,LONG child,DWORD,DWORD){
  if(observe||!running)return;
@@ -110,12 +148,13 @@ void emit(Event e){unsigned h=head.load(),t=tail.load(std::memory_order_acquire)
 void result(pane::Decision d,int x,int y){if(d.signal==pane::Replay&&!safety.allow(GetTickCount64(),false)){tripSafety(3);return;}if(d.signal!=pane::None){auto e=context;e.kind=d.signal;e.x=d.signal==pane::Replay?capture.sx:x;e.y=d.signal==pane::Replay?capture.sy:y;e.value=d.value;for(int n=0;n<d.repeats;n++)emit(e);}}
 // 只在捕获期间检查长按与静止超时；空闲线程阻塞在消息队列上。
 void updateTimer(){
- if(capture.active&&!captureTimer)captureTimer=SetTimer(nullptr,0,10,nullptr);
- else if(!capture.active&&captureTimer){KillTimer(nullptr,captureTimer);captureTimer=0;}
+ bool needsTimer=capture.active||(shortPress.button&&!shortPress.cancelled);
+ if(needsTimer&&!captureTimer)captureTimer=SetTimer(nullptr,0,10,nullptr);
+ else if(!needsTimer&&captureTimer){KillTimer(nullptr,captureTimer);captureTimer=0;}
 }
 void tripSafety(int reason){
  if(bypass.exchange(true))return;
- safetyEpoch++;safety.tripped=true;capture={};
+ safetyEpoch++;safety.tripped=true;capture={};shortPress.cancelled=true;stopModifierWatch();
  if(captureTimer){KillTimer(nullptr,captureTimer);captureTimer=0;}
  Event cancelEvent{};cancelEvent.kind=pane::Cancel;emit(cancelEvent);
  Event diagnostic{};diagnostic.kind=8;diagnostic.value=reason;emit(diagnostic);
@@ -124,15 +163,30 @@ void cancel(){if(cancelCapture.exchange(false)&&capture.active){capture.cancelle
 void dispatch(const MSG& msg){
  if(msg.message==CancelMessage)cancel();
  if(msg.message==RepairMessage)repairHook(2);
- if(msg.message==WM_TIMER&&captureTimer&&msg.wParam==captureTimer&&!observe){cancel();pane::Input i{};i.kind=pane::Tick;i.time=GetTickCount64();result(capture.feed(i),capture.sx,capture.sy);updateTimer();}
+ if(msg.message==WM_TIMER&&captureTimer&&msg.wParam==captureTimer&&!observe){
+  cancel();pane::Input i{};i.kind=pane::Tick;i.time=GetTickCount64();
+  if(shortPress.button){
+   POINT pt{};auto policy=pressPolicy.read();
+   if(!GetCursorPos(&pt))shortPress.cancelled=true;
+   else {auto target=policyGeometry(pt);i.x=pt.x;i.y=pt.y;
+    shortPress.observe(i,reinterpret_cast<intptr_t>(target.window),target.pid,policy?policy->revision:0,
+     shortPress.generation!=desiredMouseGeneration.load()||modifiersDown());}
+   if(shortPress.cancelled)stopModifierWatch();
+  }else result(capture.feed(i),capture.sx,capture.sy);
+  updateTimer();
+ }
 }
 LRESULT CALLBACK hook(int code,WPARAM m,LPARAM data){
  // 自身输入在状态机、健康记录和慢回调检测之前直接放行。
- if(code>=0&&(pane::simulatingInput.load()||pane::ownInput(reinterpret_cast<MSLLHOOKSTRUCT*>(data)->dwExtraInfo)))return CallNextHookEx(nullptr,code,m,data);
+ if(code>=0){
+  auto input=reinterpret_cast<MSLLHOOKSTRUCT*>(data);
+  if(pane::ownInput(input->dwExtraInfo)||(pane::simulatingInput.load()&&(!shortPress.button||(input->flags&LLMHF_INJECTED))))
+   return CallNextHookEx(nullptr,code,m,data);
+ }
  LARGE_INTEGER a{},b{};QueryPerformanceCounter(&a);bool swallow=false;
- if(code>=0&&!observe&&running){auto p=reinterpret_cast<MSLLHOOKSTRUCT*>(data);pane::Input i{};i.x=p->pt.x;i.y=p->pt.y;i.time=GetTickCount64();i.tag=p->dwExtraInfo;i.injected=(p->flags&LLMHF_INJECTED)!=0;
+ auto handleInput=[&]()->bool{auto p=reinterpret_cast<MSLLHOOKSTRUCT*>(data);pane::Input i{};i.x=p->pt.x;i.y=p->pt.y;i.time=GetTickCount64();i.tag=p->dwExtraInfo;i.injected=(p->flags&LLMHF_INJECTED)!=0;
  bool valid=true;
- switch(m){case WM_MOUSEMOVE:i.kind=pane::Move;break;case WM_MOUSEWHEEL:i.kind=pane::Wheel;i.wheel=static_cast<short>(HIWORD(p->mouseData));break;
+ switch(m){case WM_MOUSEMOVE:i.kind=pane::Move;break;case WM_MOUSEHWHEEL:case WM_MOUSEWHEEL:i.kind=pane::Wheel;i.wheel=static_cast<short>(HIWORD(p->mouseData));break;
  case WM_RBUTTONDOWN:case WM_RBUTTONUP:i.button=1;i.kind=m==WM_RBUTTONDOWN?pane::Down:pane::Up;break;
  case WM_MBUTTONDOWN:case WM_MBUTTONUP:i.button=2;i.kind=m==WM_MBUTTONDOWN?pane::Down:pane::Up;break;
  case WM_XBUTTONDOWN:case WM_XBUTTONUP:i.button=HIWORD(p->mouseData)==1?4:8;i.kind=m==WM_XBUTTONDOWN?pane::Down:pane::Up;break;
@@ -140,7 +194,26 @@ LRESULT CALLBACK hook(int code,WPARAM m,LPARAM data){
  if(valid){
  if(i.kind==pane::Down)pane::mouseDownSerial.fetch_add(1);
  if(!i.injected&&i.kind==pane::Down&&safety.physicalDown()){bypass=false;}
- if(safety.tripped)return CallNextHookEx(nullptr,code,m,data);
+ if(safety.tripped&&!shortPress.button)return false;
+ // 配对释放先于下一次捕获。混按期间出现的其他按键保持透传。
+ if(i.kind==pane::Up&&(passingButtons&i.button)){
+  passingButtons&=~i.button;return false;
+ }
+ if(shortPress.button){
+  if(!shortPress.cancelled){
+   auto policy=pressPolicy.read();auto target=policyGeometry(p->pt);
+   shortPress.observe(i,reinterpret_cast<intptr_t>(target.window),target.pid,policy?policy->revision:0,
+   modifiersDown()||shortPress.generation!=desiredMouseGeneration.load());
+  }
+  if(i.kind==pane::Up&&i.button==shortPress.button){
+   if(!shortPress.cancelled){Event action{};action.kind=9;action.value=i.button;action.mouseGeneration=shortPress.generation;action.mouseRevision=static_cast<int>(shortPress.revision);emit(action);}
+   endShortPress();updateTimer();return true;
+  }
+  if(shortPress.cancelled){stopModifierWatch();updateTimer();}
+  if(i.kind==pane::Down&&i.button!=shortPress.button)passingButtons|=i.button;
+  return false;
+ }
+ if(m==WM_MOUSEHWHEEL)return false;
  bool deny=false;if(!capture.active){auto v=version.load(std::memory_order_acquire);auto w=pw.load();auto pid=pp.load();auto dpi=pdpi.load();auto x=px.load(),y=py.load();
  bool moved=abs(i.x-x)>8||abs(i.y-y)>8;
  if(moved&&!policyPending.load())invalidatePolicy();
@@ -155,19 +228,41 @@ LRESULT CALLBACK hook(int code,WPARAM m,LPARAM data){
   if(auto settings=pressPolicy.read()){
    auto current=policyGeometry(p->pt);
    auto identity=cachedIdentity(current,!settings->rules.empty());
+   if(requestedPid.load())invalidatePolicy();
    auto decision=decidePress(*settings,current,identity);
+   auto window=reinterpret_cast<intptr_t>(current.window);
+   auto recording=recordingWindow.load();
+   if((i.button==2&&settings->overlayMiddle&&isOwnScreenshotOverlay(current,identity))||
+      (window && (window==recording || window==settings->mouseRecordingWindow))){
+    passingButtons|=i.button;
+    return false;
+   }
+   if((settings->mouseMask&i.button)!=0){
+    if((decision.mouseMask&i.button)&&!passingButtons&&!capture.blockedUps&&
+       !modifiersDown()&&!otherButtonDown(i.button)&&settings->mouseGeneration==desiredMouseGeneration.load()){
+     mouseOwned=true;
+     if(settings->mouseGeneration==desiredMouseGeneration.load()&&startModifierWatch()){
+      shortPress={i.button,i.x,i.y,settings->mouseGeneration,window,current.pid,cachedDpi(p->pt),
+       GetDoubleClickTime(),i.time,settings->revision,false};updateTimer();return true;
+     }
+     mouseOwned=false;
+    }
+    passingButtons|=i.button;
+    return false;
+   }
    capture.enabled=decision.enabled;capture.superButton=decision.superButton;
    capture.timeout=settings->timeout;capture.hold=settings->hold;
    capture.dpi=cachedDpi(p->pt);
    // TODO(design): 未确认权限的冷缓存先放行，避免吞掉无法补发的点击；新进程首个手势可能不启动。
    deny=!current.window||settings->paused||identity.higherIntegrity||!identity.integrityKnown;
-   if(requestedPid.load())invalidatePolicy();
    context={0,i.x,i.y,0,reinterpret_cast<intptr_t>(current.window),current.pid,static_cast<uint32_t>(capture.dpi)};
   }
  }
  }
- cancel();auto d=capture.feed(i,deny);swallow=d.swallow;result(d,i.x,i.y);if(safety.tripped)swallow=false;updateTimer();}
- }
+ cancel();auto d=capture.feed(i,deny);result(d,i.x,i.y);updateTimer();return d.swallow&&!safety.tripped;}
+ return false;
+ };
+ if(code>=0&&!observe&&running)swallow=handleInput();
  QueryPerformanceCounter(&b);auto elapsed=static_cast<uint64_t>(b.QuadPart-a.QuadPart);count++;total+=elapsed;auto old=maximum.load();while(old<elapsed&&!maximum.compare_exchange_weak(old,elapsed)){}
  if(HookHealth::slow(elapsed,frequency.QuadPart))PostThreadMessageW(threadId,RepairMessage,0,0);
  return swallow?1:CallNextHookEx(nullptr,code,m,data);
@@ -182,7 +277,22 @@ API void PanePressPolicyBegin(int enabled,int timeout,int fullscreen,int paused,
 API void PanePressPolicyRule(const wchar_t* path,const wchar_t* windowClass,int disabled,int super){
  if(preparingPressPolicy)preparingPressPolicy->rules.push_back({normalizeProgramPath(path?path:L""),windowClass?windowClass:L"",windowClass!=nullptr,disabled!=0,super!=0});
 }
+API void PaneMouseFence(int generation,intptr_t settingsWindow){
+ recordingWindow=settingsWindow;desiredMouseGeneration=generation;
+}
+API int PaneMouseCurrent(int generation,int revision){
+ auto policy=pressPolicy.read();return running&&!bypass&&policy&&desiredMouseGeneration==generation&&
+  policy->mouseGeneration==generation&&static_cast<int>(policy->revision)==revision;
+}
+API int PaneMouseOwned(){return mouseOwned.load()?1:0;}
+API void PanePressMouse(int mask,int generation,intptr_t settingsWindow=0){
+ if(preparingPressPolicy){preparingPressPolicy->mouseMask=mask;preparingPressPolicy->mouseGeneration=generation;preparingPressPolicy->mouseRecordingWindow=settingsWindow;}
+}
+API void PanePressOverlayMiddle(int on){
+ if(preparingPressPolicy)preparingPressPolicy->overlayMiddle=on!=0;
+}
 API void PanePressPolicyCommit(){
+ if(preparingPressPolicy)preparingPressPolicy->revision=++pressRevision;
  if(preparingPressPolicy)pressPolicy.publish(std::move(preparingPressPolicy));
 }
 API void PanePolicy(intptr_t window,uint32_t pid,int x,int y,int dpi,int blocked,int enabled,int timeout){
@@ -216,10 +326,11 @@ API int PaneStart(int observeOnly){if(running.exchange(true))return 0;observe=ob
  SetThreadDescription(GetCurrentThread(),L"Pane 鼠标钩子");
  if(!SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_HIGHEST))error=GetLastError();
  installedHook=SetWindowsHookExW(WH_MOUSE_LL,hook,hookModule,0);if(!installedHook)error=GetLastError();
- safety={};bypass=false;reinstallCount=0;captureTimer=0;cancelCapture=false;
+ endShortPress();passingButtons=0;safety={};bypass=false;reinstallCount=0;captureTimer=0;cancelCapture=false;
  if(!observe){windowEvents=SetWinEventHook(EVENT_OBJECT_CREATE,EVENT_OBJECT_LOCATIONCHANGE,nullptr,windowEvent,0,0,WINEVENT_OUTOFCONTEXT);foregroundEvents=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,windowEvent,0,0,WINEVENT_OUTOFCONTEXT);if(!windowEvents||!foregroundEvents)error=GetLastError()?GetLastError():ERROR_INVALID_HOOK_HANDLE;invalidatePolicy();}
  ready=true;
  while(running&&GetMessageW(&msg,nullptr,0,0)>0){if(!running)break;dispatch(msg);TranslateMessage(&msg);DispatchMessageW(&msg);}
+ endShortPress();passingButtons=0;
  if(windowEvents){UnhookWinEvent(windowEvents);windowEvents=nullptr;}if(foregroundEvents){UnhookWinEvent(foregroundEvents);foregroundEvents=nullptr;}
  if(captureTimer){KillTimer(nullptr,captureTimer);captureTimer=0;} unhook=installedHook?UnhookWindowsHookEx(installedHook):1;installedHook=nullptr;});
  while(!ready)Sleep(1);return error==0;

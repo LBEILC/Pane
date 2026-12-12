@@ -33,7 +33,7 @@ public sealed partial class TimerView : UserControl, ISecondaryView, IDisposable
         actionSeg.Changed += (_, v) => { action = v switch { "restart" => PowerAction.Restart, "sleep" => PowerAction.Sleep, _ => PowerAction.Shutdown }; Refresh(); };
         ActionHost.Child = actionSeg;
         modeSeg = new PaneSegmented([("after", Strings.Timer_After), ("at", Strings.Timer_At)], "after", SmallStrongProto, SmallProto, FillProto.Background, FillProto.BorderBrush);
-        modeSeg.Changed += (_, v) => { atMode = v == "at"; Refresh(); };
+        modeSeg.Changed += (_, v) => { atMode = v == "at"; Refresh(); FadeMode(); };
         ModeHost.Child = modeSeg;
         MinutesBox.Text = "30";
         TimeBox.Text = DefaultTime();
@@ -85,6 +85,36 @@ public sealed partial class TimerView : UserControl, ISecondaryView, IDisposable
         return (at, null);
     }
 
+    // 「多久以后 / 指定时刻」一换，这一行的控件由另一组顶替（PANE-62，原来一帧换掉）：两组叠在同一格、一样高，不用过渡高度；
+    // 旧的一组 0.4 倍时长淡出，新的一组 0.08 倍时长后淡入（0.6 倍时长），曲线 --ease-smooth，同设置页的内容切换；
+    // 再切一次就从头交接（不叠残影），动效关闭直接换。播的时候每秒的刷新不动两组的显隐
+    Microsoft.UI.Xaml.Media.Animation.Storyboard? modeFade;
+
+    void FadeMode()
+    {
+        var (show, hide) = atMode ? (AtRow, AfterRow) : (AfterRow, AtRow);
+        var running = modeFade;
+        modeFade = null;
+        running?.Stop();
+        show.Visibility = Visibility.Visible; show.IsHitTestVisible = true; show.Opacity = 1;
+        hide.Visibility = Visibility.Collapsed; hide.IsHitTestVisible = true; hide.Opacity = 1;
+        double ms = GlassParameters.Token("PaneDurNormal") * ((App)Application.Current).Glass.Current.MotionSpeed;
+        if (ms < 1) return;
+        hide.Visibility = Visibility.Visible; hide.IsHitTestVisible = false;
+        var board = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+        board.Children.Add(SettingsView.Ease(hide, "Opacity", 1, 0, ms * 0.4, false));
+        board.Children.Add(SettingsView.Ease(show, "Opacity", 0.01, 1, ms * 0.6, false, ms * 0.08));
+        board.Completed += (_, _) =>
+        {
+            if (!ReferenceEquals(modeFade, board)) return;
+            modeFade = null;
+            board.Stop();
+            hide.Visibility = Visibility.Collapsed; hide.IsHitTestVisible = true;
+        };
+        modeFade = board;
+        board.Begin();
+    }
+
     void Refresh()
     {
         var current = timer.Current;
@@ -94,8 +124,11 @@ public sealed partial class TimerView : UserControl, ISecondaryView, IDisposable
             LeftText.Text = PowerTimerText.Countdown(current.At - DateTimeOffset.Now);
             AtText.Text = PowerTimerText.State(current);
         }
-        AfterRow.Visibility = atMode ? Visibility.Collapsed : Visibility.Visible;
-        AtRow.Visibility = atMode ? Visibility.Visible : Visibility.Collapsed;
+        if (modeFade is null)
+        {
+            AfterRow.Visibility = atMode ? Visibility.Collapsed : Visibility.Visible;
+            AtRow.Visibility = atMode ? Visibility.Visible : Visibility.Collapsed;
+        }
         var (at, error) = Target();
         TomorrowText.Text = atMode && at is { } a && a.ToLocalTime().Date != DateTime.Today ? Strings.Timer_Tomorrow : "";
         WarnDot.Visibility = error is null ? Visibility.Collapsed : Visibility.Visible;

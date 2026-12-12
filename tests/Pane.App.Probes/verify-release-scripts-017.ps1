@@ -1,13 +1,14 @@
 ﻿$ErrorActionPreference='Stop'
 $repo=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . "$repo/scripts/release-common.ps1"
-$testRoot=Join-Path ([IO.Path]::GetTempPath()) ('Pane-017-'+[Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $testRoot|Out-Null
-$installRoot=Join-Path $testRoot 'installation'
-$fakeDev=Join-Path $testRoot 'fake-dev'
-$checks=0
+. "$repo/scripts/remove-tree.ps1"
+$script:checks=0
 function Check([bool]$Condition,[string]$Name){if(!$Condition){throw "验证失败：$Name"};$script:checks++;Write-Host "通过：$Name"}
-try {
+# 构建卸载助手也会写入 SDK 临时文件；整个脚本与其子进程共用本轮目录。
+Invoke-PaneTemporaryScope 'Pane-017-' {
+    $testRoot=$env:TEMP
+    $installRoot=Join-Path $testRoot 'installation'
+    $fakeDev=Join-Path $testRoot 'fake-dev'
     $startupExe=[IO.Path]::GetFullPath((Join-Path $installRoot 'app/Pane.App.exe'))
     Check (Test-PaneStartupCommand ('"'+$startupExe+'" --autostart') "$installRoot/app/Pane.App.exe") '卸载识别当前路径和不同分隔符'
     Check (!(Test-PaneStartupCommand '"C:\Other\Pane.App.exe" --autostart' $startupExe)) '卸载保留其他安装的启动项'
@@ -53,4 +54,4 @@ try {
     & "$repo/scripts/uninstall.ps1" -Root $installRoot -Isolated -RemoveData
     Check (!(Test-Path $installRoot)) '显式 RemoveData 删除测试数据'
     Write-Host "PASS release-script assertions=$checks; registryWrites=0; realDataWrites=0"
-}finally {Remove-PaneTree $testRoot ([IO.Path]::GetTempPath().TrimEnd('\'))}
+}

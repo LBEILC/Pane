@@ -19,13 +19,16 @@ internal static partial class Program
         internal Dictionary<string, byte[]> Files = new() { [Full] = [1, 2, 3, 4] };
         internal DateTimeOffset Available = DateTimeOffset.UtcNow;
         internal string? Notes;
-        internal bool Offline, Conflict;
+        internal bool Offline, Conflict, ExpectPack;
         internal List<(string Name, long Offset)> Transfers = [];
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Check(request.Headers.Authorization?.Parameter == "test-session" && request.Headers.GetValues("X-Pane-Client").Single() == "pane/0.1.99", "账号会话与客户端版本");
             string path = request.RequestUri!.AbsolutePath;
+            bool pack = request.Headers.TryGetValues("X-Pane-Use-Pack", out var values) && values.SequenceEqual(["1"]);
+            Check(pack == (ExpectPack && path.StartsWith("/api/v1/releases/0.1.100/files/")), "仅手动下载文件可使用流量包");
             if (Offline) throw new HttpRequestException();
+            if (AiManagementReply(path) is {} management) return Task.FromResult(management);
             if (path == "/api/v1/me") return Task.FromResult(Json(Profile));
             if (path == "/api/v1/releases/latest/files")
             {
@@ -93,7 +96,7 @@ internal static partial class Program
             var expected = reference.Latest!;
             Check(expected.Details?.Items.Select(item => item.Kind).SequenceEqual(
                 [ReleaseNoteKind.New, ReleaseNoteKind.Improved, ReleaseNoteKind.Fixed]) == true, "GitHub 正文三组");
-            foreach (var scenario in new[] { "patch", "broken", "low_quota", "subscription_required", "signed_out", "network", "409", "range", "manual", "automatic", "mirror" })
+            foreach (var scenario in new[] { "patch", "broken", "low_quota", "manual_pack", "subscription_required", "signed_out", "network", "409", "range", "manual", "automatic", "mirror" })
             {
                 string dir = Path.Combine(root, scenario), baseline = Path.Combine(dir, "installed");
                 var handler = new ReleaseHandler();
@@ -102,7 +105,9 @@ internal static partial class Program
                 var sub = handler.Profile["subscription"]!;
                 sub["status"] = scenario == "subscription_required" ? "expired" : "active";
                 sub["expires_at"] = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
-                sub["quota"] = new JsonObject { ["limit_bytes"] = 100, ["used_bytes"] = scenario == "low_quota" ? 81 : 80, ["resets_at"] = 100 };
+                sub["quota"] = new JsonObject { ["limit_bytes"] = 100, ["used_bytes"] = scenario is "low_quota" or "manual_pack" ? 81 : 80, ["resets_at"] = 100 };
+                if (scenario == "manual_pack") sub["traffic"] = new JsonObject { ["remaining_bytes"] = 10000,
+                    ["reserved_bytes"] = 0, ["next_expiry"] = null, ["next_expiry_bytes"] = 0, ["batches"] = new JsonArray() };
                 if (scenario != "signed_out")
                 {
                     var session = new JsonObject { ["token"] = "test-session", ["me"] = handler.Profile.DeepClone() };
@@ -164,7 +169,7 @@ internal static partial class Program
                         using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                         while (service.State != UpdateState.Ready) await Task.Delay(30, wait.Token);
                     }
-                    else await service.DownloadAsync(default);
+                    else { handler.ExpectPack = true; await service.DownloadAsync(default); }
                     string? reason = scenario switch { "low_quota" or "409" => "low_quota", "signed_out" or "subscription_required" or "network" => scenario, _ => null };
                     Check(service.State == UpdateState.Ready && service.CloudFallback == (reason != null) && service.CloudFallbackReason == reason, scenario + " 下载和原因");
                     Check((github.Requests > requests) == (reason != null) && !github.Credentials, scenario + " GitHub 请求边界");
@@ -184,6 +189,6 @@ internal static partial class Program
             }
             Console.WriteLine($"PASS cloud updates assertions={checks}");
         }
-        finally { SetupFiles.Delete(root); }
+        finally { TestTemp.Delete(root, "Pane-116-"); }
     }
 }

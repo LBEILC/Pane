@@ -8,7 +8,7 @@ internal static class FailureFixture
 {
     public static async Task<int> Run(string package, string payload, string evidence)
     {
-        int checks = 0; var rows = new List<string>(); var children = new List<Process>(); var temporaries = new HashSet<string>();
+        int checks = 0; var rows = new List<string>(); var children = new List<Process>();
         string root = Path.Combine(Path.GetTempPath(), "Pane-018-061-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         string At(string name) => Path.Combine(root, name);
@@ -43,14 +43,14 @@ internal static class FailureFixture
         string NewTemporary()
         {
             string path = Path.Combine(Path.GetTempPath(), "Pane-Setup-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(path); File.WriteAllText(path + ".lease", root); temporaries.Add(path); return path;
+            Directory.CreateDirectory(path); File.WriteAllText(path + ".lease", root); return path;
         }
         try
         {
             File.WriteAllText(At("ai-tools.test"), "test");
             File.WriteAllText(At("scan.test"), "test"); File.WriteAllText(At("crash-once.test"), "test");
             var wrapper = Start(package, "--self-test-root", root);
-            string extracted = await WaitFile(At("extracted.txt")); temporaries.Add(extracted);
+            string extracted = await WaitFile(At("extracted.txt"));
             var locks = new List<FileStream>();
             try
             {
@@ -74,7 +74,7 @@ internal static class FailureFixture
 
             File.WriteAllText(At("cleanup-hold.test"), "test");
             var cleanupWrapper = Start(package, "--self-test-root", root);
-            string cleanupApp = (await WaitFile(At("worker-completed.txt"))).TrimEnd('\\'); temporaries.Add(cleanupApp);
+            string cleanupApp = (await WaitFile(At("worker-completed.txt"))).TrimEnd('\\');
             using (var hold = new FileStream(Path.Combine(cleanupApp, "resources.pri"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
                 File.WriteAllText(At("worker-release.test"), "release");
@@ -112,9 +112,9 @@ internal static class FailureFixture
                 await Wait(Start(Path.Combine(installed, "Uninstall Pane.exe"), "--self-test-root", root));
                 Check(!File.Exists(At("wrapper-error.txt")), "卸载助手的窗口等待预算覆盖残留清理退避");
             }
-            string[] helper = (await WaitFile(At("helper.txt"))).Split('\n');
-            temporaries.Add(helper[0].Trim());
-            try { var process = Process.GetProcessById(int.Parse(helper[1])); children.Add(process); await Wait(process); } catch (ArgumentException) { }
+            await WaitFile(At("helper.txt"));
+            using (var helper = Program.OpenFixtureHelper(At("helper.txt")))
+                if (helper != null) await Wait(helper);
             Check(!Directory.Exists(installed), "空格路径卸载完成");
 
             // 真正的对照实验：直接运行被锁的 payload，不走可读等待，不注入退出码。
@@ -164,15 +164,9 @@ internal static class FailureFixture
         {
             foreach (var child in children)
             { try { if (!child.HasExited) { child.Kill(true); await child.WaitForExitAsync(); } } catch (InvalidOperationException) { } child.Dispose(); }
-            foreach (string path in temporaries)
-            {
-                string full = Path.GetFullPath(path);
-                if (Path.GetDirectoryName(full) != Path.GetTempPath().TrimEnd('\\') || !(Path.GetFileName(full).StartsWith("Pane-Setup-") || Path.GetFileName(full).StartsWith("Pane-Cleanup-"))) throw new IOException("Unsafe temporary cleanup");
-                if (Directory.Exists(full)) Directory.Delete(full, true); else File.Delete(full);
-                File.Delete(full + ".lease");
-            }
-            if (!Path.GetFullPath(root).StartsWith(Path.GetTempPath()) || !Path.GetFileName(root).StartsWith("Pane-018-061-")) throw new IOException("Unsafe root");
-            Directory.Delete(root, true); File.WriteAllLines(evidence, rows);
+            using var helper = Program.OpenFixtureHelper(At("helper.txt"));
+            if (helper != null && !helper.HasExited) { helper.Kill(true); await helper.WaitForExitAsync(); }
+            File.WriteAllLines(evidence, rows);
         }
     }
     delegate bool WindowCallback(nint window, nint data);

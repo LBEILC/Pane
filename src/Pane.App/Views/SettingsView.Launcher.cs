@@ -24,15 +24,10 @@ public sealed partial class SettingsView
     FrameworkElement LauncherHotkeyRow(string label)
     {
         var s = app.Store.Current;
-        var conflict = app.HotkeyConflicts.FirstOrDefault(c => c.Target == "launcher");
-        var hotkey = Hotkey(s.Launcher.Hotkey, s.Clipboard.Hotkey, h => app.Store.Save(app.Store.Current with { Launcher = app.Store.Current.Launcher with { Hotkey = h } }), doubleTap: true);
-        // 替换了开始菜单又不保留热键：宿主不注册这组热键（ShellHotkeyBindings.LauncherHotkeyOn），照剪贴板「仅通过 Win+V」写明已停用；
-        // 框仍可改，打开「保留原来的呼出热键」后用新的。没注册就谈不上占用，不显示冲突
-        if (s.Launcher.StartKey && s.Launcher.StartOnly) return Row(label, Strings.Settings_Hotkeys_StartOnlyStatus, hotkey);
-        string? hotkeyDesc = conflict != null ? null : DevHotkey("launcher") ?? (s.Launcher.Hotkey.DoubleTap ? Strings.Settings_Hotkey_DoubleTapHint : null);
-        return conflict != null
-            ? Row(label, Strings.Settings_Hotkey_ConflictDescription, Status(false, ConflictText(conflict)), hotkey)
-            : Row(label, hotkeyDesc, hotkey);
+        bool startLauncher = s.Launcher.StartKey && (s.Launcher.StartTarget == StartTarget.Launcher || !ModuleGate.On(ModuleIds.AppLibrary));
+        string? description = startLauncher && s.Launcher.StartOnly ? Strings.Settings_Hotkeys_StartOnlyStatus
+            : DevHotkey("launcher") ?? (HotkeyPolicy.Effective(s, "launcher")?.DoubleTap == true ? Strings.Settings_Hotkey_DoubleTapHint : null);
+        return GlobalRow("launcher", label, description);
     }
 
     // 用启动器替换开始菜单（PANE-34，PR #97）：快捷键页和启动器「呼出」组共用，紧跟热键行。
@@ -41,9 +36,12 @@ public sealed partial class SettingsView
     List<FrameworkElement> StartKeyRows()
     {
         var l = app.Store.Current.Launcher;
+        // 任务 196：应用库启用时主开关叫「用 Pane 替换开始菜单」，打开后先选「Win 键打开」启动器 / 应用库；「保留原来的呼出热键」只在打开启动器时有
+        bool library = ModuleGate.On(ModuleIds.AppLibrary);
+        bool toLauncher = !library || l.StartTarget == StartTarget.Launcher;
         var rows = new List<FrameworkElement>
         {
-            Row(Strings.Settings_Hotkeys_StartKey, Strings.Settings_Hotkeys_StartKeyDescription,
+            Row(library ? Strings.Settings_Hotkeys_StartKeyPane : Strings.Settings_Hotkeys_StartKey, library ? Strings.Settings_Hotkeys_StartKeyPaneDescription : Strings.Settings_Hotkeys_StartKeyDescription,
                 Switch(l.StartKey, v =>
                 {
                     SaveLauncher(x => x with { StartKey = v });
@@ -53,8 +51,20 @@ public sealed partial class SettingsView
                 })),
         };
         if (l.StartKey)
-            rows.Add(Reveal("startonly", [Row(Strings.Settings_Hotkeys_StartOnly, Strings.Settings_Hotkeys_StartOnlyDescription,
-                Switch(!l.StartOnly, keep => { SaveLauncher(x => x with { StartOnly = !keep }); Later(); }))]));   // 上面热键行的说明跟着变
+        {
+            var sub = new List<FrameworkElement>();
+            if (library)
+                sub.Add(Row(Strings.Settings_Hotkeys_StartTarget, Strings.Settings_Hotkeys_StartTargetDescription,
+                    Seg([("launcher", Strings.Common_Launcher), ("app-library", Strings.Module_AppLibrary_Name)], toLauncher ? "launcher" : "app-library",
+                        v => { SaveLauncher(x => x with { StartTarget = v == "app-library" ? StartTarget.AppLibrary : StartTarget.Launcher }); Later(); }, swap: "start-target")));   // 下面「保留」一行和热键说明跟着变
+            // 「保留原来的呼出热键」只在打开启动器时有：切换容器 start-target 交接（PANE-62，原来一帧出现 / 消失）
+            var keepRows = new List<FrameworkElement>();
+            if (toLauncher)
+                keepRows.Add(Row(Strings.Settings_Hotkeys_StartOnly, Strings.Settings_Hotkeys_StartOnlyDescription,
+                    Switch(!l.StartOnly, keep => { SaveLauncher(x => x with { StartOnly = !keep }); Later(); })));   // 上面热键行的说明跟着变
+            if (library) sub.Add(Swap("start-target", keepRows)); else sub.AddRange(keepRows);
+            rows.Add(Reveal("startonly", sub));
+        }
         return rows;
     }
 
@@ -116,10 +126,13 @@ public sealed partial class SettingsView
             {
                 Row(Strings.Settings_Launcher_Capsule, Strings.Settings_Launcher_CapsuleDescription,
                     Seg([("logo", Strings.Settings_Launcher_CapsuleLogo), ("avatar", Strings.Settings_Launcher_CapsuleAvatar)], l.CapsuleAvatar ? "avatar" : "logo",
-                        v => { SaveLauncher(x => x with { CapsuleAvatar = v == "avatar" }); Later(); })),
+                        v => { SaveLauncher(x => x with { CapsuleAvatar = v == "avatar" }); Later(); }, swap: "capsule")),
             };
+            // 创始会员的金属环一行只在显示头像时有：切换容器 capsule 交接（PANE-62）
+            var ring = new List<FrameworkElement>();
             if (l.CapsuleAvatar && app.Account?.Profile?.Badges.Any(b => b.Id == "founder") == true)
-                capsule.Add(Row(Strings.Settings_Launcher_FounderRing, Strings.Settings_Launcher_FounderRingDescription, Switch(l.FounderRing, v => SaveLauncher(x => x with { FounderRing = v }))));
+                ring.Add(Row(Strings.Settings_Launcher_FounderRing, Strings.Settings_Launcher_FounderRingDescription, Switch(l.FounderRing, v => SaveLauncher(x => x with { FounderRing = v }))));
+            capsule.Add(Swap("capsule", ring));
             Group(null, capsule.ToArray());
         }
 
@@ -148,11 +161,9 @@ public sealed partial class SettingsView
 
         // 关键字直达（052，issue 11 / 12）：「关键字 空格 内容」直接翻译、问 AI、进文件窗口；AI 关着时只列搜文件
         var direct = new List<FrameworkElement>();
-        if (s.Ai.Enabled && app.Modules.IsActive(ModuleIds.Ai))
-        {
-            direct.Add(KeywordRow(Strings.Common_Translate, "translate", l.TranslateKeywords));
-            direct.Add(KeywordRow(Strings.Launcher_AskAi, "ask", l.AskKeywords));
-        }
+        // 翻译关键字看「翻译」能力，问 AI 看 AI（任务 196）
+        if (app.Modules.IsActive(ModuleIds.Translation)) direct.Add(KeywordRow(Strings.Common_Translate, "translate", l.TranslateKeywords));
+        if (s.Ai.Enabled && app.Modules.IsActive(ModuleIds.Ai)) direct.Add(KeywordRow(Strings.Launcher_AskAi, "ask", l.AskKeywords));
         direct.Add(KeywordRow(Strings.Launcher_SearchFiles, "files", l.FilesKeywords));
         if (ModuleGate.On(ModuleIds.Memo)) direct.Add(KeywordRow(Strings.Memo_SaveAs, "memo", l.MemoKeywords));   // 备忘录（123）：「bw 内容」直接存
         if (keywordError != null) direct.Add(Row(Strings.Common_NotSaved, null, Status(false, keywordError)));
@@ -238,9 +249,10 @@ public sealed partial class SettingsView
             });
             Enable(del, !def);
             tail.Add(del);
-            return ListRow("globe", label, e.UrlTemplate, true, tail.ToArray());
+            return Appear("engine:" + e.Keyword, ListRow("globe", label, e.UrlTemplate, true, tail.ToArray()));
         }).ToList();
-        engines.Add(addingEngine ? Reveal("engine", [EngineForm()]) : AddRow(Button(Strings.Settings_Launcher_AddEngine, "plus", () => { addingEngine = true; revealKey = "engine"; Render(); })));
+        FrameworkElement AddEngine() => AddRow(Button(Strings.Settings_Launcher_AddEngine, "plus", () => { addingEngine = true; revealKey = "engine"; Render(); }));
+        engines.Add(addingEngine ? Reveal("engine", [EngineForm()], AddEngine) : AddEngine());
         engines.Insert(0, Row(Strings.Settings_Launcher_WebSuggestions, Strings.Settings_Launcher_WebSuggestionsDescription,
             Switch(l.WebSuggestions, v => SaveLauncher(x => x with { WebSuggestions = v }))));
         // 记住网页搜索（issue 39）：关键字搜网页时记下搜过的词；「清空」删掉全部站点的记录，没有记录时变灰
@@ -419,8 +431,8 @@ public sealed partial class SettingsView
                 : null;
             if (problem != null) { error.Text = problem; return; }
             SaveLauncher(x => x with { SearchEngines = [.. x.SearchEngines, new SearchEngine(n, k, u)] });
-            addingEngine = false;
-            Render();
+            // 表单收回成「添加搜索引擎」那一行，新加的引擎接着在它上面长出来
+            Collapse("engine", () => { addingEngine = false; appearing.Add("engine:" + k); Render(); });
         });
         var cancel = Button(Strings.Common_Cancel, null, () => Collapse("engine", () => { addingEngine = false; Render(); }));
         var fields = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };

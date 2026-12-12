@@ -218,7 +218,7 @@ internal static class MirrorUpdateTests
             Check(logs.Length > 0 && logs.All(p => !File.ReadAllText(p).Contains(cdk) && !File.ReadAllText(p).Contains(host)), "所有日志无 CDK 或完整地址");
             Check(server.UserAgent && !server.Credentials, "请求无凭据且有 Pane User-Agent");
         }
-        finally { SetupFiles.Delete(root); }
+        finally { TestTemp.Delete(root, "Pane-mirror-tests-"); }
         Console.WriteLine($"PASS mirror update assertions={count}; server=127.0.0.1; externalRequests=0");
         return count;
     }

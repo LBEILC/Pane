@@ -40,6 +40,7 @@ try {
     Put 'README.md' '[guide](docs/guide.md)'
     Put 'src/example.txt' 'C:\Users\你\Pictures'
     New-Item -ItemType Directory -Force "$repo/scripts"|Out-Null
+    Copy-Item -LiteralPath "$source/scripts/remove-tree.ps1" -Destination "$repo/scripts/remove-tree.ps1"
     Copy-Item -LiteralPath "$source/scripts/export-public.ps1" -Destination "$repo/scripts/export-public.ps1"
     Copy-Item -LiteralPath "$source/scripts/forbidden-scan.ps1" -Destination "$repo/scripts/forbidden-scan.ps1"
     $initial=@('docs/internal.md','.gitignore','src/hello.txt','public/docs/guide.md','README.md','src/example.txt','scripts/export-public.ps1')

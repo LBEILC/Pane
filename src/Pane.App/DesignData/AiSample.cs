@@ -1,6 +1,8 @@
 using Pane.Localization;
 // 界面开发用的 AI 假服务：照原型 prototype/data.js 的 aiCanned，逐字吐出写好的结果。不联网。
 // 环境变量 PANE_DESIGN_AI=notconfigured / error 用来预览「未配置」「出错」两种卡片；PANE_DESIGN_AI_INSTANT=1 一次吐完（截图用）。
+// Pane 云 AI（PANE-35）：PANE_DESIGN_AI=points（点数已用完）/ keypoints（自定义接口里的 sk-pane- 额度用完）/ model（模型需要点数包）
+// 在请求时报 AiCloudException；cloudoff / cloudsignin 直接让 Status 变成 CloudUnavailable（停用了 Pane 云 / 没登录）。
 // 问题里带「公式」或「Markdown」时给一段含标题、公式、表格、引用、嵌套列表、代码块、链接的回答，看 Markdown 排版。
 using System.Runtime.CompilerServices;
 using Pane.Contracts;
@@ -9,7 +11,21 @@ namespace Pane.DesignData;
 
 public sealed class AiSample : IAiService
 {
-    public AiStatus Status => Environment.GetEnvironmentVariable("PANE_DESIGN_AI") == "notconfigured" ? AiStatus.NotConfigured : AiStatus.Ready;
+    static string? Design => Environment.GetEnvironmentVariable("PANE_DESIGN_AI");
+    public AiStatus Status => Design switch { "notconfigured" => AiStatus.NotConfigured, "cloudoff" or "cloudsignin" => AiStatus.CloudUnavailable, _ => AiStatus.Ready };
+    public AiCloudProblem? CloudProblem => Design switch { "cloudoff" => AiCloudProblem.CloudOff, "cloudsignin" => AiCloudProblem.SignInRequired, _ => null };
+    static void ThrowDesigned()
+    {
+        switch (Design)
+        {
+            case "error": throw new AiNetworkException("连不上 AI 服务，请检查网络后重试。");
+            case "points": throw new AiCloudException(AiCloudProblem.InsufficientPoints);
+            case "keypoints": throw new AiCloudException(AiCloudProblem.InsufficientPoints, cloud: false);
+            case "model": throw new AiCloudException(AiCloudProblem.ModelNotAllowed);
+            case "cloudoff": throw new AiCloudException(AiCloudProblem.CloudOff);
+            case "cloudsignin": throw new AiCloudException(AiCloudProblem.SignInRequired);
+        }
+    }
     public event EventHandler? StatusChanged { add { } remove { } }
     public string? CurrentModelName => Status == AiStatus.Ready ? "演示模型" : null;
 
@@ -31,8 +47,7 @@ public sealed class AiSample : IAiService
     {
         // 模拟首字等待；设计预览 PANE_DESIGN_AI_WAIT=毫秒 拉长，好看清等待状态（issue 12）
         await Task.Delay(int.TryParse(Environment.GetEnvironmentVariable("PANE_DESIGN_AI_WAIT"), out var wait) ? wait : 350, cancellationToken);
-        if (Environment.GetEnvironmentVariable("PANE_DESIGN_AI") == "error")
-            throw new AiNetworkException("连不上 AI 服务，请检查网络后重试。");
+        ThrowDesigned();
         var answer = request.ActionId switch
         {
             "translate" => Translations.GetValueOrDefault(request.Text)
@@ -80,8 +95,7 @@ public sealed class AiSample : IAiService
     public async IAsyncEnumerable<string> ChatAsync(IReadOnlyList<AiChatMessage> messages, string? modelId, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         await Task.Delay(320, cancellationToken);
-        if (Environment.GetEnvironmentVariable("PANE_DESIGN_AI") == "error")
-            throw new AiNetworkException("连不上 AI 服务，请检查网络后重试。");
+        ThrowDesigned();
         var q = messages.LastOrDefault(m => m.Role == AiChatRole.User)?.Text ?? "";
         string answer;
         // 识别图片（162）：演示图是原型 samples/ocr-notice.svg 那张群公告
@@ -108,4 +122,6 @@ public sealed class SelectionActionsSample : ISelectionActions
     public Task CopyAsync(string text, CancellationToken cancellationToken) => Task.CompletedTask;
     public Task ReplaceSelectionAsync(string text, nint window, CancellationToken cancellationToken) => Task.CompletedTask;
     public Task CopyFilesAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken) => Task.CompletedTask;   // PANE-31
+    public Task SendKeysAsync(IReadOnlyList<Settings.Hotkey> keys, nint window, CancellationToken cancellationToken) => Task.CompletedTask;   // 184：演示不发键
+    public Task OpenCustomAsync(Settings.SuperCustomAction action, SuperActionContext context, CancellationToken cancellationToken) => Task.CompletedTask;   // 184：演示不打开
 }

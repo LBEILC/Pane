@@ -12,12 +12,15 @@ public sealed partial class App
     async void PressAppHotkey(string id)
     {
         try {
-            if (screenshot?.Busy!=true && AppHotkeys?.State(id)==AppHotkeyState.Active && launcherSearch is {} search && search.FindHotkeyApp(id) is {} app)
-                await search.PressHotkeyAsync(app);
+            if (screenshot?.OverlayActive!=true && AppHotkeys?.State(id)==AppHotkeyState.Active && launcherSearch is {} search)
+            {
+                if (search.FindHotkeyApp(id) is {} app) await search.PressHotkeyAsync(app);
+                else if (search.FindCommand(id) is {} item) await OpenLibraryItem(item);
+            }
         } catch(Exception ex) { System.Diagnostics.Trace.WriteLine(ex); }
     }
     void AppIndexChanged(object? sender,EventArgs args) => queue.TryEnqueue(()=>{
-        if(ReferenceEquals(sender,launcherSearch)&&Store.Current.Launcher.AppHotkeys.Length>0)shell?.Apply(ModuleShellSettings());
+        if(ReferenceEquals(sender,launcherSearch)&&Store.Current.Launcher.AppHotkeys.Length>0){shell?.Apply(ModuleShellSettings());RefreshMouse();}
     });
     public IModuleCatalog Modules { get; private set; } = null!;
     readonly ClipboardBridge clipboardBridge = new();
@@ -29,7 +32,7 @@ public sealed partial class App
     {
         int folder = (folderJump as Pane.Services.FolderJumpService)?.DiagnosticBits ?? 0;
         var lines = Modules.Modules.Select(m => { var s = Modules.StateOf(m.Id); return $"module.{m.Id}={s.Status};enabled={s.Enabled};problem={s.Problem}"; });
-        return string.Join("\n", lines) + $"\nretiredViews={retiredModules.Count(x=>x.View.IsAlive)};retiredHosts={retiredModules.Count(x=>x.Host.IsAlive)};mousehook={(gestureService?.HookActive==true?1:0)};keyhook={(shell?.KeyboardHookActive==true?1:0)};folderhook={folder & 3};foldertimer={(folder & 4)!=0};folderkeys={folder >> 3};recognition={gestureService?.RecognitionEnabled==true};hotkeys={shell?.RegisteredCount??0};pause={gestureService?.RegisteredHotkeyCount??0};gestureHotkeys={gestureService?.DiagnosticHotkeys};clipboard={clipboardSource?.Registered==true};panels={string.Join(',',panels.Keys)};overlay={gestures!=null};secondary={string.Join(',',secondaries.Keys)};powerTimer={PowerTimer != null};powerTimers={(PowerTimer as Pane.Services.PowerTimerService)?.ArmedTimers ?? 0};powerListeners={shell?.PowerTimeListeners ?? 0};powerWakeups={(PowerTimer as Pane.Services.PowerTimerService)?.Wakeups ?? 0};index={launcherSearch?.ProcessIndex?.Outcome??"none"}\n" + (shell==null?"":string.Join("\n",shell.Diagnostics));
+        return string.Join("\n", lines) + $"\nretiredViews={retiredModules.Count(x=>x.View.IsAlive)};retiredHosts={retiredModules.Count(x=>x.Host.IsAlive)};mousehook={(gestureService?.HookActive==true?1:0)};keyhook={(shell?.KeyboardHookActive==true?1:0)};folderhook={folder & 3};foldertimer={(folder & 4)!=0};folderkeys={folder >> 3};recognition={gestureService?.RecognitionEnabled==true};hotkeys={shell?.RegisteredCount??0};pause={gestureService?.RegisteredHotkeyCount??0};gestureHotkeys={gestureService?.DiagnosticHotkeys};clipboard={clipboardSource?.Registered==true};panels={string.Join(',',panels.Keys)};overlay={gestures!=null};secondary={string.Join(',',secondaries.Keys)};translator={Translator != null};pinTranslation={string.Join(',',pinTargets.OfType<Views.Screenshot.ScreenshotPinView>().Select(p=>p.TranslateState))};powerTimer={PowerTimer != null};powerTimers={(PowerTimer as Pane.Services.PowerTimerService)?.ArmedTimers ?? 0};powerListeners={shell?.PowerTimeListeners ?? 0};powerWakeups={(PowerTimer as Pane.Services.PowerTimerService)?.Wakeups ?? 0};index={launcherSearch?.ProcessIndex?.Outcome??"none"}\n" + (shell==null?"":string.Join("\n",shell.Diagnostics));
     }
     bool moduleControlBusy;
     bool ModuleControls()
@@ -38,7 +41,8 @@ public sealed partial class App
         if(Take("module-status",out _)){File.WriteAllText(output+".module-status-result",ModuleDiagnostics());return true;}
         if(Take("module-open",out var owner))
         {
-            if(owner.Trim()==ModuleIds.Ai){ShowTranslate(null);ShowChat(null,null);}
+            if(owner.Trim()==ModuleIds.Ai)ShowChat(null,null);
+            else if(owner.Trim()==ModuleIds.Translation)ShowTranslate(null);
             else if(owner.Trim()==ModuleIds.Rename)ShowRename([],0);
             else if(owner.Trim()==ModuleIds.Launcher)ShowFiles("Pane055-no-match-"+Guid.NewGuid().ToString("N"),null);
             File.WriteAllText(output+".module-open-result",ModuleDiagnostics());return true;
@@ -82,9 +86,10 @@ public sealed partial class App
             readDialog: window => Store.Current.FolderJump.Enabled
                 ? Pane.Services.DialogSearchService.ReadDialog(window, Store.Current.FolderJump.FilterByType) : null);
         // 新能力只需新增一个类，在此登记；显示顺序由这个列表决定。
-        cloudModule = new(() => demo ? new DesignData.CloudSample() : new Services.Cloud.AccountService(Store.DirectoryPath, Settings.SettingsStore.CurrentVersion()), Store);
-        var host = new ModuleHost([new LauncherModule(this), new ClipboardModule(this), new GesturesModule(this),
-            new SuperModule(this), new AiModule(this), new FolderJumpModule(this), new RenameModule(this), new PowerTimerModule(this), new ScreenshotModule(this), new WordsModule(this), new MemoModule(this), cloudModule], Store,
+        if (!demo) Views.SettingsView.FreeSync = residentSync = new Services.Cloud.SyncService(Store);
+        cloudModule = new(() => demo ? new DesignData.CloudSample() : new Services.Cloud.AccountService(Store.DirectoryPath, Settings.SettingsStore.CurrentVersion()), Store, cloud => aiService?.SetCloud(cloud), residentSync);
+        var host = new ModuleHost([new LauncherModule(this), new AppLibraryModule(this), new ClipboardModule(this), new GesturesModule(this),
+            new SuperModule(this), new AiModule(this), new TranslationModule(this), new FolderJumpModule(this), new RenameModule(this), new PowerTimerModule(this), new ScreenshotModule(this), new WordsModule(this), new MemoModule(this), cloudModule], Store,
             () => WinVService?.State is WinVState.On or WinVState.Pending, OnUi);
         Modules = host;
         Store.DispatchSyncNotification = notify => queue.TryEnqueue(() => { if (!closing) notify(); });
@@ -98,7 +103,11 @@ public sealed partial class App
                     catch (OperationCanceledException) when (closing) { return; }
             }
         };
-        host.Changed += (_, _) => { shell?.Apply(ModuleShellSettings()); WakeFrames(); };
+        host.Changed += (_, id) => {
+            if (id == ModuleIds.Ai) (translationService as Services.Translation.TranslationService)?.Notify();
+            library?.Reload();
+            shell?.Apply(ModuleShellSettings()); RefreshMouse(); WakeFrames();
+        };
         // 设计预览（只在演示模式）：设了 PANE_DESIGN_ACCOUNT 时打开隐藏的「Pane 云」能力，截图核对设置「账号」分区
         if (demo && Environment.GetEnvironmentVariable("PANE_DESIGN_ACCOUNT") is { Length: > 0 } && Store.Current.Modules?.ContainsKey(ModuleIds.Cloud) != true)
             Store.Save(Store.Current with { Modules = new(Store.Current.Modules ?? []) { [ModuleIds.Cloud] = true } });
@@ -110,8 +119,8 @@ public sealed partial class App
     Pane.Settings.PaneSettings ModuleShellSettings()
     {
         var s = Store.Current;
-        if (Modules == null) return s with { Modules = new() { [ModuleIds.Launcher] = false, [ModuleIds.Clipboard] = false, [ModuleIds.Memo] = false, [ModuleIds.Words] = false } };
-        return s with { Modules = new(s.Modules ?? []) { [ModuleIds.Launcher] = Modules.IsActive(ModuleIds.Launcher),
+        if (Modules == null) return s with { Modules = new() { [ModuleIds.Launcher] = false, [ModuleIds.AppLibrary] = false, [ModuleIds.Clipboard] = false, [ModuleIds.Memo] = false, [ModuleIds.Words] = false } };
+        return s with { Modules = new(s.Modules ?? []) { [ModuleIds.Launcher] = Modules.IsActive(ModuleIds.Launcher), [ModuleIds.AppLibrary] = Modules.IsActive(ModuleIds.AppLibrary),
             [ModuleIds.Clipboard] = Modules.IsActive(ModuleIds.Clipboard), [ModuleIds.Memo] = Modules.IsActive(ModuleIds.Memo), [ModuleIds.Words] = Modules.IsActive(ModuleIds.Words) },
             Clipboard = s.Clipboard with { Enabled = Modules.IsActive(ModuleIds.Clipboard) } };
     }
@@ -119,9 +128,9 @@ public sealed partial class App
     {
         if (Modules == null || Modules.IsActive(id)) { LastModuleCommandResult = "accepted:" + id; return true; }
         LastModuleCommandResult = "disabled:" + id;
-        string name = id switch { ModuleIds.Launcher => Strings.Common_Launcher, ModuleIds.Clipboard => Strings.Common_Clipboard,
+        string name = id switch { ModuleIds.AppLibrary => Strings.Module_AppLibrary_Name, ModuleIds.Launcher => Strings.Common_Launcher, ModuleIds.Clipboard => Strings.Common_Clipboard,
             ModuleIds.SuperPanel => Strings.Common_SuperPanel, ModuleIds.Ai => "AI", ModuleIds.Rename => Strings.Common_Rename,
-            ModuleIds.Gestures => Strings.Module_Gestures_Name, ModuleIds.Words => Strings.Module_Words_Name, ModuleIds.Screenshot => Strings.Screenshot_Title, _ => Strings.Module_FolderJump_Name };
+            ModuleIds.Gestures => Strings.Module_Gestures_Name, ModuleIds.Words => Strings.Module_Words_Name, ModuleIds.Screenshot => Strings.Screenshot_Title, ModuleIds.Translation => Strings.Common_Translate, _ => Strings.Module_FolderJump_Name };
         var text = string.Format(Strings.Module_NotEnabled, (object?)name);
         gestures?.Hint(new(GestureHintKind.Notice, [], CommandName: text));
         shell?.NotifyOnce(text);
@@ -155,26 +164,106 @@ public sealed partial class App
     }
     // 停止方法返回后再回收：此刻模块字段和局部变量仍可能持有视图，立即 GC 无法释放它们。
     void ReclaimModuleViews() => queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ReclaimAfterSettings);
+    readonly SemaphoreSlim mouseLifecycle=new(1);
+    readonly Dictionary<int,string> mouseActions=[];
+    int mouseGeneration,mouseMask;
+    nint mouseRecordingWindow;
+    bool mouseWanted;
+    bool selectionMiddlePin;
+    string[] mouseExcludedPrograms=[];
+    internal event Action? MouseStatusChanged;
+    void RefreshMouse(bool invalidate=false)
+    {
+        if(closing || Modules==null || demo)return;
+        if(!queue.HasThreadAccess){queue.TryEnqueue(()=>RefreshMouse(invalidate));return;}
+        RecomputeMouse(invalidate);
+        _=RefreshMouseHost();
+    }
+    async Task RefreshMouseHost()
+    {
+        try { await UpdateMouse(); }
+        catch(Exception error){System.Diagnostics.Trace.WriteLine(error);MouseStatusChanged?.Invoke();}
+    }
+    void RecomputeMouse(bool invalidate)
+    {
+        var s=Store.Current;
+        Dictionary<int,string> next=[];
+        bool wanted=false;
+        if(s.LocalHotkeys.Values.Any(Settings.HotkeyPolicy.IsMouse)){
+            int reserved=(int)GestureConfig.Settings.EnabledButtons;
+            var bindings=Settings.HotkeyPolicy.MouseBindings(s,reserved,id=>
+                Modules.IsActive(Settings.HotkeyPolicy.ModuleFor(id)) &&
+                (!IsLauncherBinding(id)||launcherSearch?.HasHotkeyItem(id)==true) &&
+                !(id=="launcher"&&s.Launcher.StartKey&&s.Launcher.StartOnly&&!(s.Launcher.StartTarget==Settings.StartTarget.AppLibrary&&Modules.IsActive(ModuleIds.AppLibrary))&&shell?.KeyboardHookActive==true) &&
+                !(id=="clipboard"&&shell?.OriginalClipboardHotkeySuppressed==true) && (id!="record"||CanRecord));
+            wanted=bindings.Count>0;
+            foreach(var (button,id) in bindings)
+                if(!recordingHotkey && (screenshot?.OverlayActive!=true || id is "pin" or "screenshot"))
+                    next.Add(button,id);
+        }
+        mouseWanted=wanted;
+        if(selectionMiddlePin!=s.Screenshot.SelectionMiddlePin){
+            selectionMiddlePin=s.Screenshot.SelectionMiddlePin;
+            invalidate=true;
+        }
+        if(!mouseExcludedPrograms.SequenceEqual(s.SuperPanel.DisabledPrograms)){
+            mouseExcludedPrograms=s.SuperPanel.DisabledPrograms;
+            invalidate=true;
+        }
+        nint window=recordingHotkey?settings?.Input??0:0;
+        if(invalidate||mouseRecordingWindow!=window||next.Count!=mouseActions.Count||next.Any(p=>mouseActions.GetValueOrDefault(p.Key)!=p.Value)){
+            mouseGeneration++;mouseRecordingWindow=window;mouseActions.Clear();mouseMask=0;
+            foreach(var (button,id) in next){mouseActions.Add(button,id);mouseMask|=button;}
+            gestureService?.ConfigureMouse(mouseMask,mouseGeneration,window,selectionMiddlePin);
+        }
+    }
+    static bool IsLauncherBinding(string id) => Settings.HotkeyPolicy.IsBindingId(id) && !Settings.HotkeyPolicy.Actions.Contains(id);
+    AppHotkeyState? MouseAppState(string id)
+    {
+        if(!IsLauncherBinding(id) || !Store.Current.LocalHotkeys.TryGetValue(id,out var key)||!Settings.HotkeyPolicy.IsMouse(key))return null;
+        if(!Store.Current.Launcher.AppHotkeys.Any(a=>a.AppId==id)||Modules?.IsActive(ModuleIds.Launcher)!=true)return AppHotkeyState.Off;
+        if(launcherSearch?.HasHotkeyItem(id)!=true)return AppHotkeyState.AppMissing;
+        if(Settings.HotkeyPolicy.MouseConflicts(Store.Current,(int)GestureConfig.Settings.EnabledButtons,id,key).Any())
+            return AppHotkeyState.Occupied;
+        return mouseActions.GetValueOrDefault(Settings.HotkeyPolicy.MouseButton(key))==id && gestureService?.HookActive==true
+            ? AppHotkeyState.Active : AppHotkeyState.Off;
+    }
+    void DispatchMouse(Gestures.GestureService service,int button,int generation,int revision)
+    {
+        if(closing||recordingHotkey||gestureService!=service||generation!=mouseGeneration||
+            !service.MouseCurrent(generation,revision)||!mouseActions.TryGetValue(button,out var id))return;
+        if(IsLauncherBinding(id)){PressAppHotkey(id);return;}
+        if(Settings.HotkeyPolicy.ModuleFor(id)!="screenshot"){Command("hotkey-"+id);return;}
+        int action=id switch {"screenshot"=>1,"pin"=>2,"delay-screenshot"=>3,"pins-toggle"=>5,
+            "pin-restore"=>6,"pin-pass-through"=>7,"record"=>8,_=>0};
+        screenshot?.DispatchHotkey(action);
+    }
     async Task UpdateMouse()
     {
-        if (!gestureModule && !superModule)
-        {
-            var old = gestureService; gestureService = null;
-            if (old != null) await old.DisposeAsync();
-            // 监听器捕获自己的服务与令牌，不会在重建后读到下一代对象。
-            trailCancellation?.Cancel();
-            if (trailListener != null) await trailListener;
-            trailCancellation?.Dispose(); trailCancellation = null; trailListener = null;
-            return;
+        await mouseLifecycle.WaitAsync();
+        try{
+            if(closing)return;
+            if (!gestureModule && !superModule && !mouseWanted)
+            {
+                // 最后一项撤销仍须消费已接管的 up。等待期间允许用户重新启用。
+                while(gestureService?.OwnsMousePress==true && !gestureModule&&!superModule&&!mouseWanted&&!closing)
+                    await Task.Delay(15);
+                if(closing)return;
+                if(!gestureModule&&!superModule&&!mouseWanted){
+                    var old=gestureService;gestureService=null;
+                    if(old!=null)await old.DisposeAsync();
+                    trailCancellation?.Cancel();
+                    if(trailListener!=null)await trailListener;
+                    trailCancellation?.Dispose();trailCancellation=null;trailListener=null;
+                    return;
+                }
+            }
+            if(gestureService==null&&!demo)StartGestures(Store.DirectoryPath);
+            gestureService?.SetRecognitionEnabled(gestureModule&&screenshot?.OverlayActive!=true);
+            ApplySuperSettings();ApplyGestureDisplay();
+            if(gestureService!=null)await gestureService.Ready;
         }
-        if (gestureService == null && !demo) StartGestures(Store.DirectoryPath);
-        gestureService?.SetRecognitionEnabled(gestureModule && screenshot?.Busy!=true);
-        ApplySuperSettings(); ApplyGestureDisplay();
-        if (gestureService != null)
-        {
-            try { await gestureService.Ready; }
-            catch (InvalidOperationException e) { throw new InvalidOperationException(Strings.Module_MouseHookFailed, e); }
-        }
+        finally{mouseLifecycle.Release();}
     }
     abstract class Capability(App app, string id, ModuleCategory category, string glyph, params string[] optional) : ICapabilityModule
     {
@@ -184,22 +273,24 @@ public sealed partial class App
         public abstract Task StopAsync(CancellationToken token);
     }
     Services.Cloud.CloudModule? cloudModule;
+    Services.Cloud.SyncService? residentSync;
     public IAccountService? Account => cloudModule?.Account;
-    public ISyncService? Sync => cloudModule?.Sync;
-    sealed class LauncherModule(App app) : Capability(app, ModuleIds.Launcher, ModuleCategory.Search, "search", ModuleIds.Ai, ModuleIds.Clipboard, ModuleIds.Rename)
+    public ISyncService? Sync => residentSync ?? cloudModule?.Sync;
+    // Pane 云 AI（PANE-35）：只在「Pane 云」能力启用时有；演示模式用 DesignData.AiCloudSample。真实服务由任务 183 接上（这里换成 cloudModule 提供的实例）
+    Pane.DesignData.AiCloudSample? aiCloudSample;
+    public IAiCloud? AiCloud => Modules?.IsActive(ModuleIds.Cloud) == true ? (demo ? aiCloudSample ??= new() : cloudModule?.AiCloud) : null;
+    sealed class LauncherModule(App app) : Capability(app, ModuleIds.Launcher, ModuleCategory.Search, "search", ModuleIds.Ai, ModuleIds.Translation, ModuleIds.Clipboard, ModuleIds.Rename)
     {
         public override Task StartAsync(CancellationToken token)
         {
             var a = App; a.FileIcons=a.demo?new Pane.DesignData.FileIconsSample(a.Store.DirectoryPath):new Pane.Services.Icons.FileIcons(a.Store.DirectoryPath);
-            var everything = new Pane.Services.Launcher.EverythingSearch(memory: () => a.launcherSearch?.SearchMemory); a.FileSearchStatus = everything;
+            a.launcherUsesIndex = true;
+            a.EnsureSearch();
+            a.FileSearchStatus = a.sharedFiles!;
             if (!a.demo)
             {
-                a.launcherSearch = new(a.Store, new Pane.Services.Launcher.WindowsAppCatalog(a.Store.DirectoryPath), everything, new Pane.Services.Launcher.WindowsLauncherExecutor(c => a.queue.TryEnqueue(() => a.Command(c))), a.OpenTargets, screenshotEnabled: () => a.Screenshot != null);
-                a.launcherSearch.HotkeyIndexChanged += a.AppIndexChanged;
-                a.launcherSearch.NoteProvider = () => a.Notes;
-                a.launcherSearch.RecentFileProvider = () => a.Files;
-                a.launcherSearch.PowerTimerProvider = () => a.PowerTimer; a.WebSuggestions = new Pane.Services.Launcher.WebSuggestions(() => a.Store.Current.Launcher.WebSuggestions);
-                a.TerminalHistory = a.launcherSearch.TerminalHistory;
+                a.WebSuggestions = new Pane.Services.Launcher.WebSuggestions(() => a.Store.Current.Launcher.WebSuggestions);
+                a.TerminalHistory = a.launcherSearch!.TerminalHistory;
                 a.WebSearchHistory = a.launcherSearch.WebSearchHistory;
                 a.SearchMemory = a.launcherSearch.SearchMemory;
                 SettingsView.PortableApps = a.launcherSearch;
@@ -221,11 +312,11 @@ public sealed partial class App
         public override async Task StopAsync(CancellationToken token)
         {
             var a = App; a.RemoveSecondary(SecondaryId.Files); a.RemoveModulePanel("launcher"); a.launcherView = null;
-            if(a.launcherSearch!=null)a.launcherSearch.HotkeyIndexChanged -= a.AppIndexChanged;
+            a.launcherUsesIndex = false;
             SettingsView.AppAliases = null;
             SettingsView.HiddenItems = null;
             SettingsView.HomeSearch = null;
-            SettingsView.PortableApps = null; a.launcherSearch?.Dispose(); a.launcherSearch = null; (a.WebSuggestions as IDisposable)?.Dispose(); a.WebSuggestions = null;
+            SettingsView.PortableApps = null; a.ReleaseSearch(); (a.WebSuggestions as IDisposable)?.Dispose(); a.WebSuggestions = null;
             a.TerminalHistory = null; a.Files = null; a.FileSearchStatus=null!;
             a.WebSearchHistory=null;
             a.SearchMemory=null;
@@ -235,7 +326,7 @@ public sealed partial class App
             if(icons is Pane.Services.Icons.FileIcons real)await real.Completion;
         }
     }
-    sealed class ClipboardModule(App app) : Capability(app, ModuleIds.Clipboard, ModuleCategory.Clipboard, "clipboard", ModuleIds.Launcher, ModuleIds.Ai)
+    sealed class ClipboardModule(App app) : Capability(app, ModuleIds.Clipboard, ModuleCategory.Clipboard, "clipboard", ModuleIds.Launcher, ModuleIds.Ai, ModuleIds.Translation)
     {
         public override async Task StartAsync(CancellationToken token)
         {
@@ -284,7 +375,7 @@ public sealed partial class App
             a.gestures?.Dispose(); a.gestures = null; await a.UpdateMouse(); if(reclaim)a.ReclaimModuleViews();
         }
     }
-    sealed class SuperModule(App app) : Capability(app, ModuleIds.SuperPanel, ModuleCategory.Mouse, "circle-dot", ModuleIds.Ai, ModuleIds.Rename)
+    sealed class SuperModule(App app) : Capability(app, ModuleIds.SuperPanel, ModuleCategory.Mouse, "circle-dot", ModuleIds.Ai, ModuleIds.Translation, ModuleIds.Rename)
     {
         public override async Task StartAsync(CancellationToken token)
         {
@@ -299,7 +390,30 @@ public sealed partial class App
     sealed class AiModule(App app) : Capability(app, ModuleIds.Ai, ModuleCategory.Ai, "sparkles")
     {
         public override Task StartAsync(CancellationToken token) { App.aiService?.SetModuleEnabled(true); return Task.CompletedTask; }
-        public override Task StopAsync(CancellationToken token) { App.aiService?.SetModuleEnabled(false); App.RemoveSecondary(SecondaryId.Translate, SecondaryId.Chat, SecondaryId.Image); return Task.CompletedTask; }
+        // 翻译窗口 2026-12-09 起归「翻译」能力（任务 196）：停用 AI 不关翻译窗口，选了 AI 翻译的由窗口提示「AI 未启用」
+        public override Task StopAsync(CancellationToken token) { App.aiService?.SetModuleEnabled(false); App.RemoveSecondary(SecondaryId.Chat, SecondaryId.Image); return Task.CompletedTask; }
+    }
+    // 翻译（2026-12-09 从「AI」拆出，PANE-47，任务 196，docs/design.md「在线翻译与原位译文」）：翻译窗口、启动器 / 超级面板 / 剪贴板的翻译入口、
+    // 超级面板自动翻译、截图与贴图翻译都看这一项。不硬依赖 AI：翻译服务选「在线翻译」时 AI 停用也能用。
+    sealed class TranslationModule(App app) : Capability(app, ModuleIds.Translation, ModuleCategory.Translate, "translate", ModuleIds.Ai, ModuleIds.Screenshot)
+    {
+        Services.Translation.TranslationService? service;
+        public override Task StartAsync(CancellationToken token)
+        {
+            service = new(App.Store, App.Ai, () => App.Store.Current.Ai.Enabled && App.Modules.IsActive(ModuleIds.Ai));
+            App.SetTranslation(service, service);
+            service.Notify();
+            return Task.CompletedTask;
+        }
+        public override Task StopAsync(CancellationToken token)
+        {
+            service?.Dispose();
+            service = null;
+            foreach (var pin in App.pinTargets.OfType<Views.Screenshot.ScreenshotPinView>()) pin.RemoveTranslation();
+            App.RemoveSecondary(SecondaryId.Translate);
+            App.SetTranslation(null, null);
+            return Task.CompletedTask;
+        }
     }
     public IAppLauncher? AppLauncher => launcherSearch;
     public IDialogSearch? DialogSearch { get; set; }
@@ -360,7 +474,7 @@ public sealed partial class App
         // TODO(design): 暂把随手记归在剪贴板分类，能力页定稿时核对。
         public override async Task StartAsync(CancellationToken token)
         {
-            string Folder() => Services.Memo.NoteDisk.FolderFor(App.Store.DirectoryPath,SettingsView.DataStorage?.LargeFiles);
+            string Folder() => (SettingsView.DataStorage as IMemoLocation)?.Memo.Path ?? Services.Clipboard.StorageLocation.ResolveMemo(App.Store.DirectoryPath,App.Store.Current.Storage).Path;
             var log = new Services.SelectionLog(App.Store.DirectoryPath,"memo.log");
             var store = new Services.Memo.NoteStore(Folder,App.Store.StorageSync,log:log.Write);
             await store.Completion;

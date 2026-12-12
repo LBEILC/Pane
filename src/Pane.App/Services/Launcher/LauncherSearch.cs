@@ -18,7 +18,7 @@ internal sealed partial class LauncherSearch:IAppLauncher,ILauncherItemActions,I
 {
     internal event EventHandler? HotkeyIndexChanged;
     internal IndexedApp? FindHotkeyApp(string id){
-        var current=Volatile.Read(ref snapshot);
+        var current=AppIndex.Current;
         string canonical=current.Aliases.GetValueOrDefault(id,id);
         return current.Apps.FirstOrDefault(app=>app.Id==canonical);
     }
@@ -34,19 +34,19 @@ internal sealed partial class LauncherSearch:IAppLauncher,ILauncherItemActions,I
     readonly TerminalService terminal;
     public ITerminalHistory TerminalHistory=>terminal.History;
     public WebSearchHistory WebSearchHistory {get;}
-    readonly SettingsStore store;readonly ILauncherIndex index;readonly ILauncherSource[] sources;readonly ILauncherExecutor executor;
+    readonly SettingsStore store;internal readonly SharedAppIndex AppIndex;readonly ILauncherSource[] sources;readonly ILauncherExecutor executor;
     readonly object sync=new();readonly CancellationTokenSource lifetime=new();
-    LauncherSnapshot snapshot=LauncherSnapshot.Empty;
-    Dictionary<string,AppUse> uses=[];Task indexing=Task.CompletedTask;bool dirty=true,disposed;DateTimeOffset lastBuilt;
+    LauncherSnapshot snapshot => AppIndex.Current;
+    Dictionary<string,AppUse> uses=[];bool disposed;
     FavoriteEntry[] lastFavorites;
     PortableEntry[] lastPortable;
     readonly LauncherActionPlatform portablePlatform;
     string lastIcons="";
     public IndexMetrics? Metrics {get;private set;}
     public string? IndexError {get;private set;}
-    public Task Indexing {get {lock(sync)return indexing;}}
-    public bool IndexReady=>Metrics!=null;
-    internal ProcessLauncherIndex? ProcessIndex=>index as ProcessLauncherIndex;
+    public Task Indexing => AppIndex.Indexing;
+    public bool IndexReady=>AppIndex.Ready;
+    internal ProcessLauncherIndex? ProcessIndex=>AppIndex.Backend as ProcessLauncherIndex;
     internal double CachedReadyMilliseconds {get;private set;}
     internal int CachedApps {get;private set;}
     internal string? CachedQuery {get;private set;}
@@ -56,20 +56,24 @@ internal sealed partial class LauncherSearch:IAppLauncher,ILauncherItemActions,I
     public LauncherSearch(SettingsStore store,ILauncherIndex index,ILauncherFiles files,ILauncherExecutor executor,ILauncherEnvironment? environment=null,ILaunchProcess? process=null,TerminalPrograms? programs=null,LauncherActionPlatform? actionPlatform=null,IOpenTargets? openTargets=null,Func<bool>? screenshotEnabled=null,Pane.Gestures.AppWindows? appWindows=null)
     {
         var started=System.Diagnostics.Stopwatch.StartNew();
-        this.store=store;this.index=index;this.executor=executor;lastFavorites=store.Current.Launcher.Favorites.ToArray();lastPortable=store.Current.Launcher.Portable.ToArray();
+        this.store=store;AppIndex=new(index,store);this.executor=executor;lastFavorites=store.Current.Launcher.Favorites.ToArray();lastPortable=store.Current.Launcher.Portable.ToArray();
         this.appWindows=appWindows??new(store.DirectoryPath);
         environment??=new LauncherEnvironment();process??=new LaunchProcess();
         terminal=new(store,environment,process,programs);
         WebSearchHistory=new(store); SearchMemory=new(store.DirectoryPath, q => LearningQuery(q,store.Current.Launcher));
         portablePlatform=actionPlatform??new WindowsLauncherActionPlatform();
         actions=new(portablePlatform,executor,process);
-        sources=[new DirectSource(openTargets ?? new OpenTargetService(executor)),new PowerTimerSource(() => PowerTimerProvider()),new SystemSettingsSource(executor,process,environment,RecordUse),new ExtraCommandSource(executor,environment),new CalculationSource(executor),new ApplicationSource(executor,RecordUse),new FavoriteSource(executor),new FileSource(files,executor,() => RecentFileProvider()),new NoteSource(() => NoteProvider()),new CommandSource(executor, () => NoteProvider() != null, screenshotEnabled),new WebSource(executor)];
+        sources=[new DirectSource(openTargets ?? new OpenTargetService(executor)),new PowerTimerSource(() => PowerTimerProvider()),new SystemSettingsSource(executor,process,environment,RecordUse),new ExtraCommandSource(executor,environment),new CalculationSource(executor),new ApplicationSource(executor,RecordUse),new FavoriteSource(executor),new FileSource(files,executor,() => RecentFileProvider()),new NoteSource(() => NoteProvider()),new CommandSource(executor, () => NoteProvider() != null, screenshotEnabled, id => ModuleEnabled(id)),new WebSource(executor)];
         store.LocalUsageReplaced += ReloadUsage;
         try{ReloadUsage();}
         catch(Exception e) when(e is IOException or JsonException or UnauthorizedAccessException){IndexError="usage:"+e.GetType().Name;}
+        AppIndex.Published += Publish;
+        AppIndex.Started += () => { lock(sync)MarkPortableScanning();PortableChanged?.Invoke(this,EventArgs.Empty); };
+        AppIndex.Finished += () => { IconsChanged?.Invoke(this,EventArgs.Empty);PortableChanged?.Invoke(this,EventArgs.Empty); };
+        AppIndex.Failed += error => IndexError=error;
         try{if(index.Load() is {} saved){Publish(saved);CachedApps=saved.Snapshot.Apps.Length;CachedQuery=saved.Snapshot.Apps.FirstOrDefault()?.Name.Name;CachedReadyMilliseconds=started.Elapsed.TotalMilliseconds;}}
         catch(Exception e) when(e is IOException or JsonException or UnauthorizedAccessException or InvalidDataException){IndexError="snapshot:"+e.GetType().Name;}
-        lastIcons=IconsStamp();if(index is ProcessLauncherIndex processIndex){processIndex.PortableProvider=()=>store.Current.Launcher.Portable.ToArray();processIndex.IconSettingsProvider=()=>store.Current.Icons;processIndex.OriginalsReady+=PublishOriginals;}
+        lastIcons=IconsStamp();
         store.Changed+=SettingsChanged;RefreshIndex();
     }
     void ReloadUsage()
@@ -78,41 +82,12 @@ internal sealed partial class LauncherSearch:IAppLauncher,ILauncherItemActions,I
         lock(sync) uses = File.Exists(path) ? JsonSerializer.Deserialize(File.ReadAllText(path), LauncherJson.Default.DictionaryStringAppUse) ?? [] : [];
     }
     string IconsStamp()=>Pane.Services.Icons.IconProcessing.SettingsKey(store.Current.Icons);
-    void PublishOriginals(PersistedIndex value){if(Volatile.Read(ref snapshot).Apps.Length==0)Publish(value);}
     void SettingsChanged(object? sender,EventArgs args){NotifyAliasSettings();lock(sync){var current=store.Current.Launcher.Favorites;var icons=IconsStamp();var portable=store.Current.Launcher.Portable;if(lastFavorites.SequenceEqual(current)&&lastIcons==icons&&lastPortable.SequenceEqual(portable))return;lastPortable=portable.ToArray();
             // 列表删除立即生效，旧构建不能把已删除的入口重新发布。
-            PrunePortable();lastIcons=icons;lastFavorites=current.ToArray();dirty=true;}RefreshIndex();}
-    public void RefreshIndex()
-    {
-        lock(sync){
-            if(disposed||!indexing.IsCompleted||!dirty&&DateTimeOffset.UtcNow-lastBuilt<TimeSpan.FromMinutes(2))return;
-            dirty=false;var favorites=lastFavorites.ToArray();building=true;MarkPortableScanning();
-            indexing=Task.Run(async()=>{
-                try{
-                    if(!disposed)PortableChanged?.Invoke(this,EventArgs.Empty);
-                    Publish(await index.BuildAsync(favorites,lifetime.Token).ConfigureAwait(false));
-                    // 构建阶段结束后压缩临时对象占过的 GC 段并归还空段；不修剪进程工作集。
-                    // 在后台线程执行，不等待需要回到 UI 线程的终结器。
-                    GC.Collect(2,GCCollectionMode.Aggressive,true,true);
-                }
-                catch(OperationCanceledException) when(!lifetime.IsCancellationRequested){IndexError="Timeout";lastBuilt=DateTimeOffset.UtcNow;}
-                catch(OperationCanceledException){}
-                catch(Exception e){IndexError=e.GetType().Name;lastBuilt=DateTimeOffset.UtcNow;}
-                finally{
-                    lock(sync){if(dirty&&!disposed){
-                        // 设置变更发生在构建中时，等本轮结束再刷新。
-                        _=indexing.ContinueWith(_=>RefreshIndex(),CancellationToken.None,TaskContinuationOptions.None,TaskScheduler.Default);
-                    }else building=false;}
-                    if(!disposed){IconsChanged?.Invoke(this,EventArgs.Empty);PortableChanged?.Invoke(this,EventArgs.Empty);}
-                }
-            });
-        }
-    }
-    internal void RebuildStorageCache()
-    {
-        lock(sync){if(disposed)return;dirty=true;}
-        RefreshIndex();
-    }
+            AppIndex.PrunePortable();lastIcons=icons;lastFavorites=current.ToArray(); }
+        AppIndex.NotifyChanged();AppIndex.Refresh(invalidate:true);}
+    public void RefreshIndex() => AppIndex.Refresh();
+    internal void RebuildStorageCache() => AppIndex.Refresh(invalidate:true);
     void Publish(PersistedIndex value){
         string? previousIcons=null;
         try{store.Update(current=>{
@@ -124,20 +99,21 @@ internal sealed partial class LauncherSearch:IAppLauncher,ILauncherItemActions,I
         bool changed;
         lock(sync){
             changed=AppDeduplication.MergeUsage(uses,value.Metrics.Aliases);
-            Volatile.Write(ref snapshot,value.Snapshot with{Aliases=value.Metrics.Aliases});Metrics=value.Metrics;PrunePortable();portableStatus=new(value.Metrics.PortableStatus??[],StringComparer.OrdinalIgnoreCase);lastBuilt=value.BuiltAt;IndexError=null;
+            AppIndex.Publish(value.Snapshot with{Aliases=value.Metrics.Aliases});Metrics=value.Metrics;portableStatus=new(value.Metrics.PortableStatus??[],StringComparer.OrdinalIgnoreCase);IndexError=null;
         }
         if(changed)SaveUsage();
+        AppIndex.NotifyChanged();
         HotkeyIndexChanged?.Invoke(this,EventArgs.Empty);
         AliasesChanged?.Invoke(this,EventArgs.Empty);
     }
     // ---- 设置页「应用图标」（设计加，IAppIconCatalog）----
-    volatile bool building;
+
     readonly Dictionary<string,AppIconKind> kinds=new(StringComparer.OrdinalIgnoreCase);
     event EventHandler? IconsChanged;
     event EventHandler? IAppIconCatalog.Changed{add=>IconsChanged+=value;remove=>IconsChanged-=value;}
-    public bool Rebuilding{get{lock(sync)return building||dirty;}}
+    public bool Rebuilding => AppIndex.Rebuilding;
     public IReadOnlyList<AppIconInfo> Apps(){
-        var s=Volatile.Read(ref snapshot);bool dark=Pane.Services.Icons.IconTheme.IsDark(store.Current.General.Theme);
+        var s=AppIndex.Current;bool dark=Pane.Services.Icons.IconTheme.IsDark(store.Current.General.Theme);
         return s.Apps.Select(a=>{var masked=dark?a.DarkIcon:a.LightIcon;var path=masked!=null&&File.Exists(masked)?masked:a.Icon;return new AppIconInfo(a.Id,a.Name.Name,path,masked==null?AppIconKind.Unknown:Kind(a.DarkIcon!));})
             .OrderBy(a=>a.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
@@ -154,7 +130,27 @@ internal sealed partial class LauncherSearch:IAppLauncher,ILauncherItemActions,I
             var own = usage.GetValueOrDefault(id);
             usage[id] = new((int)Math.Min(int.MaxValue,(long)(own?.Count ?? 0) + count), own?.LastUsed ?? DateTimeOffset.MinValue);
         }
-        return new(query.Trim(),Volatile.Read(ref snapshot),store.Current.Launcher,usage);}
+        var context=new SourceContext(query.Trim(),AppIndex.Current,store.Current.Launcher,usage);
+        return context with { ResolveCommand = id => FindCommand(id,context) };}
+
+    internal Func<string,bool>? ModuleActive { get; set; }
+    bool ModuleEnabled(string id) => ModuleActive?.Invoke(id) ?? store.Current.Modules?.GetValueOrDefault(id,true) ?? true;
+    IEnumerable<(LauncherItem Item, SearchName Name)> Commands(SourceContext context)
+    {
+        foreach(var source in sources.OfType<EntrySource>().Where(s=>s.Group==LauncherGroups.Commands))
+            foreach(var entry in source.ListEntries(context))
+                yield return (new(entry.Id,entry.Kind,source.Group,entry.Name.Name,entry.Subtitle,new(entry.Glyph)),entry.Name);
+        if(PowerTimerProvider()!=null) yield return (PowerTimerSource.PanelItem(),CommandSource.TimerName);
+    }
+    internal LauncherItem? FindCommand(string id, SourceContext? context=null) =>
+        id.StartsWith("system:",StringComparison.Ordinal)
+            ? sources.OfType<SystemSettingsSource>().SelectMany(s=>s.ListEntries()).FirstOrDefault(i=>i.Id==id)
+            : Commands(context ?? LibraryContext()).FirstOrDefault(c=>c.Item.Id==id).Item;
+    internal bool HasHotkeyItem(string id) => id.StartsWith("app:",StringComparison.Ordinal)
+        ? FindHotkeyApp(id)!=null : FindCommand(id)!=null;
+    internal IEnumerable<(LauncherItem Item,SearchName Name)> LibraryCommands(LauncherSnapshot index) =>
+        Commands(new SourceContext("",index,store.Current.Launcher,new Dictionary<string,AppUse>()));
+    SourceContext LibraryContext() => new("",AppIndex.Current,store.Current.Launcher,new Dictionary<string,AppUse>());
     public Task<LauncherResult> SearchAsync(string query,CancellationToken cancellationToken)=>SearchCoreAsync(query,null,cancellationToken);
     public Task<LauncherResult> SearchAsync(string query,Action<LauncherResult> partial,CancellationToken cancellationToken)=>SearchCoreAsync(query,partial,cancellationToken);
     async Task<LauncherResult> SearchCoreAsync(string query,Action<LauncherResult>? partial,CancellationToken cancellationToken)
@@ -264,5 +260,5 @@ internal sealed partial class LauncherSearch:IAppLauncher,ILauncherItemActions,I
         if(actionId=="web-search"&&attachment.Text!=null){var engine=DefaultEngine(store.Current.Launcher);await executor.OpenAsync(BuildUrl(engine,attachment.Text),false,cancellationToken);WebSearchHistory.Record(engine,attachment.Text);return;}
         throw new NotSupportedException(actionId);
     }
-    public void Dispose(){lock(sync){if(disposed)return;disposed=true;store.LocalUsageReplaced-=ReloadUsage;store.Changed-=SettingsChanged;if(index is ProcessLauncherIndex processIndex)processIndex.OriginalsReady-=PublishOriginals;}lifetime.Cancel();indexing.GetAwaiter().GetResult();terminal.Dispose();WebSearchHistory.Dispose();SearchMemory.Dispose();lifetime.Dispose();}
+    public void Dispose(){lock(sync){if(disposed)return;disposed=true;store.LocalUsageReplaced-=ReloadUsage;store.Changed-=SettingsChanged;}lifetime.Cancel();AppIndex.Dispose();terminal.Dispose();WebSearchHistory.Dispose();SearchMemory.Dispose();lifetime.Dispose();}
 }

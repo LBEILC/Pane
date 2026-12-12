@@ -36,6 +36,8 @@ public sealed partial class App
             screenshotUi = new ScreenshotSession(this, frame);
             // 录屏热键 / 托盘 / 启动器打开的（PANE-29）：直接进录屏模式
             if (TakeRecordIntent()) screenshotUi.EnterRecordMode();
+            // 托盘 / 启动器 / 延时热键打开的（任务 194）：直接进延时模式
+            else if (TakeDelayIntent()) screenshotUi.EnterDelayMode();
         }
         var session = screenshotUi;
         var view = new ScreenshotOverlay(session, monitor, Glass.Dark);
@@ -46,6 +48,8 @@ public sealed partial class App
             if (session.Overlays.Count == 0 && screenshotUi == session) screenshotUi = null;
         };
         if (designScreenshot != null) view.Loaded += (_, _) => DesignScreenshotLoaded(session);
+        // 延时截图刚到点（任务 194）：各块屏都建好后把原来的选区放回去
+        if (delayRestore != null) view.Loaded += (_, _) => RestorePendingDelay(session);
         return view;
     }
 
@@ -104,19 +108,23 @@ public sealed partial class App
 
     void OpenPin(PinContent content, ScreenRect bounds) => OpenScreenshotPin(bounds, host => lastPin = new ScreenshotPinView(this, host, content));
 
-    internal void PinScreenshot(ScreenshotImage image, ScreenRect bounds)
+    internal ScreenshotPinView? PinScreenshot(ScreenshotImage image, ScreenRect bounds)
     {
-        try { OpenScreenshotPin(bounds with { Width = image.Width, Height = image.Height }, host => lastPin = new ScreenshotPinView(this, host, image)); }
+        ScreenshotPinView? view = null;
+        try { OpenScreenshotPin(bounds with { Width = image.Width, Height = image.Height }, host => lastPin = view = new ScreenshotPinView(this, host, image)); }
         catch (Exception e) { ReportFailure(Strings.Screenshot_Pin, e); }
+        return view;
     }
 
     /// <summary>识别图片：存成临时 PNG 后打开 162 的识别图片窗口，来源「来自截图」。</summary>
     internal async Task RecognizeScreenshot(ScreenshotImage image)
     {
-        if (Screenshot is not { } service || !AllowModule(ModuleIds.Ai)) return;
+        if (Screenshot is not { } service) return;
+        if (!ScreenshotAiOn) { ExtractScreenshotText(image); return; }
         try
         {
             var path = await service.SaveTempAsync(image, CancellationToken.None);
+            if (!ScreenshotAiOn) { ExtractScreenshotText(image); return; }
             Present(SecondaryId.Image, Strings.Image_Title, () => new ChatView(Ai, secondaryActions!, Store) { ImageMode = true },
                 v => ((ChatView)v).OpenImage(path, image.Width, image.Height, Strings.Screenshot_FromScreenshot, null));
         }

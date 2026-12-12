@@ -1,0 +1,2 @@
+/* ---------- 命中 / 改动的文字（.hit）：正文色加粗 + 中性浅底（主题色不用于文字；WinUI：PaneMatchBackgroundBrush） ---------- */
+.hit { font-weight: 600; color: var(--text-1); background: var(--fill-match); border-radius: 3px; padding: 0 1px; }

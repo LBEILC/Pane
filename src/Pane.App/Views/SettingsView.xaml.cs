@@ -47,10 +47,13 @@ public sealed partial class SettingsView : UserControl, IPanelView
             new("hotkeys", Strings.Settings_Hotkeys, "keyboard", Strings.Settings_Hotkeys_Description, RenderHotkeys),
             new("modules", Strings.Settings_Modules, "blocks", Strings.Settings_Modules_Description, RenderModules),
             new("launcher", Strings.Settings_Launcher, "search", Strings.Settings_Launcher_Description, RenderLauncher, ModuleIds.Launcher, "input"),
+            new("applibrary", Strings.Module_AppLibrary_Name, "app", Strings.Settings_AppLibrary_Description, RenderAppLibrary, ModuleIds.AppLibrary, "input"),   // 任务 196
             new("clipboard", Strings.Settings_Clipboard, "clipboard", Strings.Settings_Clipboard_Description, RenderClipboard, ModuleIds.Clipboard, "input"),
             new("words", Strings.Module_Words_Name, "words", Strings.Settings_Words_Description, RenderWords, ModuleIds.Words, "input"),
             new("memo", Strings.Memo_Title, "note", Strings.Settings_Memo_Description, RenderMemo, ModuleIds.Memo, "input"),
             new("screenshot", Strings.Screenshot_Title, "scissors", Strings.Settings_Screenshot_Description, RenderScreenshot, ModuleIds.Screenshot, "input"),   // 截图（2026-11-27，165）
+            // 翻译（2026-12-09 从 AI 拆出，任务 196）：跟着「翻译」能力，停用 AI 也在
+            new("translate", Strings.Common_Translate, "translate", Strings.Settings_Translate_Description, RenderTranslate, ModuleIds.Translation, "input"),
             new("ai", "AI", "ai", Strings.Settings_Ai_Description, RenderAi, ModuleIds.Ai, "input"),
             new("gesture", Strings.Settings_Gestures, "gesture", Strings.Settings_Gestures_Description, RenderGesture, ModuleIds.Gestures, "mouse"),
             new("superpanel", Strings.Settings_SuperPanel, "pointer", Strings.Settings_SuperPanel_Description, RenderSuper, ModuleIds.SuperPanel, "mouse"),
@@ -117,6 +120,9 @@ public sealed partial class SettingsView : UserControl, IPanelView
             ];
             SaveLauncher(x => x with { Portable = seed });
         }
+        // 设计预览（只在演示模式）：PANE_DESIGN_SUPER_APPS=all 把演示应用目录整个设成超级面板常用应用，=数字 只设前几个（Issue #127，看多于 8 个时的长列表和「第 N 页」说明）
+        if (Environment.GetEnvironmentVariable("PANE_DEMO") == "1" && Environment.GetEnvironmentVariable("PANE_DESIGN_SUPER_APPS") is { } seedApps && (seedApps == "all" || int.TryParse(seedApps, out var seedCount) && seedCount > 1))
+            SaveSuper(x => x with { Apps = [.. app.AppIcons.Apps().Select(a => a.Id).Distinct().Take(seedApps == "all" ? SuperPanelSettings.MaxApps : int.Parse(seedApps, System.Globalization.CultureInfo.InvariantCulture))] });
         // 设计预览（只在演示模式）：PANE_DESIGN_AI_ENDPOINTS=1 预置两个自定义服务商（065），当前选中 Anthropic 格式的那个
         if (Environment.GetEnvironmentVariable("PANE_DEMO") == "1" && Environment.GetEnvironmentVariable("PANE_DESIGN_AI_ENDPOINTS") == "1")
             SaveAi(x => x with
@@ -128,20 +134,31 @@ public sealed partial class SettingsView : UserControl, IPanelView
         // 设计预览（只在演示模式）：PANE_DESIGN_GESTURE_EDIT=new 或手势序号，直接打开手势编辑器
         if (Environment.GetEnvironmentVariable("PANE_DEMO") == "1" && Environment.GetEnvironmentVariable("PANE_DESIGN_GESTURE_EDIT") is { Length: > 0 } edit)
             draft = NewDraft(int.TryParse(edit, out var gi) ? gi : -1);
-        // 设计预览（只在演示模式）：PANE_DESIGN_REVEAL=glass / fonts / app，打开约 1.2 秒后自动展开、再过 1.2 秒自动收起（录展开动效用）
+        // 设计预览（只在演示模式）：PANE_DESIGN_REVEAL=glass / fonts / app，打开约 1.2 秒后自动展开、再过 1.2 秒自动收起（录展开动效用）；
+        // 超级面板的编辑器：super-tools / super-text / super-ai / super-custom（加 :save 第二下改成保存）。PANE_DESIGN_REVEAL_TIMES=开合次数（默认 1）
         if (Environment.GetEnvironmentVariable("PANE_DEMO") == "1" && Environment.GetEnvironmentVariable("PANE_DESIGN_REVEAL") is { Length: > 0 } reveal)
         {
+            int times = int.TryParse(Environment.GetEnvironmentVariable("PANE_DESIGN_REVEAL_TIMES"), out var k) && k > 0 ? k : 1;
             async void Play(object s, RoutedEventArgs e)
             {
                 Loaded -= Play;
-                for (int n = 0; n < 2; n++) { await Task.Delay(1200); if (designToggles.TryGetValue(reveal, out var t)) t(); }
+                for (int n = 0; n < 2 * times; n++) { await Task.Delay(1200); if (designToggles.TryGetValue(reveal, out var t)) t(); }
             }
             Loaded += Play;
         }
+        DesignSwapPreview();   // 设计预览（只在演示模式）：PANE_DESIGN_SWAP 内容切换录帧（SettingsView.SwapPreview.cs）
         // 设计预览（只在演示模式）：PANE_DESIGN_WINV_CONFIRM=1 直接展开「用 Pane 替换 Win+V」的确认
         winvConfirm = Environment.GetEnvironmentVariable("PANE_DEMO") == "1" && Environment.GetEnvironmentVariable("PANE_DESIGN_WINV_CONFIRM") == "1";
         // 设计预览（只在演示模式）：ai-chatgpt = AI 分区切到「ChatGPT 账号」
         if (design == "ai-chatgpt" && Environment.GetEnvironmentVariable("PANE_DEMO") == "1") { SaveAi(x => x with { Provider = AiProvider.ChatGpt }); design = "ai"; }
+        // 设计预览（只在演示模式）：translate-online（旧名 ai-translate）=「翻译」分区切到在线翻译（配合 PANE_DESIGN_TRANSLATE；PANE_DESIGN_TRANSLATE_VENDOR=Youdao|DeepL|Libre 换服务商）；
+        // translate = 「翻译」分区照设置显示（PANE_DESIGN_MODULES=ai 先停用 AI，看「启用 AI」那一行）
+        if (design is "translate-online" or "ai-translate" && Environment.GetEnvironmentVariable("PANE_DEMO") == "1")
+        {
+            var vendor = Enum.TryParse<TranslationVendor>(Environment.GetEnvironmentVariable("PANE_DESIGN_TRANSLATE_VENDOR"), out var v) ? v : TranslationVendor.Azure;
+            SaveAi(x => x with { Translation = x.TranslationOptions with { Source = TranslationSource.Online, Vendor = vendor } });
+            design = "translate";
+        }
         if (design == "glass") { glassOpen = true; Loaded += (_, _) => DispatcherQueue.TryEnqueue(() => Scroller.ChangeView(null, Scroller.ScrollableHeight, null, true)); }
         else if (sections.Find(s => s.Id == design) is { } preview) current = preview;
         // 设计预览（只在演示模式）：PANE_DESIGN_MODULES=launcher,super-panel 先停用这几块能力（看「能力」页和导航收起）
@@ -171,6 +188,7 @@ public sealed partial class SettingsView : UserControl, IPanelView
         // 等分段 / 开关的动画播完再建（原型 rerenderAfterAnim）
         lookKey = LookKey();
         app.Glass.Changed += OnGlassChanged;
+        app.MouseStatusChanged += OnMouseStatus;
         app.HotkeyOccupied += OnHotkeyOccupied;
         if (app.FileSearchStatus is { } fs) fs.Changed += OnFileSearchChanged;
         app.AppIcons.Changed += OnIconsChanged;
@@ -193,6 +211,7 @@ public sealed partial class SettingsView : UserControl, IPanelView
     {
         Unloaded -= OnUnloaded;
         app.Glass.Changed -= OnGlassChanged;
+        app.MouseStatusChanged -= OnMouseStatus;
         app.HotkeyOccupied -= OnHotkeyOccupied;
         if (app.FileSearchStatus is { } fs) fs.Changed -= OnFileSearchChanged;
         app.AppIcons.Changed -= OnIconsChanged;
@@ -204,6 +223,7 @@ public sealed partial class SettingsView : UserControl, IPanelView
         if (AppAliases is { } aa) aa.Changed -= OnFileSearchChanged;
         if (app.AppHotkeys is { } ah) ah.Changed -= OnAppHotkeysChanged;
         app.Modules.Changed -= OnModulesChanged;
+        if (ocrWatched is { } ocr) { ocr.Changed -= OnOcrChanged; ocrWatched = null; }   // 离线文字识别（PANE-46）
         signIn?.Cancel();
         app.SetHotkeysSuspended(false);
         rerender.Stop();
@@ -218,6 +238,7 @@ public sealed partial class SettingsView : UserControl, IPanelView
 
     string LookKey() => $"{app.Glass.Dark}|{app.Glass.Current.AccentColor}|{app.Glass.Current.PanelRadius}";
     void OnGlassChanged(object? sender, EventArgs e) { var key = LookKey(); if (key != lookKey) { lookKey = key; Later(); } }
+    void OnMouseStatus() { if(app.Store.Current.LocalHotkeys.Values.Any(HotkeyPolicy.IsMouse)) Later(); }
     void OnHotkeyOccupied(object? sender, HotkeyConflict e) => Later();
     // 可能在后台线程触发
     // 正在 CDK 框里打字时不重建（重建会换掉输入框、丢焦点）：记下来，离开输入框时再刷新（SettingsView.About.cs）
@@ -329,9 +350,12 @@ public sealed partial class SettingsView : UserControl, IPanelView
     void Render(bool resetScroll)
     {
         rerender.Stop();
-        if (resetScroll) actionRowOrder = null;   // 换分区：动作行按显示顺序重新排
+        if (resetScroll) { actionRowOrder = null; CancelSwap(); }   // 换分区：动作行按显示顺序重新排；内容切换作废
         // 刚拨的开关 / 分段还在播动画：推迟到播完再重建（换分区 resetScroll 不等，旧控件本来就不要了）
-        if (!resetScroll && Pane.Views.Controls.MotionHold.Remaining is > 0 and var wait)
+        // 设置页自己的展开 / 收起 / 新条目长出来、内容切换也一样（SettingsView.Layout.cs HoldRender、swapHold）。
+        // 要做内容切换的这一次（BeginSwap）不等滑块、不等上一次切换：刚点的分段整个搬进新页面接着滑，上一次切换停在当前帧接着交接
+        double wait = swapName != null ? RevealRemaining : Math.Max(Math.Max(Pane.Views.Controls.MotionHold.Remaining, RevealRemaining), SwapRemaining);
+        if (!resetScroll && wait > 0)
         {
             rerender.Interval = TimeSpan.FromMilliseconds(wait + 16);
             rerender.Start();
@@ -343,8 +367,11 @@ public sealed partial class SettingsView : UserControl, IPanelView
         foreach (var item in navItems) NavColors(item, false);
         SectionTitle.Text = current.Name;
         SectionDesc.Text = current.Desc;
+        SwapBeforeBuild();
         Body.Children.Clear();
         current.Render();
+        appearing.Clear();   // 刚存好的新条目只在这一次重建里长出来
+        SwapAfterBuild();
         if (resetScroll) { SetHeadCollapsed(false, animate: false); Scroller.ChangeView(null, 0, null, true); }
         else DispatcherQueue.TryEnqueue(() => Scroller.ChangeView(null, offset, null, true));
     }

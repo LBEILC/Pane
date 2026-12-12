@@ -84,10 +84,12 @@ public sealed partial class ScreenshotOverlay
         if (Session.Owner != this) return;
         // 铺满整屏的透明底：合成时 RenderTargetBitmap 只画子元素的包围盒再拉伸到要的尺寸，垫上它包围盒才等于整屏、1:1 不缩放
         MarksLayer.Children.Add(new Rectangle { Width = bounds.Width, Height = bounds.Height, Fill = Transparent });
+        // 标注存的是虚拟桌面物理像素，画布原点是这块屏左上角：统一在这里换成本屏局部坐标再画（显示和合成共用这一层）。
+        // 命中测试、选中框、拖动、撤销、马赛克仍按虚拟桌面坐标，不受影响（issue 111）
         foreach (var m in Session.Marks)
         {
             if (m.IsMosaic || m == editing) continue;
-            if (MarkElement(m) is { } e) MarksLayer.Children.Add(e);
+            if (MarkElement(m.ToLocal(bounds.X, bounds.Y)) is { } e) MarksLayer.Children.Add(e);
         }
         if (Session.Picked is { } p && !Session.Finishing)
         {
@@ -96,6 +98,7 @@ public sealed partial class ScreenshotOverlay
         }
     }
 
+    /// <summary>一个标注的界面元素。<paramref name="m"/> 必须是本屏局部物理像素（<see cref="ScreenMark.ToLocal"/>）。</summary>
     UIElement? MarkElement(ScreenMark m)
     {
         var brush = new SolidColorBrush(Session.ColorOf(m.Color));
@@ -359,6 +362,7 @@ public sealed partial class ScreenshotOverlay
         Mouse(Strings.Screenshot_Drag, Strings.Screenshot_HintSelect);
         Mouse(Strings.Screenshot_Click, Strings.Screenshot_HintWindow);
         Mouse(Strings.Screenshot_DoubleClick, Strings.Screenshot_HintCopy);
+        if (Session.App.Store.Current.Screenshot.SelectionMiddlePin) Mouse(Strings.Screenshot_MiddleClick, Strings.Screenshot_HintPin);   // 195
         Key("C", Strings.Screenshot_HintColor, HintItems);
         // 上次截图还在（10 分钟内）时：Ctrl+Z 恢复
         Key("Ctrl+Z", Strings.Screenshot_HintLast, HintItems);
@@ -426,16 +430,17 @@ public sealed partial class ScreenshotOverlay
         // 长截图、录屏（PANE-29）：服务支持才出
         BuildCaptureButtons();
         BarItems.Children.Add(Separator());
-        BarItems.Children.Add(BarButton("pin", Strings.Screenshot_PinHint, Session.Pin).Button);
+        BarItems.Children.Add(BarButton("pin", Session.App.Store.Current.Screenshot.SelectionMiddlePin ? Strings.Screenshot_PinHintMiddle : Strings.Screenshot_PinHint, Session.Pin).Button);
         // 实时贴图（PANE-28）：选区是单击吸附的窗口、没有改动时才出
         liveButton = BarButton("live", Strings.Screenshot_LivePin, Session.PinLive).Button;
         BarItems.Children.Add(liveButton);
+        // 提取文字（PANE-46，issue 117）：本机识别（离线增强模型或系统自带），不看 AI 开关
+        BarItems.Children.Add(BarButton("scan-text", Strings.Screenshot_ExtractText, Session.ExtractText).Button);
         if (ModuleGate.On(ModuleIds.Ai))
-        {
-            BarItems.Children.Add(BarButton("ai", Strings.Image_Title, Session.Recognize).Button);
-            // 翻译（issue 104）：本机识别文字后打开翻译窗口
+            BarItems.Children.Add(BarButton("ai", Strings.Screenshot_AiImage, Session.Recognize).Button);
+        // 翻译（issue 104；任务 196 起归「翻译」能力，AI 停用也在）：原位译文或识别文字后打开翻译窗口
+        if (ModuleGate.On(ModuleIds.Translation))
             BarItems.Children.Add(BarButton("translate", Strings.Common_Translate, Session.Translate).Button);
-        }
         BarItems.Children.Add(BarButton("save", Strings.Screenshot_SaveHint, Session.Save).Button);
         BarItems.Children.Add(BarButton("close", Strings.Screenshot_ExitHint, Session.Close).Button);
 

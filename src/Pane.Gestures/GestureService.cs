@@ -15,12 +15,36 @@ public sealed class GestureService : IGestureService
     public Task Ready=>startCompletion.Task;
     public bool RecognitionEnabled=>recognitionEnabled;
     public bool HookActive=>started&&Win.PaneMouseActive()!=0;
-    public void SetRecognitionEnabled(bool enabled){recognitionEnabled=enabled;if(started&&!enabled)Win.PaneCancelCapture();WakePolicy();}
+    public void SetRecognitionEnabled(bool enabled){if(recognitionEnabled==enabled)return;recognitionEnabled=enabled;if(started&&!enabled)Win.PaneCancelCapture();WakePolicy();}
     public event Action? ScreenshotRequested;
     public bool IsPaused=>paused;
     public int RegisteredHotkeyCount=>hotkeyRegistered?1:0;
     public void SetHotkeysSuspended(bool value){hotkeysSuspended=value;WakePolicy();}
-    public void ConfigureSuperPanel(int button,int hold,bool fullscreen,string[] disabled){Volatile.Write(ref superPolicy,new(button,hold,fullscreen,disabled));WakePolicy();}
+    TaskCompletionSource? policyBarrier;
+    readonly TaskCompletionSource stopped=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public async Task FlushPolicyAsync()
+    {
+        if(!started||stop||stopped.Task.IsCompleted)return;
+        var next=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending=Interlocked.CompareExchange(ref policyBarrier,next,null)??next;
+        WakePolicy();
+        await Task.WhenAny(pending.Task,stopped.Task).ConfigureAwait(false);
+    }
+    public void ConfigureSuperPanel(int button,int hold,bool fullscreen,string[] disabled){var old=Volatile.Read(ref superPolicy);if(old.Button==button&&old.Hold==hold&&old.Fullscreen==fullscreen&&old.Disabled.SequenceEqual(disabled))return;Volatile.Write(ref superPolicy,new(button,hold,fullscreen,disabled));WakePolicy();}
+    sealed record MousePolicy(int Mask,int Generation,nint RecordingWindow,bool OverlayMiddle);
+    MousePolicy mousePolicy=new(0,0,0,false);
+    public event Action<int,int,int>? MouseHotkey;
+    public bool OwnsMousePress => started && Win.PaneMouseOwned()!=0;
+    public bool MouseCurrent(int generation,int revision) => !stop && Win.PaneMouseCurrent(generation,revision)!=0;
+    public void ConfigureMouse(int mask,int generation,nint recordingWindow,bool overlayMiddle)
+    {
+        var next=new MousePolicy(mask,generation,recordingWindow,overlayMiddle);
+        if (next==Volatile.Read(ref mousePolicy)) return;
+        // 同步撤销旧代并对录入窗口放行，服务线程随后发布新的完整策略。
+        Win.PaneMouseFence(generation,recordingWindow);
+        Volatile.Write(ref mousePolicy,next);
+        WakePolicy();
+    }
     sealed record SuperPolicy(int Button,int Hold,bool Fullscreen,string[] Disabled);
     SuperPolicy superPolicy=new(4,400,true,[]);
     bool started,hotkeyRegistered;
@@ -137,7 +161,10 @@ public sealed class GestureService : IGestureService
                 if(!observe&&now-lastProcessCheck>=1000){lastProcessCheck=now;bool previous=wgRunning;wgRunning=IsWGesturesRunning()&&!isolatedTest;if(previous!=wgRunning)WakePolicy();}
                 if(!observe&&wgRunning&&hook){Win.PaneCancelCapture();session?.End(true);session=null;Win.PaneStop();hook=false;trail.Writer.TryWrite(new(button,lastX,lastY,TrailPhase.End));}
                 if(!observe&&!wgRunning&&!hook){hook=Win.PaneStart(0)!=0;if(!hook){SetState(GestureServiceState.HookFailed);break;}}
-                if(Interlocked.Exchange(ref policyChanged,0)!=0||!observe&&!wgRunning&&!paused&&Win.PanePolicyDirty()!=0&&now-lastPolicy>=20){lastPolicy=now;RefreshPolicy();}
+                if(Interlocked.Exchange(ref policyChanged,0)!=0||!observe&&!wgRunning&&Win.PanePolicyDirty()!=0&&now-lastPolicy>=20){
+                    var barrier=Interlocked.Exchange(ref policyBarrier,null);
+                    lastPolicy=now;RefreshPolicy();barrier?.TrySetResult();
+                }
                 while(Win.PeekMessageW(out var msg,0,0x312,0x312,1)){
                     if(msg.W==101)SetPaused(!paused);else if(msg.W==102)EmergencyExitRequested?.Invoke(this,EventArgs.Empty);
                 }
@@ -146,7 +173,7 @@ public sealed class GestureService : IGestureService
                 // 仅在事件导致策略失效时等待节流尾沿；静止时只保留共存进程检查。
                 now=Environment.TickCount64;
                 uint wait=observe?uint.MaxValue:(uint)Math.Max(0,1000-(now-lastProcessCheck));
-                if(!observe&&!wgRunning&&!paused&&Win.PanePolicyDirty()!=0)wait=Math.Min(wait,(uint)Math.Max(0,20-(now-lastPolicy)));
+                if(!observe&&!wgRunning&&Win.PanePolicyDirty()!=0)wait=Math.Min(wait,(uint)Math.Max(0,20-(now-lastPolicy)));
                 if(Win.MsgWaitForMultipleObjectsEx(1,handles,wait,0x80,4)==uint.MaxValue)throw new System.ComponentModel.Win32Exception();
             }
         }catch(Exception e){SetState(GestureServiceState.HookFailed);Outcome(new(GestureOutcomeKind.Failed,null,SafeReason(e)));}
@@ -157,6 +184,7 @@ public sealed class GestureService : IGestureService
             if(hotkeyRegistered)Win.UnregisterHotKey(0,101);if(emergency)Win.UnregisterHotKey(0,102);
             hotkeyRegistered=false;emergencyKey=null;trail.Writer.TryComplete();commands.CompleteAdding();
             if(isolatedTest)Win.PaneLeaveTestDesktop();
+            stopped.TrySetResult();
         }
     }
     void RefreshPolicy()
@@ -170,18 +198,19 @@ public sealed class GestureService : IGestureService
                 hotkeyRegistered=Win.RegisterHotKey(0,101,mods,k.VirtualKey);if(!hotkeyRegistered)PauseHotkeyUnavailable?.Invoke(this,$"{k.Modifiers}+{(char)k.VirtualKey}");}
         }
         if(observe){SetState(paused?GestureServiceState.Paused:GestureServiceState.Running);return;}
-        if(paused||wgRunning){
-            SetState(wgRunning?GestureServiceState.WGesturesRunning:GestureServiceState.Paused);
+        if(wgRunning){
+            SetState(GestureServiceState.WGesturesRunning);
             Win.PaneSuperPolicy(0,0);Win.PanePolicy(0,0,0,0,96,1,0,0);
             if(session!=null){Win.PaneCancelCapture();session.End(true);session=null;trail.Writer.TryWrite(new(button,lastX,lastY,TrailPhase.End));}
             return;
         }
         ulong revision=Win.PanePolicyBegin();
         var (target,dpi,full)=WindowTargets.UnderCursor();
-        bool blocked=!recognitionEnabled||paused||wgRunning||c.Settings.PauseInFullscreen&&full||GestureMatcher.Rule(c,target.ExePath,target.WindowClass)?.Mode==AppRuleMode.Disabled;
+        bool taskbarOrTray=WindowTargets.IsSystemTaskbarOrTray(target.WindowClass);
+        bool blocked=taskbarOrTray||!recognitionEnabled||paused||wgRunning||c.Settings.PauseInFullscreen&&full||GestureMatcher.Rule(c,target.ExePath,target.WindowClass)?.Mode==AppRuleMode.Disabled;
         SetState(wgRunning?GestureServiceState.WGesturesRunning:paused?GestureServiceState.Paused:c.Settings.PauseInFullscreen&&full?GestureServiceState.PausedByFullscreen:GestureServiceState.Running);
         var sp=Volatile.Read(ref superPolicy);
-        bool superBlocked=paused||wgRunning||sp.Fullscreen&&full||GestureMatcher.SuperExcluded(sp.Disabled,target.ExePath);
+        bool superBlocked=taskbarOrTray||wgRunning||sp.Fullscreen&&full||GestureMatcher.SuperExcluded(sp.Disabled,target.ExePath);
         Win.PaneSuperPolicy(superBlocked?0:sp.Button,sp.Hold);
         bool allBlocked=blocked&&(superBlocked||sp.Button==0);
         Win.PanePolicy(target.Window,target.ProcessId,target.Start.X,target.Start.Y,dpi,allBlocked?1:0,blocked?0:(int)c.Settings.EnabledButtons,c.Settings.StationaryTimeoutMs??0);
@@ -190,20 +219,27 @@ public sealed class GestureService : IGestureService
     }
     GestureConfig? publishedPressConfig;
     SuperPolicy? publishedSuperPolicy;
+    MousePolicy? publishedMouse;
     bool publishedPressPaused,publishedRecognition=true;
     void PublishPressPolicy()
     {
-        var c=Config;var sp=Volatile.Read(ref superPolicy);bool blocked=paused||wgRunning;
-        if(ReferenceEquals(c,publishedPressConfig)&&ReferenceEquals(sp,publishedSuperPolicy)&&blocked==publishedPressPaused&&recognitionEnabled==publishedRecognition)return;
-        Win.PanePressPolicyBegin(recognitionEnabled?(int)c.Settings.EnabledButtons:0,c.Settings.StationaryTimeoutMs??0,c.Settings.PauseInFullscreen?1:0,blocked?1:0,sp.Button,sp.Hold,sp.Fullscreen?1:0);
+        var c=Config;var sp=Volatile.Read(ref superPolicy);bool blocked=wgRunning;bool recognize=recognitionEnabled&&!paused;var mouse=Volatile.Read(ref mousePolicy);
+        if(mouse==publishedMouse&&ReferenceEquals(c,publishedPressConfig)&&ReferenceEquals(sp,publishedSuperPolicy)&&blocked==publishedPressPaused&&recognize==publishedRecognition)return;
+        Win.PanePressPolicyBegin(recognize?(int)c.Settings.EnabledButtons:0,c.Settings.StationaryTimeoutMs??0,c.Settings.PauseInFullscreen?1:0,blocked?1:0,sp.Button,sp.Hold,sp.Fullscreen?1:0);
         foreach(var rule in c.Apps)Win.PanePressPolicyRule(rule.ExePath,rule.WindowClass,rule.Mode==AppRuleMode.Disabled?1:0,0);
         foreach(var path in sp.Disabled)Win.PanePressPolicyRule(path,null,1,1);
-        Win.PanePressPolicyCommit();
-        publishedPressConfig=c;publishedSuperPolicy=sp;publishedPressPaused=blocked;publishedRecognition=recognitionEnabled;
+        Win.PanePressMouse(wgRunning?0:mouse.Mask,mouse.Generation,mouse.RecordingWindow);
+        Win.PanePressOverlayMiddle(mouse.OverlayMiddle?1:0);
+        Win.PanePressPolicyCommit();publishedMouse=mouse;
+        publishedPressConfig=c;publishedSuperPolicy=sp;publishedPressPaused=blocked;publishedRecognition=recognize;
     }
     void Consume(Win.NativeEvent e)
     {
-        if(!recognitionEnabled&&e.Kind is >=1 and <=4)return;
+        if((!recognitionEnabled||paused)&&e.Kind is >=1 and <=4)return;
+        if(e.Kind==9){
+            if(MouseCurrent(e.MouseGeneration,e.MouseRevision))MouseHotkey?.Invoke(e.Value,e.MouseGeneration,e.MouseRevision);
+            return;
+        }
         lastX=e.X;lastY=e.Y;
         switch(e.Kind){
             case 1:

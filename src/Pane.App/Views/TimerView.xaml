@@ -74,26 +74,29 @@
                 <Border x:Name="ModeHost" Grid.Column="1"/>
             </Grid>
 
-            <!-- 多久以后：常用时长 + 自己填分钟 -->
-            <StackPanel x:Name="AfterRow" Orientation="Horizontal" Spacing="6" Margin="48,0,0,0">
-                <StackPanel x:Name="Picks" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"/>
-                <!-- 输入框照组件库 .field：控件底 + 描边；清除按钮去掉（框太窄） -->
-                <Border Background="{ThemeResource PaneFillControlBrush}" BorderBrush="{ThemeResource PaneStrokeBrush}" BorderThickness="1" CornerRadius="{StaticResource PaneRadiusControl}" VerticalAlignment="Center">
-                    <TextBox x:Name="MinutesBox" Width="48" Height="{StaticResource PaneControlSm}" MinHeight="0" Padding="8,4,8,0" TextAlignment="Center"
-                             FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextSm}" InputScope="Number" TextChanged="OnMinutesChanged"
-                             IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
-                </Border>
-                <TextBlock Text="{x:Bind loc:Strings.Timer_MinutesUnit}" VerticalAlignment="Center" FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextSm}" Foreground="{ThemeResource PaneText2Brush}"/>
-            </StackPanel>
-            <!-- 指定时刻：HH:MM，过了就是明天 -->
-            <StackPanel x:Name="AtRow" Orientation="Horizontal" Spacing="8" Margin="48,0,0,0" Visibility="Collapsed">
-                <Border Background="{ThemeResource PaneFillControlBrush}" BorderBrush="{ThemeResource PaneStrokeBrush}" BorderThickness="1" CornerRadius="{StaticResource PaneRadiusControl}" VerticalAlignment="Center">
-                    <TextBox x:Name="TimeBox" Width="80" Height="{StaticResource PaneControlSm}" MinHeight="0" Padding="8,4,8,0" TextAlignment="Center"
-                             FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextSm}" TextChanged="OnTimeChanged"
-                             IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
-                </Border>
-                <TextBlock x:Name="TomorrowText" VerticalAlignment="Center" FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}" Foreground="{ThemeResource PaneText3Brush}"/>
-            </StackPanel>
+            <!-- 「多久以后」「指定时刻」两组叠在同一格：切换时交叉淡化（PANE-62） -->
+            <Grid>
+                <!-- 多久以后：常用时长 + 自己填分钟 -->
+                <StackPanel x:Name="AfterRow" Orientation="Horizontal" Spacing="6" Margin="48,0,0,0">
+                    <StackPanel x:Name="Picks" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"/>
+                    <!-- 输入框照组件库 .field：控件底 + 描边；清除按钮去掉（框太窄） -->
+                    <Border Background="{ThemeResource PaneFillControlBrush}" BorderBrush="{ThemeResource PaneStrokeBrush}" BorderThickness="1" CornerRadius="{StaticResource PaneRadiusControl}" VerticalAlignment="Center">
+                        <TextBox x:Name="MinutesBox" Width="48" Height="{StaticResource PaneControlSm}" MinHeight="0" Padding="8,4,8,0" TextAlignment="Center"
+                                 FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextSm}" InputScope="Number" TextChanged="OnMinutesChanged"
+                                 IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
+                    </Border>
+                    <TextBlock Text="{x:Bind loc:Strings.Timer_MinutesUnit}" VerticalAlignment="Center" FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextSm}" Foreground="{ThemeResource PaneText2Brush}"/>
+                </StackPanel>
+                <!-- 指定时刻：HH:MM，过了就是明天 -->
+                <StackPanel x:Name="AtRow" Orientation="Horizontal" Spacing="8" Margin="48,0,0,0" Visibility="Collapsed">
+                    <Border Background="{ThemeResource PaneFillControlBrush}" BorderBrush="{ThemeResource PaneStrokeBrush}" BorderThickness="1" CornerRadius="{StaticResource PaneRadiusControl}" VerticalAlignment="Center">
+                        <TextBox x:Name="TimeBox" Width="80" Height="{StaticResource PaneControlSm}" MinHeight="0" Padding="8,4,8,0" TextAlignment="Center"
+                                 FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextSm}" TextChanged="OnTimeChanged"
+                                 IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
+                    </Border>
+                    <TextBlock x:Name="TomorrowText" VerticalAlignment="Center" FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}" Foreground="{ThemeResource PaneText3Brush}"/>
+                </StackPanel>
+            </Grid>
 
             <Grid ColumnSpacing="12" Margin="0,2,0,0">
                 <Grid.ColumnDefinitions>

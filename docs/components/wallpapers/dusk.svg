@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+  <!-- 原创壁纸：黄昏山湖。细节较多，用来看出磨砂玻璃的模糊程度 -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a4f8f"/>
+      <stop offset="0.45" stop-color="#c97b8e"/>
+      <stop offset="0.72" stop-color="#f4b37a"/>
+      <stop offset="1" stop-color="#ffd9a0"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff6d8"/>
+      <stop offset="0.5" stop-color="#ffe0a3"/>
+      <stop offset="1" stop-color="#ffcf8a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lake" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e9a07d"/>
+      <stop offset="1" stop-color="#2c3566"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <circle cx="1240" cy="560" r="260" fill="url(#sun)"/>
+  <circle cx="1240" cy="560" r="78" fill="#fff4d6"/>
+  <!-- 云 -->
+  <g fill="#fff" opacity="0.55">
+    <ellipse cx="320" cy="210" rx="180" ry="26"/>
+    <ellipse cx="420" cy="190" rx="120" ry="22"/>
+    <ellipse cx="1500" cy="300" rx="220" ry="20"/>
+    <ellipse cx="1620" cy="280" rx="120" ry="18"/>
+    <ellipse cx="900" cy="140" rx="160" ry="14"/>
+  </g>
+  <!-- 远山 -->
+  <path d="M0 640 L140 560 L260 600 L420 500 L560 590 L700 520 L860 610 L980 560 L1120 630 L1300 540 L1460 610 L1600 520 L1780 600 L1920 560 L1920 700 L0 700 Z" fill="#9d6d8f" opacity="0.85"/>
+  <!-- 中山 -->
+  <path d="M0 700 L180 610 L320 660 L520 560 L700 670 L880 600 L1040 690 L1240 620 L1420 690 L1620 600 L1800 680 L1920 640 L1920 740 L0 740 Z" fill="#6a4b7c"/>
+  <!-- 湖面 -->
+  <rect y="740" width="1920" height="340" fill="url(#lake)"/>
+  <g stroke="#ffe7c2" stroke-width="3" stroke-linecap="round" opacity="0.8">
+    <line x1="1140" y1="770" x2="1340" y2="770"/>
+    <line x1="1170" y1="800" x2="1310" y2="800"/>
+    <line x1="1190" y1="830" x2="1290" y2="830"/>
+    <line x1="1210" y1="862" x2="1270" y2="862"/>
+    <line x1="1222" y1="896" x2="1258" y2="896"/>
+  </g>
+  <g stroke="#fff" stroke-width="2" opacity="0.25">
+    <line x1="80" y1="800" x2="380" y2="800"/>
+    <line x1="520" y1="850" x2="760" y2="850"/>
+    <line x1="200" y1="920" x2="520" y2="920"/>
+    <line x1="1500" y1="830" x2="1820" y2="830"/>
+    <line x1="1400" y1="960" x2="1700" y2="960"/>
+    <line x1="700" y1="1000" x2="980" y2="1000"/>
+  </g>
+  <!-- 近处松林剪影 -->
+  <g fill="#231a35">
+    <path d="M0 1080 L0 760 L40 700 L60 760 L90 660 L130 770 L160 690 L200 790 L240 720 L280 820 L320 1080 Z"/>
+    <path d="M1920 1080 L1920 720 L1880 660 L1850 740 L1810 640 L1770 750 L1730 690 L1700 790 L1660 740 L1620 840 L1580 1080 Z"/>
+  </g>
+  <!-- 飞鸟 -->
+  <g fill="none" stroke="#2b2240" stroke-width="3" stroke-linecap="round">
+    <path d="M700 330 q12 -10 24 0 q12 -10 24 0"/>
+    <path d="M760 300 q9 -8 18 0 q9 -8 18 0"/>
+    <path d="M820 345 q8 -7 16 0 q8 -7 16 0"/>
+  </g>
+</svg>

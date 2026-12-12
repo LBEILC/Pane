@@ -56,7 +56,7 @@ internal sealed partial class UpdateService : IUpdateService, IDisposable
     async Task TickAsync() { if (!disposed && automatic()) await CheckOperation(lifetime.Token, true).ConfigureAwait(false); }
     void Set(UpdateState state, string? error = null) { State = state; Error = error; FailedStep = state == UpdateState.Failed ? activeStep : null; Changed?.Invoke(this, EventArgs.Empty); }
     public Task CheckAsync(CancellationToken cancellationToken) => CheckOperation(cancellationToken, false);
-    async Task CheckCore(CancellationToken token)
+    async Task CheckCore(CancellationToken token, bool scheduled)
     {
             var selection = selectedSource();
             if (selection == UpdateSource.GitHub && DateTimeOffset.UtcNow < retryAfter) return;
@@ -70,7 +70,7 @@ internal sealed partial class UpdateService : IUpdateService, IDisposable
             bool allowAutomatic = true;
             if (selection == UpdateSource.MirrorChyan && await CheckMirror(token).ConfigureAwait(false))
                 allowAutomatic = CdkStatus is not (MirrorCdkStatus.Invalid or MirrorCdkStatus.Mismatched or MirrorCdkStatus.Blocked);
-            else if (selection != UpdateSource.PaneCloud || !await CheckCloud(token).ConfigureAwait(false))
+            else if (selection != UpdateSource.PaneCloud || !await CheckCloud(token, !scheduled).ConfigureAwait(false))
                 await CheckGitHub(token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (Latest == null) { if (State != UpdateState.Failed) Set(UpdateState.UpToDate); return; }
@@ -111,18 +111,24 @@ internal sealed partial class UpdateService : IUpdateService, IDisposable
         if (portable) throw new InvalidOperationException();
         if (disposed || !await gate.WaitAsync(0, cancellationToken).ConfigureAwait(false)) return;
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
-        try { if (Latest != null) await DownloadCore(cancel.Token).ConfigureAwait(false); }
+        try
+        {
+            if (Latest != null && CloudFallbackReason == "low_quota" && selectedSource() == UpdateSource.PaneCloud &&
+                ActiveCloudAccount?.Profile?.Subscription.Traffic?.RemainingBytes > 0 && await CheckCloud(cancel.Token, true).ConfigureAwait(false))
+                CloudFallbackReason = null;
+            if (Latest != null) await DownloadCore(cancel.Token, usePack: true).ConfigureAwait(false);
+        }
         catch (OperationCanceledException) { Set(cancel.IsCancellationRequested ? UpdateState.Available : UpdateState.Failed, cancel.IsCancellationRequested ? null : Strings.Update_DownloadTimeout); }
         catch (Exception e) when (Expected(e)) { Set(UpdateState.Failed, Message(e)); }
         finally { gate.Release(); }
     }
-    async Task DownloadCore(CancellationToken token)
+    async Task DownloadCore(CancellationToken token, bool usePack = false)
     {
         activeStep = UpdateStep.Download;
         if (TryReuseReady()) return;
         if (cloudFiles != null)
         {
-            try { await DownloadCloud(token).ConfigureAwait(false); return; }
+            try { await DownloadCloud(token, usePack).ConfigureAwait(false); return; }
             catch (CloudUnavailable failure)
             {
                 CloudFallbackReason = failure.Message;

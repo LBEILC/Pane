@@ -50,7 +50,8 @@ bool Accessible(HWND h){
     DWORD pid=0;GetWindowThreadProcessId(h,&pid);HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);if(!process)return false;
     DWORD target=Integrity(process),self=Integrity(GetCurrentProcess());CloseHandle(process);return target!=MAXDWORD&&self!=MAXDWORD&&target<=self;
 }
-bool Send(HWND h,UINT message,WPARAM w,LPARAM l,DWORD_PTR& result){return SendMessageTimeoutW(h,message,w,l,SMTO_ABORTIFHUNG|SMTO_BLOCK,1500,&result)!=0;}
+constexpr UINT DialogMessageTimeoutMs=1500;
+bool Send(HWND h,UINT message,WPARAM w,LPARAM l,DWORD_PTR& result){return SendMessageTimeoutW(h,message,w,l,SMTO_ABORTIFHUNG|SMTO_BLOCK,DialogMessageTimeoutMs,&result)!=0;}
 bool ReadFilename(HWND edit,std::wstring& text,UINT timeout=50){
     wchar_t buffer[32768]{};DWORD_PTR result=0;
     if(!SendMessageTimeoutW(edit,WM_GETTEXT,32768,reinterpret_cast<LPARAM>(buffer),SMTO_ABORTIFHUNG|SMTO_BLOCK,timeout,&result))return false;
@@ -75,7 +76,9 @@ bool Jump(HWND dialog,const wchar_t* path,bool automatic=false,HWND (WINAPI *for
     // 尾斜杠明确表示目录，避免目标名称被当成文件提交。消息定向发送，不借用剪贴板或全局键盘。
     std::wstring folder(path);if(folder.back()!=L'\\')folder+=L'\\';
     std::wstring latest;
-    if(automatic&&(!ReadFilename(edit,latest)||latest!=initial->text||foreground()!=dialog))return false;
+    // 识别线程可以在 50 ms 超时后再探测，跳转线程只有这一次写入前复核。
+    // 给正在枚举目录的对话框与其他定向消息相同的响应时间，再检查输入和前台。
+    if(automatic&&(!ReadFilename(edit,latest,DialogMessageTimeoutMs)||latest!=initial->text||foreground()!=dialog))return false;
     auto cancelled=[&]{return navigation&&WaitForSingleObject(navigation->cancel,0)==WAIT_OBJECT_0;};
     if(cancelled())return false;
     bool written=WriteFilename(edit,folder.c_str());
@@ -125,6 +128,7 @@ struct KeyBinding {
     bool operator==(const KeyBinding& other)const{return modifiers==other.modifiers&&key==other.key;}
 };
 bool RegisterKey(int id,KeyBinding key={}){
+    if(!key.key)return false;
     if(RegisterHotKey(nullptr,id,key.modifiers|MOD_NOREPEAT,key.key))return true;
     DWORD error=GetLastError();std::wstring name;
     if(key.modifiers&MOD_CONTROL)name+=L"Ctrl+";if(key.modifiers&MOD_ALT)name+=L"Alt+";
@@ -163,7 +167,9 @@ struct Service {
         if(keys.dialog==dialog)return;int failed=0;
         keys.Change(dialog,[&](int id){
             if(id==2&&config.jump==config.menu)return false;
-            bool ok=registerKey(id,id==1?config.jump:config.menu);if(!ok)failed|=id;return ok;
+            auto key=id==1?config.jump:config.menu;
+            if(!key.key)return false;
+            bool ok=registerKey(id,key);if(!ok)failed|=id;return ok;
         },unregisterKey);
         if(dialog)Problem(failed);
     }
@@ -189,7 +195,7 @@ struct Service {
         if(!config.enabled)return;auto window=foreground();auto name=Class(window);
         bool entered=observedForeground!=window;observedForeground=window;
         if(pending&&pending!=window)CancelPending();
-        if(name==L"CabinetWClass"||name==L"ExploreWClass"){
+        if(name==L"CabinetWClass"||name==L"ExploreWClass"||name==L"ArkeWindow"){
             std::lock_guard<std::mutex> lock(mutex);
             for(auto i=activated.begin();i!=activated.end();)if(!IsWindow(i->first))i=activated.erase(i);else ++i;
             activated[window]=++sequence;
@@ -208,7 +214,7 @@ struct Service {
             if(pending){timer=SetTimer(nullptr,0,40,nullptr);if(!timer)CancelPending();}
         }
     }
-    void Destroyed(HWND window){if(window&&window==tracker.dialog)tracker.Stop(true);seen.erase(window);{std::lock_guard<std::mutex> lock(mutex);initialFilenames.erase(window);}if(pending==window)CancelPending();if(keys.dialog==window)Register(nullptr);if(observedForeground==window)observedForeground=nullptr;}
+    void Destroyed(HWND window){if(window&&window==tracker.dialog)tracker.Stop(true);seen.erase(window);{std::lock_guard<std::mutex> lock(mutex);initialFilenames.erase(window);activated.erase(window);}if(pending==window)CancelPending();if(keys.dialog==window)Register(nullptr);if(observedForeground==window)observedForeground=nullptr;}
     void Apply(Configuration next){
         if(!next.enabled||!next.dialogChanged)tracker.Stop(false);
         tracker.Configure(next);
@@ -229,7 +235,7 @@ struct Service {
     void Run(){
         current=this;thread=GetCurrentThreadId();MSG msg{};PeekMessageW(&msg,nullptr,WM_USER,WM_USER,PM_NOREMOVE);
         std::vector<HWND> existing;
-        EnumWindows([](HWND window,LPARAM data)->BOOL{auto type=Class(window);if(type==L"CabinetWClass"||type==L"ExploreWClass")reinterpret_cast<std::vector<HWND>*>(data)->push_back(window);return TRUE;},reinterpret_cast<LPARAM>(&existing));
+        EnumWindows([](HWND window,LPARAM data)->BOOL{auto type=Class(window);if(type==L"CabinetWClass"||type==L"ExploreWClass"||type==L"ArkeWindow")reinterpret_cast<std::vector<HWND>*>(data)->push_back(window);return TRUE;},reinterpret_cast<LPARAM>(&existing));
         for(auto i=existing.rbegin();i!=existing.rend();++i)activated[*i]=++sequence;
         Apply(config);SetEvent(ready);
         while(GetMessageW(&msg,nullptr,0,0)>0){
@@ -252,9 +258,9 @@ std::wstring Display(const std::wstring& path){
     if(SUCCEEDED(SHCreateItemFromParsingName(path.c_str(),nullptr,IID_PPV_ARGS(&item)))&&SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY,&text))){std::wstring result(text);CoTaskMemFree(text);return result;}
     return PathFindFileNameW(path.c_str());
 }
-std::vector<Entry> Entries(Service* service,bool showRecent=true){
+std::vector<Entry> Entries(Service* service,bool showRecent=true,int recentLimit=8){
     Apartment apartment;std::vector<Entry> entries;std::map<HWND,unsigned long long> activated;
-    {std::lock_guard<std::mutex> lock(service->mutex);activated=service->activated;}
+    if(service){std::lock_guard<std::mutex> lock(service->mutex);activated=service->activated;}
     ComPtr<IShellWindows> windows;
     if(SUCCEEDED(CoCreateInstance(CLSID_ShellWindows,nullptr,CLSCTX_ALL,IID_PPV_ARGS(&windows)))){
         long count=0;windows->get_Count(&count);
@@ -282,8 +288,21 @@ std::vector<Entry> Entries(Service* service,bool showRecent=true){
             wchar_t path[32768]{};if(SUCCEEDED(link->GetPath(path,32768,nullptr,SLGP_RAWPATH)))entries.push_back({nullptr,path,L"",true,(static_cast<unsigned long long>(data.ftLastWriteTime.dwHighDateTime)<<32)|data.ftLastWriteTime.dwLowDateTime});
         }while(FindNextFileW(find,&data));FindClose(find);}
     }
-    auto result=Select(std::move(entries),[](const std::wstring& path){return PathIsDirectoryW(path.c_str())!=FALSE;},showRecent);
-    for(auto& e:result)e.name=Display(e.path);return result;
+    auto result=Select(std::move(entries),[](const std::wstring& path){return PathIsDirectoryW(path.c_str())!=FALSE;},showRecent,recentLimit);
+    int recentNames = 0;
+    for (auto& e : result) {
+        if (!e.recent || ++recentNames <= 8) {
+            e.name = Display(e.path);
+            continue;
+        }
+        // 仅供跨组去重后补位的候选不再访问目录（可能在慢速网络盘）。
+        SHFILEINFOW info{};
+        if (SHGetFileInfoW(e.path.c_str(), FILE_ATTRIBUTE_DIRECTORY, &info, sizeof(info), SHGFI_USEFILEATTRIBUTES | SHGFI_DISPLAYNAME))
+            e.name = info.szDisplayName;
+        if (e.name.empty()) e.name = PathFindFileNameW(e.path.c_str());
+        if (e.name.empty()) e.name = e.path;
+    }
+    return result;
 }
 }
 API void* PaneFolderJumpStart(Trigger trigger){
@@ -317,6 +336,46 @@ API void PaneFolderJumpApply(void* value,int enabled,UINT jumpMods,UINT jumpKey,
     PaneFolderJumpApplySearch(value,enabled,jumpMods,jumpKey,menuMods,menuKey,automatic,nullptr,0);
 }
 API void PaneFolderJumpEntriesFiltered(void* value,EntryCallback callback,int recent){try{for(const auto& e:Entries(static_cast<Service*>(value),recent!=0))callback(e.path.c_str(),e.name.c_str(),e.recent?1:0);}catch(...){}}
+// 原生候选预留最多 8 个最近项，供合并 Arke 后补足；两个序号都没有才比较 Z 序。
+API void PaneFolderJumpCandidates(void* value, EntryCallback callback, int recent, int recentLimit,
+    HWND* explorer, unsigned long long* explorerOrder) {
+    *explorer = nullptr;
+    *explorerOrder = 0;
+    try {
+        auto service = static_cast<Service*>(value);
+        auto entries = Entries(service, recent != 0, recentLimit);
+        for (const auto& e : entries) callback(e.path.c_str(), e.name.c_str(), e.recent ? 1 : 0);
+        if (!entries.empty() && !entries.front().recent) {
+            *explorer = entries.front().window;
+            *explorerOrder = entries.front().order;
+        }
+    } catch (...) {}
+}
+
+API void PaneFolderJumpArkeOrder(void* value, HWND explorer, unsigned long long explorerOrder, HWND arke,
+    unsigned long long* arkeOrder, int* arkeAbove) {
+    *arkeOrder = 0;
+    *arkeAbove = 0;
+    try {
+        if (!arke || !explorer) return;
+        auto service = static_cast<Service*>(value);
+        if (service) {
+            std::lock_guard<std::mutex> lock(service->mutex);
+            auto it = service->activated.find(arke);
+            if (it != service->activated.end()) *arkeOrder = it->second;
+        }
+        if (*arkeOrder || explorerOrder) return;
+        struct Positions { HWND explorer, arke; bool sawExplorer, sawArke, arkeFirst; };
+        Positions order{explorer, arke, false, false, false};
+        EnumWindows([](HWND hwnd, LPARAM param)->BOOL {
+            auto& p = *reinterpret_cast<Positions*>(param);
+            if (hwnd == p.arke) { p.sawArke = true; p.arkeFirst = !p.sawExplorer; }
+            if (hwnd == p.explorer) p.sawExplorer = true;
+            return !(p.sawExplorer && p.sawArke);
+        }, reinterpret_cast<LPARAM>(&order));
+        *arkeAbove = order.sawExplorer && order.sawArke && order.arkeFirst;
+    } catch (...) {}
+}
 API int PaneFolderJumpAutoTo(void* value,HWND dialog,const wchar_t* path){try{return value&&static_cast<Service*>(value)->AutomaticTo(dialog,path)?1:0;}catch(...){return 0;}}
 
 // 只在服务线程读取真实句柄和注册状态；调用方负责与停止串行。

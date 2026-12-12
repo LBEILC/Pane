@@ -21,15 +21,21 @@ public sealed partial class ClipRow : INotifyPropertyChanged
 
     /// <param name="index">在可选中序列里的位置（含已固定区的展开行）。</param>
     /// <param name="number">Alt+数字的编号，1～9；0 = 不编号（已固定区的条目，见 docs/design.md「剪贴板已固定区可折叠」）。</param>
-    public ClipRow(ClipEntry entry, int index, int number, string query, IClipRowActions actions)
+    /// <param name="rowWidth">内容列宽（DIP），面板宽度减去两边留白和类型图标；面板可拖动调宽后跟着变（issue 124）。</param>
+    public ClipRow(ClipEntry entry, int index, int number, string query, IClipRowActions actions, double rowWidth = 290)
     {
+        ThumbRowWidth = Math.Max(ThumbMinHeight, rowWidth);
         Entry = entry;
         Index = index;
         Number = number;
         this.actions = actions;
         Body = new ClipText(entry.Text ?? string.Empty, query);
         if (entry.Kind == ClipKind.Image && entry.SourceDevice is not null && entry.Thumbnail is null) actions.EnsureThumbnail(entry.Id);
-        FileLines = (entry.Files ?? []).Select(f => new ClipText(System.IO.Path.GetFileName(f), query)).ToList();
+        // 文件：本机复制的每行一个文件名；别的电脑来的（187）每行再带状态（大小 / 进度 / 已收到），下面一行写整组的状态
+        FileLines = entry.FileItems is { } items
+            ? items.Select(f => new ClipFileLine(f, query)).ToList()
+            : (entry.Files ?? []).Select(f => new ClipFileLine(System.IO.Path.GetFileName(f), query)).ToList();
+        RefreshFileNote();
         // 有本机位图就用 Image 显示（issue 21：ImageBrush 画在背景上时，图解码好了也常常要等别的东西触发重绘才出来，看着就是空白很久）；
         // 没有路径的（演示数据）用渐变底
         if (entry.Thumbnail is { Path: { } path }) ThumbPicture = new BitmapImage(new Uri(path));
@@ -61,12 +67,42 @@ public sealed partial class ClipRow : INotifyPropertyChanged
     public int Index { get; }
     public int Number { get; }
     public ClipText Body { get; }
-    public List<ClipText> FileLines { get; }
+    public List<ClipFileLine> FileLines { get; }
+
+    // ---- 别的电脑来的文件（187）：整组状态一行 + 行尾「立即获取 / 取消获取 / 重试」 ----
+    string? fileNote;
+    bool fileNoteWarn;
+    string fileNoteGlyph = "info";
+    /// <summary>整组状态（正在接收 46% · 局域网直传 / 已收到 1/3 个 / 不能获取的原因）；本机条目和全部收到时为 null。</summary>
+    public string? FileNote => fileNote;
+    public string FileNoteGlyph => fileNoteGlyph;
+    public Visibility FileNoteVisibility => V(fileNote is not null);
+    /// <summary>不能获取时图标用警告色（两个图标二选一，主题色跟着深浅色走）。</summary>
+    public Visibility FileNoteWarnVisibility => V(fileNote is not null && fileNoteWarn);
+    public Visibility FileNoteIconVisibility => V(fileNote is not null && !fileNoteWarn);
+    public string FileActionGlyph => ClipFileText.Active(Entry) ? "stop" : ClipFileText.HasRetry(Entry) ? "refresh" : "download";
+    public string FileActionTip => ClipFileText.Active(Entry) ? Strings.Clipboard_FileCancel : ClipFileText.HasRetry(Entry) ? Strings.Common_Retry : Strings.Clipboard_FileFetch;
+    public Visibility FileActionVisibility => V(ClipFileText.Active(Entry) || ClipFileText.CanFetch(Entry));
+    public void FileAction() => actions.FileAction(this);
+
+    void RefreshFileNote()
+    {
+        (fileNote, fileNoteWarn, fileNoteGlyph) = ClipFileText.Note(Entry, FileLines);
+        Changed(nameof(FileNote)); Changed(nameof(FileNoteVisibility)); Changed(nameof(FileNoteGlyph)); Changed(nameof(FileNoteWarnVisibility)); Changed(nameof(FileNoteIconVisibility));
+    }
+
+    /// <summary>传输进度（高频）：只改那一行和整组状态，不重建列表。</summary>
+    public void ApplyProgress(ClipFileProgress p)
+    {
+        if (FileLines.Find(l => l.FileId == p.FileId) is not { } line) return;
+        line.Progress(p.VerifiedBytes, p.Length);
+        RefreshFileNote();
+    }
     /// <summary>缩略图框的底：只有演示数据（没有位图路径）用渐变。</summary>
     public Brush? Thumb { get; }
     /// <summary>缩略图位图（服务生成好的本机 PNG）。</summary>
     public ImageSource? ThumbPicture { get; }
-    bool HasThumb => Entry.Thumbnail is not null;
+    public bool HasThumb => Entry.Thumbnail is not null;
     public Brush? Swatch { get; }
     public Brush? SourceBrush { get; }
     /// <summary>来源程序的真实小图标（服务缓存的 PNG）。有它就不画渐变图块。</summary>
@@ -85,27 +121,28 @@ public sealed partial class ClipRow : INotifyPropertyChanged
         ClipKind.Color => "drop",
         ClipKind.Image => "image",
         // 文件：复制的是图片（服务给了缩略图）用图片图标；看着都是文件夹（没有扩展名）用文件夹；其余用文档（原来一律是文件夹）
-        ClipKind.Files => HasThumb ? "image" : (Entry.Files ?? []).All(f => !System.IO.Path.HasExtension(f)) ? "folder" : "doc",
+        ClipKind.Files => HasThumb ? "image" : Entry.FileItems is not null ? "doc" : (Entry.Files ?? []).All(f => !System.IO.Path.HasExtension(f)) ? "folder" : "doc",
         _ => "text",
     };
     public string SourceGlyph => Entry.SourceIcon?.Glyph ?? "app";
     public string Hotkey => Number > 0 ? $"Alt {Number}" : "";
 
     static Visibility V(bool b) => b ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility TextVisibility => V(Entry.Kind is ClipKind.Text or ClipKind.Link);
-    public Visibility CodeVisibility => V(Entry.Kind == ClipKind.Code);
-    public Visibility ColorVisibility => V(Entry.Kind == ClipKind.Color);
-    public Visibility ThumbVisibility => V(HasThumb);
+    public bool IsText => Entry.Kind is ClipKind.Text or ClipKind.Link;
+    public bool IsCode => Entry.Kind == ClipKind.Code;
+    public bool IsColor => Entry.Kind == ClipKind.Color;
 
-    // 缩略图框：按原图比例。行内容宽约 290；宽图铺满一行（高按比例，最矮 56，太扁的裁两边），
-    // 不够宽的图限高 ThumbMaxHeight、宽按比例靠左
-    const double ThumbRowWidth = 290, ThumbMaxHeight = 140, ThumbMinHeight = 56;
+    // 缩略图框：按原图比例。行内容宽随面板宽度（标准 372 时约 290）；宽图铺满一行（高按比例，最矮 56，太扁的裁两边），
+    // 不够宽的图限高 ThumbMaxHeight、宽按比例靠左。面板再宽，铺满一行的图也不高过 ThumbMaxHeight
+    const double ThumbMaxHeight = 140, ThumbMinHeight = 56;
+    readonly double ThumbRowWidth;
     double Ratio => Entry.ImageWidth is int w && w > 0 && Entry.ImageHeight is int h && h > 0 ? (double)w / h : 16.0 / 9;
     bool ThumbFillsRow => Ratio >= ThumbRowWidth / ThumbMaxHeight;
     public double ThumbHeight => ThumbFillsRow ? Math.Max(ThumbMinHeight, Math.Round(ThumbRowWidth / Ratio)) : ThumbMaxHeight;
     public double ThumbWidth => ThumbFillsRow ? double.NaN : Math.Max(ThumbMinHeight, Math.Round(ThumbMaxHeight * Ratio));
     public HorizontalAlignment ThumbAlign => ThumbFillsRow ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
-    public Visibility FilesVisibility => V(Entry.Kind == ClipKind.Files);
+    public bool IsFiles => Entry.Kind == ClipKind.Files;
+    public bool HasFileItems => Entry.FileItems is { Count: > 0 };
     public Visibility PinVisibility => V(Entry.Pinned);
     public Visibility SourceVisibility => V(SourceBrush is not null);
     public Visibility SourcePictureVisibility => V(SourcePicture is not null);
@@ -158,6 +195,7 @@ public sealed partial class ClipRow : INotifyPropertyChanged
 
     // 来源图标只有几十个程序，按路径缓存；14px 显示，按逻辑像素解码
     static readonly Dictionary<string, ImageSource> icons = new(StringComparer.OrdinalIgnoreCase);
+    internal static void ClearSourceIcons() => icons.Clear();
 
     static ImageSource? LoadIcon(string? path)
     {
@@ -240,6 +278,132 @@ public interface IClipRowActions
     long? OriginalSize(string clipId) => null;
     /// <summary>Pane 云：别的电脑来的图片显示出来了，缩略图还没下载就排队下载（IClipboardCloud.EnsureThumbnail）。</summary>
     void EnsureThumbnail(string clipId) { }
+    /// <summary>别的电脑来的文件（187）：行尾的「立即获取 / 取消获取 / 重试」。</summary>
+    void FileAction(ClipRow row) { }
+}
+
+/// <summary>
+/// 文件条目里的一行（187）：文件名 + 右侧状态（大小、进度、等待中、已收到的对勾）+ 正在接收时一条细进度条。
+/// 本机复制的只有文件名。进度高频更新，只改这一行（OneWay 绑定）。
+/// </summary>
+public sealed partial class ClipFileLine : INotifyPropertyChanged
+{
+    public ClipFileLine(string name, string query) { Name = new ClipText(name, query); }
+    public ClipFileLine(ClipFileItem item, string query)
+    {
+        Name = new ClipText(item.Name, query);
+        FileId = item.FileId;
+        Item = item;
+        Length = item.Length;
+        verified = item.VerifiedBytes;
+    }
+
+    public ClipText Name { get; }
+    public string? FileId { get; }
+    public ClipFileItem? Item { get; }
+    public long Length { get; }
+    long verified;
+
+    public long Verified => Item?.State == ClipFileState.Ready ? Length : Item?.State is ClipFileState.Transferring or ClipFileState.Verifying ? verified : 0;
+    public string Tail => Item is not { } f ? "" : f.State switch
+    {
+        ClipFileState.Ready => "",
+        ClipFileState.Transferring => Percent(verified, Length),
+        ClipFileState.Verifying => Strings.Clipboard_FileVerifyingShort,
+        ClipFileState.Queued => Strings.Clipboard_FileQueued,
+        ClipFileState.Failed => Strings.Clipboard_FileFailed,
+        ClipFileState.Canceled => Strings.Clipboard_FileCanceled,
+        _ when f.Error == "lan_only" => Strings.Clipboard_FileLanOnly,
+        _ => ClipFileText.Size(Length),
+    };
+    public Visibility TailVisibility => Tail.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility CheckVisibility => Item?.State == ClipFileState.Ready ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility BarVisibility => Item?.State is ClipFileState.Transferring or ClipFileState.Verifying ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>进度条填充比例 0～1（ScaleX）。</summary>
+    public double Fraction => Length <= 0 ? 1 : Item?.State == ClipFileState.Verifying ? 1 : Math.Clamp(verified / (double)Length, 0, 1);
+    /// <summary>没收到的文件名稍淡一些（已收到、本机的照常）。</summary>
+    public double NameOpacity => Item is null || Item.State == ClipFileState.Ready ? 1 : 0.78;
+
+    internal void Progress(long bytes, long length)
+    {
+        verified = Math.Min(bytes, length);
+        PropertyChanged?.Invoke(this, new(nameof(Tail)));
+        PropertyChanged?.Invoke(this, new(nameof(Fraction)));
+    }
+
+    static string Percent(long done, long total) => total <= 0 ? "100%" : $"{Math.Clamp(done * 100 / total, 0, 100)}%";
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+}
+
+/// <summary>文件条目（187）的状态文字和能做什么，行和操作列表共用。</summary>
+public static class ClipFileText
+{
+    /// <summary>点「获取」也没用、要等条件变化的原因（契约 IClipboardFileTransfer 的错误代码表）。</summary>
+    static readonly HashSet<string> Final = ["lan_only", "relay_expired", "relay_disabled", "quota_exceeded", "subscription_required", "too_large",
+        "source_changed", "denied", "files_disabled", "not_supported"];
+
+    static bool Running(ClipFileItem f) => f.State is ClipFileState.Queued or ClipFileState.Transferring or ClipFileState.Verifying;
+    static bool Startable(ClipFileItem f) => f.State is not ClipFileState.Ready && !Running(f) && (f.Error is null || !Final.Contains(f.Error));
+
+    /// <summary>有在途（排队、接收、校验）的项。</summary>
+    public static bool Active(ClipEntry e) => e.FileItems?.Any(Running) == true;
+    /// <summary>有还能获取的项（没收到、原因不是「要等条件变化」）。</summary>
+    public static bool CanFetch(ClipEntry e) => e.FileItems?.Any(Startable) == true;
+    /// <summary>能获取的项里有失败或取消过的：按钮写「重试」。</summary>
+    public static bool HasRetry(ClipEntry e) => e.FileItems?.Any(f => Startable(f) && f.State is ClipFileState.Failed or ClipFileState.Canceled) == true;
+    /// <summary>已经收到、能粘贴的项数。</summary>
+    public static int ReadyCount(ClipEntry e) => e.FileItems?.Count(f => f.State == ClipFileState.Ready) ?? 0;
+
+    public static string Size(long b) => b >= 1L << 30 ? $"{b / 1073741824.0:0.#} GB" : b >= 1 << 20 ? $"{b / 1048576.0:0.#} MB" : $"{Math.Max(1, b >> 10)} KB";
+    static string Route(ClipFileRoute r) => r == ClipFileRoute.Relay ? Strings.Clipboard_FileRelay : Strings.Clipboard_FileLan;
+    static string RouteGlyph(ClipFileRoute r) => r == ClipFileRoute.Relay ? "cloud" : "monitor";
+
+    /// <summary>错误代码 → 给用户看的一句。device 是源设备名。</summary>
+    public static string Error(string code, string device) => code switch
+    {
+        "lan_only" => Strings.Clipboard_FileError_LanOnly,
+        "source_offline" => string.Format(Strings.Clipboard_FileError_SourceOffline, device),
+        "relay_disabled" => Strings.Clipboard_FileError_RelayDisabled,
+        "relay_expired" => string.Format(Strings.Clipboard_FileError_RelayExpired, device),
+        "relay_pending" => string.Format(Strings.Clipboard_FileError_RelayPending, device),
+        "quota_exceeded" => Strings.Clipboard_FileError_Quota,
+        "subscription_required" => Strings.Clipboard_FileError_Subscription,
+        "too_large" => Strings.Clipboard_FileError_TooLarge,
+        "source_changed" => Strings.Clipboard_FileError_SourceChanged,
+        "disk_full" => Strings.Clipboard_FileError_DiskFull,
+        "verify_failed" => Strings.Clipboard_FileError_Verify,
+        "denied" => Strings.Clipboard_FileError_Denied,
+        "blocked" => string.Format(Strings.Clipboard_FileError_Blocked, device),
+        "network" => Strings.Cloud_Error_Network,
+        "files_disabled" => Strings.Clipboard_FileError_Disabled,
+        _ => Strings.Clipboard_FileError_Failed,
+    };
+
+    /// <summary>整组一行：(文字, 是否警告, 图标)。本机条目、全部收到时文字为 null。lines 给了时进度按行上最新的已验证字节算。</summary>
+    public static (string? Text, bool Warn, string Glyph) Note(ClipEntry e, IReadOnlyList<ClipFileLine>? lines = null)
+    {
+        if (e.FileItems is not { Count: > 0 } items) return (null, false, "info");
+        string device = e.SourceDevice ?? Strings.Clipboard_OtherDevice;
+        int ready = items.Count(f => f.State == ClipFileState.Ready);
+        if (items.Any(Running))
+        {
+            if (items.Where(Running).All(f => f.State == ClipFileState.Verifying)) return (Strings.Clipboard_FilesVerifying, false, "check");
+            long total = items.Sum(f => f.Length), done = lines is { Count: > 0 } ? lines.Sum(l => l.Verified) : items.Sum(f => f.State == ClipFileState.Ready ? f.Length : f.VerifiedBytes);
+            var route = (items.FirstOrDefault(f => f.State == ClipFileState.Transferring) ?? items.First(Running)).Route;
+            string pct = total <= 0 ? "100%" : $"{Math.Clamp(done * 100 / total, 0, 100)}%";
+            return (string.Format(Strings.Clipboard_FilesReceiving, pct, Route(route)), false, RouteGlyph(route));
+        }
+        if (ready == items.Count) return (null, false, "check");
+        if (ready > 0) return (string.Format(Strings.Clipboard_FilesPartial, ready, items.Count), false, "check");
+        // 一项都没收到：先说不能获取的原因；没有原因就写大小和会走哪条路
+        if (items.FirstOrDefault(f => f.Error is { } code && code != "canceled") is { Error: { } error }) return (Error(error, device), true, "warn");
+        if (items.All(f => f.State == ClipFileState.Evicted)) return (Strings.Clipboard_FileEvicted, false, "info");
+        var size = Size(items.Sum(f => f.Length));
+        return items.All(f => f.Route == ClipFileRoute.Relay)
+            ? (string.Format(Strings.Clipboard_FilesAvailableRelay, size), false, "cloud")
+            : (string.Format(Strings.Clipboard_FilesAvailableLan, size), false, "monitor");
+    }
 }
 
 /// <summary>标签色点（令牌 PaneTag1～6）。</summary>

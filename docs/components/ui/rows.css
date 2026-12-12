@@ -1,0 +1,40 @@
+/* 设置分组和设置行（<pane-group>、<pane-row>、<pane-list-row>）。照 WinUI 的 Views/SettingsView.Layout.cs：
+ *   分组：组间 20（第一组 8）；标题 sm 半粗 text-2、离底板 8、左 2；底板圆角 item、控件底 + 描边，行与行之间一条分隔线；说明 xs text-3、行高 18、上 6
+ *   设置行：最低 56、内边距 10 14、列间 16；标题 md text-1；说明 xs text-3、行高 18、离标题 2；控件间距 8
+ *   列表行：最低 48、内边距 8 14、列间 12；图块 30（圆角 8、控件底 + 描边、图形 16 text-2）；副标题离标题 1（mono：等宽 11）；行尾按钮间距 6
+ * 类名照旧（.group / .rows / .srow / .lrow），页面里针对这些类名的版式（如设置页的 .srow .seg 最小宽度）照常生效。 */
+pane-group, pane-row, pane-list-row { display: block; }
+.group { margin-top: 20px; }
+.group:first-child { margin-top: 8px; }
+.group-title { margin: 0 0 8px 2px; font-size: var(--text-sm); font-weight: 600; color: var(--text-2); }
+.rows { border-radius: var(--radius-item); background: var(--fill-control); box-shadow: inset 0 0 0 1px var(--stroke); }
+.group-note { margin: 6px 2px 0; font-size: var(--text-xs); line-height: 18px; color: var(--text-3); }
+.group-note a { color: var(--text-2); }
+
+.srow { display: flex; align-items: center; gap: 16px; min-height: 56px; padding: 10px 14px; box-sizing: border-box; }
+.srow + .srow, .lrow + .lrow, .srow + .lrow, .lrow + .srow { border-top: 1px solid var(--stroke); }
+.srow-text { flex: 1; min-width: 0; }
+.srow-label { font-size: var(--text-md); color: var(--text-1); }
+.srow-desc { margin-top: 2px; font-size: var(--text-xs); line-height: 18px; color: var(--text-3); }
+.srow-ctl { flex: none; display: flex; align-items: center; gap: 8px; }
+.srow.sub { padding-left: 34px; }
+.srow.disabled .srow-text { opacity: 0.45; }
+
+.lrow { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 14px; box-sizing: border-box; }
+.lrow .ic { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex: none; background: var(--fill-control); box-shadow: inset 0 0 0 1px var(--stroke); color: var(--text-2); }
+.lrow .ic svg { width: 16px; height: 16px; }
+.lrow-text { flex: 1; min-width: 0; }
+.lrow-label { font-size: var(--text-md); color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lrow-sub { margin-top: 1px; font-size: var(--text-xs); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lrow-sub.mono, .lrow-sub code { font-family: var(--font-mono); font-size: 11px; }
+.lrow-tail { flex: none; display: flex; align-items: center; gap: 6px; }
+
+/* ---------- 放置区：能把文件拖进来的列表（设置页「常用文件和文件夹」「便携软件」） ----------
+ * 平时就是普通列表；拖着文件经过时加 .over：虚线描边 + 悬停底，原内容变淡，中间写 data-hint（「松开添加」）
+ * <div class="rows drop-zone" data-hint="松开添加">…</div>
+ * WinUI：Views/Controls/DropZone（AllowDrop + DragOver / Drop，放置状态照这里画） */
+.drop-zone { position: relative; transition: background var(--dur-fast) var(--ease-smooth), box-shadow var(--dur-fast) var(--ease-smooth); }
+.drop-zone > * { transition: opacity var(--dur-fast) var(--ease-smooth); }
+.drop-zone.over { background: var(--fill-hover); box-shadow: none; outline: 1.5px dashed var(--text-3); outline-offset: -1.5px; }
+.drop-zone.over > * { opacity: 0.3; }
+.drop-zone.over::after { content: attr(data-hint); position: absolute; inset: 0; display: grid; place-items: center; font-size: var(--text-md); font-weight: 600; color: var(--text-1); pointer-events: none; }

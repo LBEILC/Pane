@@ -26,12 +26,25 @@ internal sealed partial class ClipboardHistory
         }
         NotifyChanged();
     }
-    public void UpdateTag(string name,string newName,int? color)
+    static ClipTag TagDefinition(string name,int? color)
     {
-        newName=newName.Trim();
-        if(newName.Length==0||color is <1 or >6)throw new ArgumentException(Strings.Settings_Clipboard_TagInvalid);
-        ModifyTag(name,new(newName,color));
+        if(string.IsNullOrWhiteSpace(name)||color is <1 or >6)throw new ArgumentException(Strings.Settings_Clipboard_TagInvalid);
+        return new(name.Trim(),color);
     }
+    public ClipTag CreateTag(string name,int? color)
+    {
+        var tag=TagDefinition(name,color);
+        lock(sync){
+            if(tags.Exists(t=>Names.Equals(t.Name,tag.Name)))
+                throw new ArgumentException(Strings.Settings_Clipboard_TagRenameFailed);
+            tags.Add(tag);
+            TrackTag(tag);
+            Schedule();
+        }
+        NotifyChanged();
+        return tag;
+    }
+    public void UpdateTag(string name,string newName,int? color)=>ModifyTag(name,TagDefinition(newName,color));
     public void DeleteTag(string name)=>ModifyTag(name,null);
     void ModifyTag(string name,ClipTag? replacement)
     {

@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using Pane.Contracts;
 using Pane.Settings;
 using Pane.Services;
 
@@ -21,9 +22,12 @@ static class FolderJumpSettingsTests
         foreach(bool many in new[]{false,true})
             foreach(int entries in new[]{0,1,2,3})
             {
-                Check(FolderJumpService.ShouldRequestMenu(1,many,entries)==(entries==0||(many&&entries>=2)),"Jump menu routing");
-                Check(!FolderJumpService.ShouldRequestMenu(3,many,entries),"automatic never requests menu");
-                Check(FolderJumpService.ShouldRequestMenu(2,many,entries),"explicit menu always requests menu");
+                var folders = Enumerable.Range(0, entries).Select(i => new FolderJumpEntry(@"D:\Open" + i, "Open",
+                    i == 1 ? FolderJumpSource.Explorer : FolderJumpSource.Arke))
+                    .Append(new(@"D:\Recent", "Recent", FolderJumpSource.Recent)).ToArray();
+                Check(FolderJumpService.ShouldRequestMenu(1,many,folders)==(entries==0||(many&&entries>=2)),"Jump menu routing");
+                Check(!FolderJumpService.ShouldRequestMenu(3,many,folders),"automatic never requests menu");
+                Check(FolderJumpService.ShouldRequestMenu(2,many,folders),"explicit menu always requests menu");
             }
         store.Save(defaults with {FolderJump=new(false,new(KeyModifiers.Alt,74),new(KeyModifiers.Win|KeyModifiers.Shift,75),true,false)});store.Load();
         Check(store.Current.FolderJump==new FolderJumpSettings(false,new(KeyModifiers.Alt,74),new(KeyModifiers.Win|KeyModifiers.Shift,75),true,false),"all folder settings roundtrip");
@@ -34,7 +38,7 @@ static class FolderJumpSettingsTests
         Check(store.Current.FolderJump.Jump==FolderJumpSettings.DefaultJump&&store.Current.FolderJump.Menu==bad.FolderJump.Menu,"load normalizes only invalid binding");
         foreach(var modifier in new[]{KeyModifiers.Ctrl,KeyModifiers.Alt,KeyModifiers.Shift,KeyModifiers.Win})
             Check(SettingsStore.NormalizeFolderJump(new(JumpHotkey:new(modifier,74))).Jump==new Hotkey(modifier,74),"each modifier valid");
-        using var service=new FolderJumpService();
+        using var service=new FolderJumpService(new ArkeState("PaneTestArke-" + Guid.NewGuid().ToString("N")));
         service.Apply(new(JumpHotkey:new(KeyModifiers.Alt,74)));
         using var changed=new AutoResetEvent(false);
         service.ProblemChanged+=(_,_)=>changed.Set();

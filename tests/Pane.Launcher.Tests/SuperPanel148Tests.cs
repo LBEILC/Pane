@@ -30,8 +30,12 @@ static partial class Program
         store.Save(saved with { Launcher = saved.Launcher with { PinnedApps = [] } });
         store.Load();
         Check(store.Current.SuperPanel.Apps!.SequenceEqual(ids[..8]), "已有列表独立");
+        Check(store.Current.SuperPanel.Apps!.Length == SuperPanelSettings.AppsPerPage, "首次迁移只拷首页固定的前 8 个");
         store.Save(saved with { SuperPanel = saved.SuperPanel with { Apps = ids.Reverse().ToArray() } });
-        Check(store.Current.SuperPanel.Apps!.SequenceEqual(ids.Reverse().Take(8)), "保留显式列表前八项");
+        Check(store.Current.SuperPanel.Apps!.SequenceEqual(ids.Reverse()), "显式列表不超过上限时原样保留");
+        string[] many = Enumerable.Range(1, SuperPanelSettings.MaxApps + 8).Select(i => $"app:m{i}").ToArray();
+        store.Save(saved with { SuperPanel = saved.SuperPanel with { Apps = many } });
+        Check(store.Current.SuperPanel.Apps!.SequenceEqual(many.Take(SuperPanelSettings.MaxApps)), "显式列表超过上限时截到前 32 个");
         store.Save(saved with { SuperPanel = saved.SuperPanel with { Apps = [] } });
         Check(store.Current.SuperPanel.Apps is { Length: 0 }, "显式空列表不迁移");
 

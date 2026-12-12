@@ -80,7 +80,7 @@ API int PaneRecentLink(const wchar_t* path,wchar_t* target,int capacity,int* dir
  return found;
 }
 // 保留枚举的旧目标用于稳定 Id；规范化目标、参数和图标位置单独返回。
-API int PaneLauncherResolve(const wchar_t* parsing,wchar_t* target,wchar_t* args,wchar_t* icon,int* iconIndex){
+API int PaneLauncherResolveEntry(const wchar_t* parsing,wchar_t* target,wchar_t* args,wchar_t* icon,int* iconIndex,wchar_t* startLink){
  ComPtr<IShellItem2> item;if(FAILED(SHCreateItemFromParsingName(parsing,nullptr,IID_PPV_ARGS(&item))))return 0;
  auto t=property(item.Get(),PKEY_Link_TargetParsingPath),a=property(item.Get(),PKEY_Link_Arguments);
  std::wstring shortcut=parsing;PROPERTYKEY key{};PROPVARIANT value{};
@@ -89,6 +89,7 @@ API int PaneLauncherResolve(const wchar_t* parsing,wchar_t* target,wchar_t* args
  }PropVariantClear(&value);
  std::wstring location;int index=0;auto ext=std::filesystem::path(shortcut).extension().wstring();
  if(_wcsicmp(ext.c_str(),L".lnk")==0){
+  if(startLink && shortcut.size()<32768)wcscpy_s(startLink,32768,shortcut.c_str());
   ComPtr<IShellLinkW> link;ComPtr<IPersistFile> file;
   if(SUCCEEDED(CoCreateInstance(CLSID_ShellLink,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&link)))&&SUCCEEDED(link.As(&file))&&SUCCEEDED(file->Load(shortcut.c_str(),STGM_READ))){
    wchar_t buffer[32768]{};link->GetPath(buffer,32768,nullptr,SLGP_RAWPATH);if(buffer[0])t=buffer;
@@ -115,6 +116,9 @@ API int PaneLauncherResolve(const wchar_t* parsing,wchar_t* target,wchar_t* args
  if(location.empty()){location=t;index=0;}
  wchar_t expanded[32768]{};ExpandEnvironmentStringsW(location.c_str(),expanded,32768);
  wcscpy_s(target,32768,t.c_str());wcscpy_s(args,32768,a.c_str());wcscpy_s(icon,32768,expanded);*iconIndex=index;return 1;
+}
+API int PaneLauncherResolve(const wchar_t* parsing,wchar_t* target,wchar_t* args,wchar_t* icon,int* iconIndex){
+ return PaneLauncherResolveEntry(parsing,target,args,icon,iconIndex,nullptr);
 }
 // 通过包完整名称取得带版本的目录，用于图标缓存失效。
 API int PaneLauncherPackagePath(const wchar_t* id,wchar_t* output,int capacity){

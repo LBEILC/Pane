@@ -90,6 +90,6 @@ static partial class Program
             finally{released.SetResult();}
             Check(watch.ElapsedMilliseconds<2000,"目录探测超时后及时返回");
             Console.WriteLine($"120 assertions={checks-before} pages=50/50/15 total=115 timeoutMs={watch.ElapsedMilliseconds}");
-        }finally{directory.Delete(true);}
+        }finally{TestTemp.Delete(directory.FullName, "pane 120-");}
     }
 }

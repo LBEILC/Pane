@@ -1,0 +1,186 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  应用库（设计负责人，2026-12-09，issue 108，任务 196）。照原型 prototype/app-library.html，规则见 docs/design.md「应用库」。
+  面板宽 min(960, 工作区宽 - 48)、高 min(680, 工作区高 - 120)，居中；搜索行 60、底栏 34（同启动器）。
+  格子 96 起（撑满整行）× 108：上 12、左右 4，图标 52 圆角 13，名字 sm、行高 15.6、最多两行；内容区内边距 4 8 16 16。
+  右侧字母索引 28 宽，只在按字母、没有搜索词时出现。文件夹卡片宽 min(520, 内容区 - 64)。
+  搜索行最右是关闭按钮（PaneIconButton，32 × 32，图标 16）。
+  文件夹卡片和操作列表是「面板内浮层」：底下的格子局部模糊（RegionFrost，模糊 PaneOverlayBlur）+ 着色 PaneOverlayTintOpacity；
+  卡片和菜单的透明度在合成层上做（代码里），磨砂准备好以后和浮层同一帧出现、模糊程度跟着浮层透明度逐帧走；磨砂失败时用近乎不透明的 0.96 着色
+  （docs/design.md「面板内浮层的磨砂」）。
+  格子由代码摆在 Board（Canvas）上：位置自己算，重排时用 Composition 的 Translation 从旧位置滑到新位置（原型 FLIP）。
+-->
+<UserControl
+    x:Class="Pane.Views.AppLibraryView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:Pane.Localization"
+    xmlns:c="using:Pane.Views.Controls"
+    IsTabStop="False">
+
+    <Grid x:Name="Root" Background="Transparent">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="60"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="34"/>
+        </Grid.RowDefinitions>
+
+        <!-- 搜索行：放大镜 | 输入框 | 应用数 | 按字母 / 自定义 | 关闭 -->
+        <Grid x:Name="SearchRow" Padding="20,0,14,0" ColumnSpacing="12" BorderBrush="{ThemeResource PaneStrokeBrush}" BorderThickness="0,0,0,1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <c:PaneIcon Glyph="search" Width="22" Height="22" VerticalAlignment="Center" Foreground="{ThemeResource PaneText2Brush}"/>
+            <TextBox x:Name="Input" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" MinHeight="0" Padding="0" c:TextBleed.Bleed="4"
+                     PlaceholderText="{x:Bind loc:Strings.AppLibrary_Search}" PlaceholderForeground="{ThemeResource PaneText3Brush}"
+                     FontFamily="{StaticResource PaneFontDisplay}" FontSize="{StaticResource PaneTextSearch}"
+                     SelectionHighlightColor="{StaticResource PaneAccentBrush}" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"
+                     TextChanged="OnTextChanged"/>
+            <TextBlock x:Name="Count" Grid.Column="2" VerticalAlignment="Center" TextWrapping="NoWrap"
+                       FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}" Foreground="{ThemeResource PaneText3Brush}"/>
+            <Border x:Name="ModeHost" Grid.Column="3" Width="168" VerticalAlignment="Center"/>
+            <!-- 关闭：同 Esc 最后一步（文件夹开着、正在改名也直接收起整个面板，改名照常保存） -->
+            <Button x:Name="CloseButton" Grid.Column="4" Style="{StaticResource PaneIconButton}" Width="{StaticResource PaneControlMd}" Height="{StaticResource PaneControlMd}"
+                    Margin="-4,0,0,0" VerticalAlignment="Center" Click="OnCloseClick"
+                    ToolTipService.ToolTip="{x:Bind loc:Strings.Common_CloseEscapeHint}" AutomationProperties.Name="{x:Bind loc:Strings.Common_Close}">
+                <c:PaneIcon Glyph="close" Width="16" Height="16"/>
+            </Button>
+        </Grid>
+
+        <!-- 主体：滚动区 | 字母索引；压暗层和文件夹卡片盖在主体上 -->
+        <Grid x:Name="Body" Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition x:Name="RailColumn" Width="28"/>
+            </Grid.ColumnDefinitions>
+            <c:ScrollFade Thumb="True">
+                <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" IsTabStop="False"
+                              ViewChanged="OnViewChanged" SizeChanged="OnScrollerSizeChanged">
+                    <StackPanel x:Name="Contents" Padding="16,4,8,16">
+                        <TextBlock x:Name="ResultsLabel" Padding="8,12,8,2" Visibility="Collapsed" CharacterSpacing="40" FontWeight="SemiBold"
+                                   FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}" Foreground="{ThemeResource PaneText3Brush}"/>
+                        <Grid x:Name="BoardHost">
+                            <!-- 选中框画在这一层（Composition），滑动跟随选中项 -->
+                            <Canvas x:Name="HighlightLayer" IsHitTestVisible="False"/>
+                            <Canvas x:Name="Board" Background="Transparent"
+                                    PointerPressed="OnBoardPressed" RightTapped="OnBoardRightTapped" PointerMoved="OnBoardHover" PointerExited="OnBoardLeave"/>
+                            <!-- 解散文件夹的过渡（AppLibraryView.Dissolve.cs）：文件夹底、文件夹名和飞出来的图标画在这一层，随内容滚动、被滚动区裁切 -->
+                            <Canvas x:Name="MorphLayer" IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+                            <!-- 浮层磨砂（RegionFrost）：文件夹卡片、操作列表压着的格子在这两层换成快照 + 模糊 -->
+                            <Canvas x:Name="CardFrost" IsHitTestVisible="False"/>
+                            <Canvas x:Name="MenuFrost" IsHitTestVisible="False"/>
+                        </Grid>
+                        <TextBlock x:Name="EmptyText" Padding="0,64,0,64" TextAlignment="Center" HorizontalAlignment="Stretch" Visibility="Collapsed"
+                                   FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextSm}" Foreground="{ThemeResource PaneText3Brush}"/>
+                        <!-- 已隐藏 N 个应用 · 显示 / 收起 -->
+                        <StackPanel x:Name="MoreRow" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Padding="0,18,0,4" Visibility="Collapsed">
+                            <TextBlock x:Name="MoreText" VerticalAlignment="Center"
+                                       FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}" Foreground="{ThemeResource PaneText3Brush}"/>
+                            <Button x:Name="MoreButton" Style="{StaticResource PaneTextButton}" MinHeight="0" Height="24" Padding="10,0,10,0" CornerRadius="12"
+                                    VerticalAlignment="Center" Click="OnToggleHidden">
+                                <TextBlock x:Name="MoreButtonText" FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}"/>
+                            </Button>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </c:ScrollFade>
+
+            <!-- 字母索引：点一下跳到那一段，按住上下划连续跳 -->
+            <Grid x:Name="Rail" Grid.Column="1" Background="Transparent" Padding="0,8,6,8"
+                  PointerPressed="OnRailPressed" PointerMoved="OnRailMoved" PointerReleased="OnRailReleased" PointerCaptureLost="OnRailReleased" SizeChanged="OnRailSizeChanged">
+                <StackPanel x:Name="RailLetters" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+            </Grid>
+            <Border x:Name="Bubble" HorizontalAlignment="Right" VerticalAlignment="Top" Width="48" Height="48" Margin="0,0,12,0" CornerRadius="14"
+                    BorderBrush="{ThemeResource PaneStrokeBrush}" BorderThickness="1" IsHitTestVisible="False" Opacity="0">
+                <Border.Background><SolidColorBrush Color="{ThemeResource PaneTintColor}" Opacity="0.88"/></Border.Background>
+                <TextBlock x:Name="BubbleText" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           FontFamily="{StaticResource PaneFontDisplay}" FontSize="24" FontWeight="SemiBold" Foreground="{ThemeResource PaneText1Brush}"/>
+            </Border>
+
+            <!-- 文件夹卡片：主体压暗，中间一张卡片（底下的格子局部模糊 + 一层着色，见文件头） -->
+            <Border x:Name="Dim" Grid.ColumnSpan="2" Background="#42000000" Visibility="Collapsed" PointerPressed="OnDimPressed"/>
+            <!-- 卡片外壳：卡片的淡入淡出做在它的合成视觉上（卡片自己用 XAML 的缩放过渡，两者不能用在同一个元素上），无底色不挡点击 -->
+            <Grid x:Name="CardShell" Grid.ColumnSpan="2">
+                <Grid x:Name="Card" HorizontalAlignment="Center" VerticalAlignment="Center" Width="520" Visibility="Collapsed"
+                      CornerRadius="{StaticResource PaneRadiusPanel}" BorderBrush="{ThemeResource PaneStrokeBrush}" BorderThickness="1">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <!-- 标题直接点着改名：悬停淡底，聚焦时控件底 + 强调色描边 -->
+                    <Border x:Name="TitleFrame" Width="280" Height="36" Margin="0,14,0,4" HorizontalAlignment="Center" CornerRadius="{StaticResource PaneRadiusControl}"
+                            Background="Transparent" BorderThickness="2" BorderBrush="Transparent" PointerEntered="OnTitleEntered" PointerExited="OnTitleExited">
+                        <TextBox x:Name="TitleBox" VerticalAlignment="Center" MinHeight="0" Padding="8,0,8,0" TextAlignment="Center" MaxLength="24"
+                                 FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextLg}" FontWeight="SemiBold"
+                                 PlaceholderText="{x:Bind loc:Strings.AppLibrary_FolderNamePlaceholder}" PlaceholderForeground="{ThemeResource PaneText3Brush}"
+                                 SelectionHighlightColor="{StaticResource PaneAccentBrush}" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"
+                                 GotFocus="OnTitleFocus" LostFocus="OnTitleLostFocus" PreviewKeyDown="OnTitleKeyDown"/>
+                    </Border>
+                    <ScrollViewer x:Name="CardScroller" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" IsTabStop="False"
+                                  ViewChanged="OnCardViewChanged">
+                        <Grid x:Name="CardHost" Padding="12,4,12,4" HorizontalAlignment="Center">
+                            <Canvas x:Name="CardHighlight" IsHitTestVisible="False"/>
+                            <Canvas x:Name="CardBoard" Background="Transparent" PointerPressed="OnBoardPressed" RightTapped="OnBoardRightTapped"
+                                    PointerMoved="OnBoardHover" PointerExited="OnBoardLeave"/>
+                            <Canvas x:Name="CardMenuFrost" IsHitTestVisible="False"/>
+                        </Grid>
+                    </ScrollViewer>
+                    <TextBlock Grid.Row="2" Text="{x:Bind loc:Strings.AppLibrary_FolderHint}" Padding="16,4,16,14" TextAlignment="Center"
+                               FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}" Foreground="{ThemeResource PaneText3Brush}"/>
+                </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- 底栏：选中项按 Enter / Ctrl+K 做什么；拖动时说松开会怎样 -->
+        <Grid x:Name="FootBar" Grid.Row="2" Padding="20,0,20,0" ColumnSpacing="14" BorderBrush="{ThemeResource PaneStrokeBrush}" BorderThickness="0,1,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="FootWhat" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                       FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}" Foreground="{ThemeResource PaneText2Brush}"/>
+            <c:WrapPanel x:Name="FootKeys" Grid.Column="1" VerticalAlignment="Center" HorizontalSpacing="12" VerticalSpacing="0"/>
+        </Grid>
+
+        <!-- 右键 / Ctrl+K 菜单（样式同托盘菜单：宽 248、内边距 6、每项 34），画在面板里 -->
+        <Canvas x:Name="MenuLayer" Grid.RowSpan="3">
+            <Grid x:Name="Menu" Width="248" Visibility="Collapsed" CornerRadius="16" BorderBrush="{ThemeResource PaneStrokeBrush}" BorderThickness="1">
+                <Canvas x:Name="MenuHighlight" IsHitTestVisible="False" Margin="6"/>
+                <StackPanel x:Name="MenuRows" Padding="6"/>
+            </Grid>
+        </Canvas>
+
+        <!-- 拖动中跟着指针走的图标 -->
+        <Canvas x:Name="DragLayer" Grid.RowSpan="3" IsHitTestVisible="False"/>
+
+        <!-- 样板（NativeAOT 下不按名字查资源） -->
+        <StackPanel Visibility="Collapsed">
+            <TextBlock x:Name="HintLabelProto" FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}" Foreground="{ThemeResource PaneText3Brush}"/>
+            <Border x:Name="KbdProto" Style="{StaticResource PaneKbdBorder}"><TextBlock Style="{StaticResource PaneKbdText}"/></Border>
+            <TextBlock x:Name="SegStrongProto" FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextSm}" FontWeight="SemiBold" Foreground="{ThemeResource PaneText1Brush}"/>
+            <TextBlock x:Name="SegProto" FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextSm}" Foreground="{ThemeResource PaneText2Brush}"/>
+            <Border x:Name="FillProto" Background="{ThemeResource PaneFillControlBrush}" BorderBrush="{ThemeResource PaneStrokeBrush}"/>
+            <Border x:Name="SelectedProto" Background="{ThemeResource PaneFillSelectedBrush}"/>
+            <Border x:Name="HoverProto" Background="{ThemeResource PaneFillHoverBrush}" BorderBrush="{StaticResource PaneAccentBrush}"/>
+            <TextBlock x:Name="NameProto" FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextSm}" Foreground="{ThemeResource PaneText1Brush}"/>
+            <TextBlock x:Name="LetterProto" FontFamily="{StaticResource PaneFontDisplay}" FontSize="{StaticResource PaneTextHero}" FontWeight="SemiBold" Foreground="{ThemeResource PaneText3Brush}"/>
+            <TextBlock x:Name="RailProto" FontFamily="{StaticResource PaneFontUi}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource PaneText2Brush}"/>
+            <TextBlock x:Name="RailOffProto" FontFamily="{StaticResource PaneFontUi}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource PaneText3Brush}"/>
+            <TextBlock x:Name="RailOnProto" FontFamily="{StaticResource PaneFontUi}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource PaneText1Brush}"/>
+            <TextBlock x:Name="MenuTextProto" FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextMd}" Foreground="{ThemeResource PaneText1Brush}"/>
+            <TextBlock x:Name="MenuHeadProto" FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}" Foreground="{ThemeResource PaneText3Brush}"/>
+            <c:PaneIcon x:Name="IconProto" Foreground="{ThemeResource PaneText2Brush}"/>
+            <c:PaneIcon x:Name="IconStrongProto" Foreground="{ThemeResource PaneText1Brush}"/>
+            <c:PaneIcon x:Name="IconDimProto" Foreground="{ThemeResource PaneText3Brush}"/>
+            <Border x:Name="SepProto" Background="{ThemeResource PaneStrokeBrush}"/>
+            <!-- 面板内浮层的着色：磨砂做成了 PaneOverlayTintOpacity，失败时 0.96 -->
+            <Border x:Name="OverlaySolidProto"><Border.Background><SolidColorBrush Color="{ThemeResource PaneTintColor}" Opacity="0.96"/></Border.Background></Border>
+            <Border x:Name="OverlayFrostProto"><Border.Background><SolidColorBrush Color="{ThemeResource PaneTintColor}" Opacity="{StaticResource PaneOverlayTintOpacity}"/></Border.Background></Border>
+        </StackPanel>
+    </Grid>
+</UserControl>

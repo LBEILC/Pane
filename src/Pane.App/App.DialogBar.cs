@@ -140,11 +140,11 @@ public sealed partial class App
         ShowFiles(Environment.GetEnvironmentVariable("PANE_DESIGN_QUERY") ?? "proj", null, sample.Current); // 不翻译：演示数据
     }
 
-    static readonly FolderJumpEntry[] DemoFolders =
-    [
-        new(@"D:\设计\海报", "海报", FolderJumpSource.Explorer), new(@"C:\Users\你\Downloads", "Downloads", FolderJumpSource.Explorer),   // 不翻译：演示数据
-        new(@"D:\照片\2026-10 旅行", "2026-10 旅行", FolderJumpSource.Recent), new(@"D:\设计\图标", "图标", FolderJumpSource.Recent),
-    ];
+    // PANE_DESIGN_ARKE=1 / first 加上 Arke 组（199，见 FolderJumpSample.Compose）
+    static readonly IReadOnlyList<FolderJumpEntry> DemoFolders = Pane.DesignData.FolderJumpSample.Compose(
+        [new(@"D:\设计\海报", "海报", FolderJumpSource.Explorer), new(@"C:\Users\你\Downloads", "Downloads", FolderJumpSource.Explorer)],   // 不翻译：演示数据
+        [new(@"D:\设计\海报\导出", "导出", FolderJumpSource.Arke), new(@"D:\素材\字体", "字体", FolderJumpSource.Arke)],
+        [new(@"D:\照片\2026-10 旅行", "2026-10 旅行", FolderJumpSource.Recent), new(@"D:\设计\图标", "图标", FolderJumpSource.Recent)]);
 
     static Native.Rect WorkAreaOf(nint window)
     {

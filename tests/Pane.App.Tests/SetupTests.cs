@@ -159,7 +159,7 @@ internal static partial class SetupTests
             Check(SetupFiles.CompareVersions("2.0.0", "1.99.99") > 0, "主版本比较");
             await CheckAutostart(root, paths, source, defaults, Check);
         }
-        finally { SetupFiles.Delete(root); }
+        finally { TestTemp.Delete(root, "Pane-018-unit-"); }
         Console.WriteLine($"PASS setup assertions={count}; realRegistry=0; realShortcuts=0");
         return count;
     }

@@ -10,12 +10,21 @@ internal sealed partial class AccountService
 {
     static DateTimeOffset Time(JsonNode node) => DateTimeOffset.FromUnixTimeSeconds((long)node);
     static DateTimeOffset? MaybeTime(JsonNode? node) => node == null ? null : Time(node);
+    // 可选字段（如套餐的限时价）：没有或类型不对都当没有，不让整个响应解析失败
+    static string? OptionalText(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
+    static DateTimeOffset? OptionalTime(JsonNode? node) => node is JsonValue v && v.TryGetValue<long>(out var seconds) && seconds is > 0 and < 253402300800 ? DateTimeOffset.FromUnixTimeSeconds(seconds) : null;
     static T EnumValue<T>(JsonNode node) where T : struct, Enum => Enum.Parse<T>((string)node!, true);
     static CloudSubscription Subscription(JsonNode s) => new(EnumValue<SubscriptionStatus>(s["status"]!),
         s["tier"] is {} tier ? EnumValue<SubscriptionTier>(tier) : null, MaybeTime(s["expires_at"]), (bool)s["lifetime"]!,
         s["quota"] is {} q ? new((long)q["limit_bytes"]!, (long)q["used_bytes"]!, Time(q["resets_at"]!)) : null,
         s["storage"] is {} store ? new((long)store["limit_bytes"]!, (long)store["used_bytes"]!) : null,
-        (bool)s["trial_available"]!, MaybeTime(s["retain_until"]));
+        (bool)s["trial_available"]!, MaybeTime(s["retain_until"]))
+    {
+        Traffic = s["traffic"] is {} traffic ? new((long)traffic["remaining_bytes"]!, (long)traffic["reserved_bytes"]!,
+            MaybeTime(traffic["next_expiry"]), (long)traffic["next_expiry_bytes"]!,
+            traffic["batches"]!.AsArray().Select(b => new CloudTrafficBatch((string)b!["id"]!, (long)b["bytes"]!,
+                (long)b["remaining_bytes"]!, Time(b["granted_at"]!), MaybeTime(b["expires_at"]), (string)b["source"]!)).ToArray()) : null
+    };
     static CloudProfile ReadProfile(JsonNode me, string? avatar) =>
         new((string)me["id"]!, (string)me["email"]!, (string)me["nickname"]!, avatar,
             me["badges"]?.AsArray().Select(b => new CloudBadge((string)b!["id"]!, (int?)b["number"], Time(b["granted_at"]!), (bool?)b["public"] ?? false, (bool?)b["hidden"] ?? false)).ToArray() ?? [],
@@ -86,9 +95,27 @@ internal sealed partial class AccountService
     {
         var r = await Send(HttpMethod.Get, "plans", t);
         return new(r["plans"]!.AsArray().Select(p => new CloudPlan((string)p!["id"]!, EnumValue<SubscriptionTier>(p["tier"]!),
-            (string)p["price"]!, (int)p["days"]!, (long)p["quota_bytes"]!)).ToArray(), (int)r["trial"]!["days"]!,
+            (string)p["price"]!, (int)p["days"]!, (long)p["quota_bytes"]!) { ListPrice = OptionalText(p["list_price"]), SaleEndsAt = OptionalTime(p["sale_ends_at"]) }).ToArray(), (int)r["trial"]!["days"]!,
             (long)r["trial"]!["quota_bytes"]!, (int)r["founder"]!["total"]!, (int)r["founder"]!["remaining"]!);
     });
+    public Task<CloudResult<CloudTrafficPlans>> GetTrafficPlansAsync(CancellationToken ct) => Run<CloudTrafficPlans>(ct, async t =>
+    {
+        var r = await Send(HttpMethod.Get, "traffic/plans", t, auth: false, bearer: SyncToken);
+        return new(r["plans"]!.AsArray().Select(p => new CloudTrafficPlan((string)p!["id"]!, (string)p["price"]!,
+            (long)p["bytes"]!, (int)p["days"]!)).ToArray(), (bool)r["purchasable"]!);
+    });
+
+    public Task<CloudResult<CloudTrafficLedger>> GetTrafficLedgerAsync(string? cursor, CancellationToken ct) => Run<CloudTrafficLedger>(ct, async t =>
+    {
+        var path = cursor == null ? "traffic/ledger" : "traffic/ledger?cursor=" + Uri.EscapeDataString(cursor);
+        var r = await Send(HttpMethod.Get, path, t);
+        var entries = new List<CloudTrafficEntry>();
+        foreach (var e in r["entries"]!.AsArray())
+            if (Enum.TryParse<CloudTrafficKind>((string?)e!["kind"], true, out var kind) && Enum.IsDefined(kind))
+                entries.Add(new(Time(e["at"]!), kind, (long)e["monthly_bytes"]!, (long)e["pack_bytes"]!, (string?)e["device"]));
+        return new(entries, (string?)r["next"]);
+    });
+
     public Task<CloudResult<CloudOrder>> CreateOrderAsync(string planId, CancellationToken ct) => Run<CloudOrder>(ct, async t =>
     {
         var r = await Send(HttpMethod.Post, "orders", t, new() { ["plan_id"] = planId });

@@ -10,6 +10,7 @@ internal sealed class FolderJumpService : IFolderJump, IDisposable
 {
     readonly object gate = new();
     readonly Trigger trigger;
+    readonly ArkeState arke;
     internal DialogCallback? DialogObserver { get; set; }
     bool applied;
     readonly SemaphoreSlim jumping = new(1);
@@ -23,9 +24,15 @@ internal sealed class FolderJumpService : IFolderJump, IDisposable
     public event EventHandler? ProblemChanged;
     public event EventHandler<FolderJumpRequest>? MenuRequested;
 
-    public FolderJumpService()
+    // 测试构造只枚举候选，不启动原生钩子和全局热键。
+    internal FolderJumpService(ArkeState arke)
     {
+        this.arke = arke;
         trigger = OnTrigger;
+    }
+
+    public FolderJumpService() : this(new ArkeState("ArkeWindow"))
+    {
         service = PaneFolderJumpStart(trigger);
         if(service==0)throw new InvalidOperationException(Pane.Localization.Strings.Module_FolderJumpHookFailed);
     }
@@ -79,10 +86,10 @@ internal sealed class FolderJumpService : IFolderJump, IDisposable
                 if (!Active(version) || GetForegroundWindow() != dialog) return;
                 if (command is 1 or 3)
                 {
-                    var explorers = Entries(false).Where(e => e.Source == FolderJumpSource.Explorer).ToArray();
-                    var first = explorers.FirstOrDefault();
+                    var open = Entries(false);
+                    var first = open.FirstOrDefault();
                     if (GetForegroundWindow() != dialog) return;
-                    if (first != null && !ShouldRequestMenu(command, settings.MenuWhenMany, explorers.Length))
+                    if (first != null && !ShouldRequestMenu(command, settings.MenuWhenMany, open))
                     { await JumpCore(dialog, first.Path, CancellationToken.None, command == 3, version); return; }
                     if (command == 3) return;
                 }
@@ -93,21 +100,40 @@ internal sealed class FolderJumpService : IFolderJump, IDisposable
         });
     }
 
-    internal static bool ShouldRequestMenu(int command, bool menuWhenMany, int explorerCount) =>
-        command == 2 || (command == 1 && (explorerCount == 0 || (menuWhenMany && explorerCount >= 2)));
+    internal static bool ShouldRequestMenu(int command, bool menuWhenMany, IReadOnlyList<FolderJumpEntry> entries)
+    {
+        if (command != 1) return command == 2;
+        int open = entries.Count(e => e.Source != FolderJumpSource.Recent);
+        return open == 0 || (menuWhenMany && open >= 2);
+    }
 
     public IReadOnlyList<FolderJumpEntry> Entries() => Entries(null);
 
     IReadOnlyList<FolderJumpEntry> Entries(bool? includeRecent)
     {
+        if (Volatile.Read(ref disposed) || !Volatile.Read(ref settings).Enabled) return [];
+        using var request = arke.Begin();
+        var entries = new List<FolderJumpEntry>();
+        nint explorer;
+        ulong explorerOrder;
+        bool recent;
         lock (gate)
         {
-            var entries = new List<FolderJumpEntry>();
-            if (disposed || !settings.Enabled || service == 0) return entries;
+            if (disposed || !settings.Enabled) return entries;
             EntryCallback callback = (path, name, recent) => entries.Add(new(path, name, recent == 0 ? FolderJumpSource.Explorer : FolderJumpSource.Recent));
-            PaneFolderJumpEntriesFiltered(service, callback, (includeRecent ?? settings.ShowRecent) ? 1 : 0);
+            recent = includeRecent ?? settings.ShowRecent;
+            PaneFolderJumpCandidates(service, callback, recent ? 1 : 0, request == null ? 8 : 16,
+                out explorer, out explorerOrder);
             GC.KeepAlive(callback);
-            return entries;
+        }
+        if (request == null) return entries;
+        // Shell 枚举与专用线程的查询同时进行，多个调用方在服务锁外等同一份应答。
+        var folders = arke.Finish(request);
+        lock (gate)
+        {
+            if (disposed || !settings.Enabled) return [];
+            PaneFolderJumpArkeOrder(service, explorer, explorerOrder, folders.Window, out var arkeOrder, out var arkeAbove);
+            return FolderJumpOrder.Merge(entries, folders.Entries, explorerOrder, arkeOrder, arkeAbove != 0, recent);
         }
     }
 
@@ -144,6 +170,7 @@ internal sealed class FolderJumpService : IFolderJump, IDisposable
     {
         nint old;
         lock (gate) { if (disposed) return; disposed = true; old = service; service = 0; }
+        arke.Dispose();
         if (old != 0) PaneFolderJumpStop(old);
         GC.KeepAlive(trigger);
     }
@@ -177,7 +204,8 @@ internal sealed class FolderJumpService : IFolderJump, IDisposable
     internal delegate void DialogCallback(nint dialog, Bounds bounds, int flags, [MarshalAs(UnmanagedType.LPWStr)] string type, [MarshalAs(UnmanagedType.LPWStr)] string appName);
     [DllImport("Pane.Native.dll", CallingConvention = CallingConvention.Cdecl)] static extern void PaneFolderJumpApplySearch(nint service, int enabled, uint jumpMods, uint jumpKey, uint menuMods, uint menuKey, int automatic, DialogCallback? callback, int filter);
     [DllImport("Pane.Native.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)] static extern int PaneDialogNavigate(nint dialog, string folder, string? name, int confirm, Microsoft.Win32.SafeHandles.SafeWaitHandle cancel);
-    [DllImport("Pane.Native.dll", CallingConvention = CallingConvention.Cdecl)] static extern void PaneFolderJumpEntriesFiltered(nint service, EntryCallback callback, int recent);
+    [DllImport("Pane.Native.dll", CallingConvention = CallingConvention.Cdecl)] static extern void PaneFolderJumpCandidates(nint service, EntryCallback callback, int recent, int recentLimit, out nint explorer, out ulong explorerOrder);
+    [DllImport("Pane.Native.dll", CallingConvention = CallingConvention.Cdecl)] static extern void PaneFolderJumpArkeOrder(nint service, nint explorer, ulong explorerOrder, nint arke, out ulong arkeOrder, out int arkeAbove);
     [DllImport("Pane.Native.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)] static extern int PaneFolderJumpAutoTo(nint service, nint dialog, string path);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void Trigger(nint dialog, int command, int x, int y);
     [UnmanagedFunctionPointer(CallingConvention.StdCall, CharSet = CharSet.Unicode)] delegate void EntryCallback([MarshalAs(UnmanagedType.LPWStr)] string path, [MarshalAs(UnmanagedType.LPWStr)] string name, int recent);

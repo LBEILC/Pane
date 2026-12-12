@@ -14,9 +14,6 @@ namespace Pane;
 
 public sealed partial class App
 {
-    /// <summary>把玻璃面板排除在截图、录屏和长截图的采集之外（SetWindowDisplayAffinity WDA_EXCLUDEFROMCAPTURE，任务 177 实现；没实现时面板会被录进去）。</summary>
-    partial void ExcludeFromCapture(GlassPanel panel);
-
     /// <summary>设计预览（只在演示模式）：PANE_DESIGN_CAPTURE=1 时假装服务支持长截图、MP4 / GIF 和两路声音，用假数据演示面板。</summary>
     ScreenshotImage? designPoster;
     bool DesignCapture => demo && Environment.GetEnvironmentVariable("PANE_DESIGN_CAPTURE") == "1";
@@ -80,7 +77,8 @@ public sealed partial class App
         try
         {
             int pw = (int)Math.Round(LongShotView.PreviewWidth * scale), ph = (int)Math.Round(LongShotView.PreviewHeight * scale);
-            shot = DesignCapture ? new DesignData.LongShotSample(area, pw, ph) : service.StartLongShot(area, window, pw, ph);
+            int sw = (int)Math.Round(LongShotView.StripWidth * scale), sh = (int)Math.Round(LongShotView.StripHeight * scale);
+            shot = DesignCapture ? new DesignData.LongShotSample(area, pw, ph, sw, sh) : service.StartLongShot(area, window, pw, ph, sw, sh);
         }
         catch (Exception e) { ReportFailure(Strings.Screenshot_LongShot, e); return; }
         if (shot == null) return;
@@ -100,9 +98,9 @@ public sealed partial class App
             view.CopyClicked += (_, _) => FinishLongShot(save: false);
             longShotPanel = FloatingPanel(Strings.Screenshot_LongShot, view);
         }
+        if (shot is Services.ScreenshotLongShot live) live.SetPanel(longShotPanel.Visual);
         longShotView!.Reset();
         RefreshLongShot();
-        PlaceFloating(longShotPanel, longShotView.PreferredSize, area, beside: true);
     }
 
     void OnLongShotChanged(object? sender, LongShotProgress progress) { if (ReferenceEquals(sender, longShot)) RefreshLongShot(); }
@@ -118,8 +116,10 @@ public sealed partial class App
     void RefreshLongShot()
     {
         if (longShot is not { } s || longShotView is not { } view || longShotPanel is not { } panel) return;
+        if (s is Services.ScreenshotLongShot live) longShotArea=live.Area;
         view.Apply(s.Progress, s.AutoScroll, longShotScale);
-        if (panel.Shown) PlaceFloating(panel, view.PreferredSize, longShotArea, beside: true);
+        // 纵向（Down / Up）放在选区右侧；锁定为横向（Right / Left）后面板变宽、改放选区下方（近屏幕底边放上方），不挡横向滚动的内容
+        PlaceFloating(panel, view.PreferredSize, longShotArea, beside: !view.Horizontal);
     }
 
     async void FinishLongShot(bool save)
@@ -167,7 +167,7 @@ public sealed partial class App
         s.FinishRequested -= OnLongShotFinish;
         s.CancelRequested -= OnLongShotCancel;
         s.Dispose();
-        if (longShotPanel is { Shown: true } panel) panel.Hide();
+        longShotPanel?.HideImmediately();
         longShotBusy = false;
     }
 
@@ -180,7 +180,7 @@ public sealed partial class App
     GlassPanel? recordResultPanel;
     RecordResultView? recordResultView;
     ScreenRect recordingArea;
-    bool recordingStopping;
+    bool recordingStopping, recordingFollowsWindow, recordingGlassPanel;
     readonly HashSet<RecordingNote> recordingNotes = [];
 
     /// <summary>托盘「停止录制」后面的时长；没在录制为 null。</summary>
@@ -199,6 +199,9 @@ public sealed partial class App
         recording = r;
         recordingOptions = options;
         recordingArea = area;
+        recordingFollowsWindow = window!=0;
+        // 录 Pane 自己的玻璃面板时后端改为整屏采集再裁剪，录制条必须始终排除出画面
+        recordingGlassPanel = window!=0 && Pane.Services.ScreenshotRecordNative.PaneGlassPanelInput(window)!=0;
         recordingStopping = false;
         recordingNotes.Clear();
         r.Changed += OnRecordingChanged;
@@ -231,7 +234,7 @@ public sealed partial class App
         if (p.Area != recordingArea && p.Area.Width > 0)
         {
             recordingArea = p.Area;
-            if (recordBarPanel is { Shown: true } panel) PlaceFloating(panel, recordBarView!.PreferredSize, p.Area, beside: false);
+            if (recordBarPanel is { } panel) PlaceFloating(panel, recordBarView!.PreferredSize, p.Area, beside: false);
         }
         // 一路声音用不了：提示一次，画面照常录
         if (p.Note is RecordingNote.SystemAudioUnavailable or RecordingNote.MicrophoneUnavailable && recordingNotes.Add(p.Note))
@@ -282,7 +285,7 @@ public sealed partial class App
         r.Dispose();
         if (ReferenceEquals(recording, r)) recording = null;
         recordingStopping = false;
-        if (recordBarPanel is { Shown: true } panel) panel.Hide();
+        recordBarPanel?.HideImmediately();
     }
 
     // ---------------- 结果卡片 ----------------
@@ -325,9 +328,30 @@ public sealed partial class App
 
     // ================= 收尾 =================
 
+    bool CapturePanelsActive => (longShotPanel?.Active ?? false) || (recordBarPanel?.Active ?? false) || (recordResultPanel?.Active ?? false) || DelayPanelActive;
+
+    bool CapturePanelsSettled => (longShotPanel?.Settled ?? true) && (recordBarPanel?.Settled ?? true) && (recordResultPanel?.Settled ?? true) && DelayPanelSettled;
+
+    void TickCapturePanels()
+    {
+        TickDelayPanel();
+        longShotPanel?.Tick();
+        recordBarPanel?.Tick();
+        recordResultPanel?.Tick();
+    }
+
+    void DisposeCapturePanels(Action<Action> clean)
+    {
+        DisposeDelayPanel(clean);
+        if (longShotPanel is { } ls) { clean(ls.Dispose); longShotPanel = null; longShotView = null; }
+        if (recordBarPanel is { } rb) { clean(rb.Dispose); recordBarPanel = null; recordBarView = null; }
+        if (recordResultPanel is { } rr) { clean(rr.Dispose); recordResultPanel = null; recordResultView = null; }
+    }
+
     /// <summary>能力停用、退出：长截图取消（不提示），面板收起；正在录制的由服务 Dispose 保存（任务 177），这里只断开。</summary>
     internal void ForgetCaptureState()
     {
+        ForgetDelayState();
         CancelLongShot(false);
         if (recording is { } r)
         {
@@ -354,19 +378,21 @@ public sealed partial class App
         };
         WatchFrames(panel);
         panel.Prepare();
-        ExcludeFromCapture(panel);
         return panel;
     }
 
     /// <summary>
     /// 放面板（玻璃外沿，DIP 尺寸）：<paramref name="beside"/> = 区域右侧（放不下放左侧，都放不下放进区域里右上角）；
-    /// 否则区域下方居中（放不下放上方，都放不下放进区域底部）。间距 12，离屏幕边至少 8。
+    /// 否则区域下方居中（放不下放上方，都放不下放进区域底部）。屏幕采集时预留玻璃阴影，离屏幕边至少 8。
     /// </summary>
     void PlaceFloating(GlassPanel panel, Size size, ScreenRect area, bool beside)
     {
         var (work, scale) = MonitorAt(area);
-        int w = (int)Math.Round(size.Width * scale), h = (int)Math.Round(size.Height * scale);
-        int gap = (int)Math.Round(12 * scale), edge = (int)Math.Round(8 * scale);
+        int w = (int)Math.Ceiling(size.Width * scale), h = (int)Math.Ceiling(size.Height * scale);
+        bool windowRecording = panel==recordBarPanel && recordingFollowsWindow;
+        bool capturing = panel==longShotPanel || panel==recordBarPanel;
+        // 固定区域旁留出整个玻璃窗口（含阴影）的空间，远端即可直接看到操作面板。
+        int gap = (int)Math.Ceiling((capturing && !windowRecording ? 65 : 12) * scale), edge = (int)Math.Ceiling(8 * scale);
         int x, y;
         if (beside)
         {
@@ -384,8 +410,21 @@ public sealed partial class App
         }
         x = Math.Clamp(x, work.Left + edge, Math.Max(work.Left + edge, work.Right - edge - w));
         y = Math.Clamp(y, work.Top + edge, Math.Max(work.Top + edge, work.Bottom - edge - h));
-        if (!panel.Shown) panel.Show(true, x, y, activate: false);
+        // 按 HWND 录制只采目标窗口。长截图可能回落屏幕采集，操作面板重叠时须排除。
+        int shadow=(int)Math.Ceiling(65*scale);
+        bool outside=x+w+shadow<=area.X || x-shadow>=area.Right || y+h+shadow<=area.Y || y-shadow>=area.Bottom;
+        // 录 Pane 玻璃面板走整屏裁剪：录制条随面板移动可能盖上去，不论位置都排除
+        bool glassRecording = panel==recordBarPanel && recordingGlassPanel;
+        bool exclude=glassRecording || capturing && !windowRecording && !outside;
+        // 排除失败：录制条宁可录进画面也不隐藏，藏起来用户就找不到结束录制的地方；长截图面板照旧隐藏
+        if (exclude && !panel.SetCaptureExclusion(true) && panel!=recordBarPanel)
+        {
+            panel.HideImmediately();
+            return;
+        }
         panel.SetBounds(x, y, size.Width, size.Height);
+        if (!exclude) panel.SetCaptureExclusion(!capturing);
+        if (!panel.Shown) panel.Show(true, x, y, activate: false);
     }
 
     /// <summary>区域中心所在显示器的工作区（物理像素）和缩放比。</summary>

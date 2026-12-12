@@ -1,0 +1,27 @@
+/* 热键框（<pane-hotkey>）。WinUI：Views/Controls/HotkeyBox。
+ * 最窄 120、高 32（control-md）、左右 10、圆角 control；控件底 + 1px 描边；键帽之间间距 4、「+」和说明文字 sm text-2。
+ * 悬停时底色叠一层 fill-control 加深（issue 102：原来看不出能点，用户以为自动配的键改不了）。
+ * 录制中描边换成 2px 主题色 45%（和焦点光环同色）；按下有轻微缩小。 */
+
+pane-hotkey {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 120px;
+  height: var(--control-md);
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  background: var(--fill-control);
+  box-shadow: inset 0 0 0 1px var(--stroke);
+  font-size: var(--text-sm);
+  color: var(--text-2);
+  white-space: nowrap;
+  cursor: default;
+  outline: 0;
+  transition: box-shadow var(--dur-fast) var(--ease-smooth), transform var(--dur-fast) var(--ease-smooth);
+}
+pane-hotkey:hover { background: linear-gradient(var(--fill-control), var(--fill-control)), var(--fill-control); }
+pane-hotkey:active { transform: scale(0.97); }
+pane-hotkey.recording,
+pane-hotkey:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+pane-hotkey kbd { color: var(--text-1); }
