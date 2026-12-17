@@ -50,6 +50,10 @@ internal static class StorageLocation
     {
         using var handle=CreateFileW(path,0,FileShare.ReadWrite|FileShare.Delete,0,FileMode.Open,0x02000000,0);
         if(handle.IsInvalid)throw new IOException();
+        return FinalPath(handle);
+    }
+    internal static string FinalPath(SafeFileHandle handle)
+    {
         var buffer=new StringBuilder(512);uint length=GetFinalPathNameByHandleW(handle,buffer,(uint)buffer.Capacity,0);
         if(length>=buffer.Capacity){buffer.EnsureCapacity(checked((int)length+1));length=GetFinalPathNameByHandleW(handle,buffer,(uint)buffer.Capacity,0);}
         if(length==0||length>=buffer.Capacity)throw new IOException();

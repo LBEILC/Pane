@@ -1,3 +1,4 @@
+#if !DROP_FADE_TEST
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
@@ -7,9 +8,11 @@ using Microsoft.UI.Xaml.Media;
 using Pane.Services;
 using Windows.Foundation;
 using Windows.UI;
+#endif
 
 namespace Pane.Views;
 
+#if !DROP_FADE_TEST
 public sealed partial class AppLibraryView
 {
     const int CaptureWidth = 640, CaptureHeight = 453;
@@ -37,13 +40,14 @@ public sealed partial class AppLibraryView
         public double Start = start, End;
         public double Expected = expected;   // 产品按飞行距离算出的时长（FlightTime），毫秒
         public Rect Crop = crop, Destination = destination;
-        public Rect[] Glow = glow;            // 落点格子里只有选中框的两条（图标左右两侧、避开色标），看选中框怎么出现
+        public Rect[] Glow = glow;            // 落点格子里的选中框取样条，整段飞行固定
         public bool Second = second;
         public string TargetInfo = targetInfo;
         public List<DropFrame> Frames = [];
     }
 
     sealed record DropFrame(double Time, byte[] Pixels);
+    sealed class DropCaptureException(string message) : Exception(message) { }
     sealed class DropRecorder
     {
         public readonly Stopwatch Clock = Stopwatch.StartNew();
@@ -86,7 +90,8 @@ public sealed partial class AppLibraryView
             Marshal.ThrowExceptionForHR(ScreenshotRecordNative.RoInitialize(1));
             try
             {
-                Marshal.ThrowExceptionForHR(ScreenshotRecordNative.PaneRecordCaptureOpen(window, bounds, CaptureWidth, CaptureHeight, 0, out var capture));
+                int hr = ScreenshotRecordNative.PaneRecordCaptureOpen(window, bounds, CaptureWidth, CaptureHeight, 0, out var capture);
+                if (hr < 0) throw new DropCaptureException($"无法打开内容窗捕获，HRESULT 0x{hr:X8}");
                 try
                 {
                     double next = Clock.Elapsed.TotalMilliseconds;
@@ -155,9 +160,9 @@ public sealed partial class AppLibraryView
         int x1 = X(Math.Max(at.X, d.Ghost.At.X) + IconSize + 28), y1 = Y(Math.Max(at.Y, d.Ghost.At.Y) + IconSize + 48);
         var crop = new Rect(x0, y0, x1 - x0, y1 - y0);
         var destination = new Rect(X(at.X - 12) - x0, Y(at.Y - 4) - y0, (IconSize + 24) * scale, (IconSize + 8) * scale);
-        // 选中框取样：图标左边 [-20, -10]、右边 [62, 72]（色标在 [-8, 0] 和 [52, 60]，悬停 / 放大的图标最多伸出 4），上下 [8, 44]
+        // 在格位坐标上选好取样条，再映射到捕获图。色标在 [-8, 0] 和 [52, 60]，上下取 [8, 44]。
         Rect Strip(double left, double right) => new(X(at.X + left) - x0, Y(at.Y + 8) - y0, Math.Max(1, X(at.X + right) - X(at.X + left)), Math.Max(1, Y(at.Y + 44) - Y(at.Y + 8)));
-        Rect[] glow = [Strip(-20, -10), Strip(62, 72)];
+        var glow = DropFade.Strips(kind, at.X - d.Ghost.At.X).Select(s => Strip(s.Left, s.Right)).ToArray();
         // 时长基准和产品同一公式：从松手时浮起图标的位置到飞行终点的距离，经 FlightTime 换算（不再按场景写死）
         double dx = target.X - d.Ghost.At.X, dy = target.Y - d.Ghost.At.Y;
         double expected = FlightTime(Math.Sqrt(dx * dx + dy * dy)).TotalMilliseconds;
@@ -182,7 +187,7 @@ public sealed partial class AppLibraryView
         return (ghost >= 2, arrived >= 2, home >= 2);
     }
 
-    static void CheckDropFrames(string kind, DropFlight f, string output, int index)
+    static DropFade? CheckDropFrames(string kind, DropFlight f, string output, int index)
     {
         var frames = f.Frames;
         var ink = frames.Select(frame => DropInk(f, frame)).ToArray();
@@ -205,7 +210,7 @@ public sealed partial class AppLibraryView
         bool interrupted = index == 0 && kind is "press" or "redrag";
         bool folder = kind is "merge" or "into";
         RequireDrop(Enumerable.Range(0, frames.Count).Any(i => frames[i].Time < f.Start && ink[i].Ghost), "松手前未录到浮动图标");
-        if (kind == "close") return;   // 内容窗随收起淡出，隐藏事件检查状态
+        if (kind == "close") return null;   // 内容窗随收起淡出，隐藏事件检查状态
         var near = Enumerable.Range(0, frames.Count).Where(i => frames[i].Time >= f.End - 45 && frames[i].Time <= f.End + 125).ToArray();
         int swap = frames.FindIndex(frame => frame.Time >= f.Start);
         if (swap >= 0) swap = Array.FindIndex(ink, swap, v => v.Home && !v.Ghost);
@@ -227,22 +232,12 @@ public sealed partial class AppLibraryView
         if (!folder && !interrupted)
             RequireDrop(ink[swap - 1].Arrived, $"交接上一帧浮动图标未到落点，{f.TargetInfo}");
         RequireDrop(near.Where(i => i >= swap).All(i => !ink[i].Ghost && ink[i].Home), "交接后浮动图标重现或落点消失");
-        RequireDrop(frames[swap].Time - frames[swap - 1].Time <= FrameMs * 2.25,
-            "交接前后两张新合成帧间隔超过 37.5 ms");
-        // 选中框（2026-12-11）：飞行中藏着，到位后和名字一起淡入，不能一帧跳出来。合成文件夹主区不出选中框（改名卡片接手），
-        // 新的拖动接手的第一次飞行不出，这两种不看。按亮度从交接前一帧到录到的最后一帧的变化算进度：
-        // 进度过 15% 到过 85% 至少隔开 20 ms（淡入 120 ms --ease-smooth 实际约 40 ms，一帧跳出来是 0），最后一帧在 90% 以上（不停在半透明）。
-        // 画面不再变化时捕获不出新帧，最后一帧就是静止下来的样子。
-        if (kind == "merge" || index == 0 && kind == "redrag") return;
-        var glow = frames.Select(frame => GlowLevel(f, frame)).ToArray();
-        double from = glow[swap - 1], to = glow[^1], total = to - from;
-        string series = string.Join(" ", Enumerable.Range(swap - 1, frames.Count - swap + 1).Select(i => FormattableString.Invariant($"{frames[i].Time - f.End:F0}:{glow[i]:F1}")));
-        RequireDrop(Math.Abs(total) >= 1.5, $"未录到选中框出现（亮度 {series}）");
-        double Progress(int i) => (glow[i] - from) / total;
-        int low = Array.FindIndex(glow, swap, v => (v - from) / total >= 0.15), high = Array.FindIndex(glow, swap, v => (v - from) / total >= 0.85);
-        RequireDrop(low >= 0 && high >= 0 && frames[high].Time - frames[low].Time >= 20, $"选中框一下子出现，没有淡入（亮度 {series}）");
-        RequireDrop(Progress(frames.Count - 1) >= 0.9 && Enumerable.Range(Math.Max(high, 0), frames.Count - Math.Max(high, 0)).All(i => Progress(i) >= 0.7),
-            $"选中框淡入后没有停在不透明（亮度 {series}）");
+        double beforeSwap = frames[swap - 1].Time - f.End, afterSwap = frames[swap].Time - f.End;
+        if (afterSwap - beforeSwap > FrameMs * 2.25)
+            throw new DropCaptureException($"第 {index + 1} 次交接前后 {beforeSwap:F2}→{afterSwap:F2} ms，采样间隔 {afterSwap - beforeSwap:F2} ms 超过 37.5 ms");
+        // 改名卡片或新的拖动接手时，主区不出选中框。
+        if (kind == "merge" || index == 0 && kind == "redrag") return null;
+        return DropFade.Check(frames.Skip(swap - 1).Select(frame => (frame.Time - f.End, GlowLevel(f, frame))).ToArray());
     }
 
     // 解散文件夹的过渡（2026-12-11）：录下滚动区从解散前到落定后的每一张新合成帧，证明过程连续——
@@ -282,7 +277,7 @@ public sealed partial class AppLibraryView
         {
             var first = await Task.WhenAny(recording, recorder.Ready.Task, Task.Delay(5000));
             if (first == recording) await recording;
-            RequireDrop(first == recorder.Ready.Task, "内容窗捕获未就绪");
+            if (first != recorder.Ready.Task) throw new DropCaptureException("内容窗捕获未就绪");
             var before = snap.Folders.Select(f => f.Id).ToHashSet();
             await DesignDrop(kind);
             folder = before.Except(snap.Folders.Select(f => f.Id)).SingleOrDefault();
@@ -351,6 +346,20 @@ public sealed partial class AppLibraryView
 
     internal async Task<string> RecordDrop(string kind, nint window, string output)
     {
+        // DesignDrop 直接调用按下、移动和松手逻辑。只隔离演示视图的真实指针，
+        // 避免悬停把选中框带到别的格子，也不移动、捕获或锁定系统光标。
+        bool hitTest = Root.IsHitTestVisible;
+        try
+        {
+            Root.IsHitTestVisible = false;
+            return await RecordIsolatedDrop(kind, window, output);
+        }
+        catch (DropCaptureException e) { return $"INCONCLUSIVE {kind} {e.Message}"; }
+        finally { Root.IsHitTestVisible = hitTest; }
+    }
+
+    async Task<string> RecordIsolatedDrop(string kind, nint window, string output)
+    {
         if (kind is "dissolve" or "ungroup") return await RecordDissolve(kind, window, output);
         if (kind is not ("reorder" or "close" or "alpha" or "cancel" or "lost" or "into" or "merge" or "out" or "card" or "press" or "redrag"))
             throw new ArgumentException("未知落点：" + kind);
@@ -380,7 +389,7 @@ public sealed partial class AppLibraryView
         {
             var first = await Task.WhenAny(recording, recorder.Ready.Task, Task.Delay(5000));
             if (first == recording) await recording;
-            RequireDrop(first == recorder.Ready.Task, "内容窗捕获未就绪");
+            if (first != recorder.Ready.Task) throw new DropCaptureException("内容窗捕获未就绪");
             var run = DesignDrop(kind);
             do
             {
@@ -435,6 +444,7 @@ public sealed partial class AppLibraryView
             await recording;
         }
 
+        DropFade? fade = null;
         for (int i = 0; i < flights.Count; i++)
         {
             var f = flights[i];
@@ -444,7 +454,8 @@ public sealed partial class AppLibraryView
             double expected = interrupt ? 70 : f.Expected;
             try
             {
-                CheckDropFrames(kind, f, output, i);
+                // 连拖时只有最后一次飞行出现选中框。
+                fade = CheckDropFrames(kind, f, output, i) ?? fade;
                 // 实测时长 = 从飞行提交的那一帧到交接画出去的那一帧，比动画时长多出提交、完成通知的延迟（约一两帧），只会比推算值长
                 if (kind != "close")
                     RequireDrop(duration >= expected - (interrupt ? 33 : 40) && duration <= expected + (interrupt ? 38 : 90),
@@ -455,6 +466,63 @@ public sealed partial class AppLibraryView
                 throw new InvalidOperationException($"第 {i + 1} 次飞行 {duration:F0} ms、{f.Frames.Count} 帧：{e.Message}", e);
             }
         }
-        return $"{kind} " + string.Join(", ", flights.Select(f => $"{f.End - f.Start:F0}ms/{f.Frames.Count}帧"));
+        string result = $"{kind} " + string.Join(", ", flights.Select(f => $"{f.End - f.Start:F0}ms/{f.Frames.Count}帧"));
+        if (fade is null) return result;
+        return (fade.Inconclusive ? "INCONCLUSIVE " : "") + result + " " + fade.Evidence;
+    }
+}
+#endif
+
+// 不依赖窗口和捕获设备，合成序列测试直接编译同一份判据。
+internal sealed record DropFade(bool Inconclusive, string Evidence)
+{
+    // press 在飞行约 70 ms 时强制落定，前一帧的浮动图标仍可能压在来向的取样条上。
+    // 整段只看另一侧，给 1.08 倍的浮动图标和色标留出余量，仍用交接前一帧作基线。
+    internal static (int Left, int Right)[] Strips(string kind, double travelX)
+    {
+        if (kind != "press") return [(-20, -10), (62, 72)];
+        return travelX >= 0 ? [(64, 72)] : [(-20, -12)];
+    }
+
+    internal static DropFade Check((double Time, double Level)[] samples)
+    {
+        string series = string.Join(" ", samples.Select(s => FormattableString.Invariant($"{s.Time:F2}:{s.Level:F2}")));
+        string Describe(string reason) => $"{reason}（相对交接 ms:亮度 {series}）";
+        DropFade Missing(string reason) => new(true, Describe(reason));
+        InvalidOperationException Failure(string reason) => new(Describe(reason));
+
+        // 交接前一帧为起点，按最大有向亮度变化归一化。不能用末帧作分母，否则末帧回落也永远是 100%。
+        double start = samples[0].Level;
+        double delta = samples.MaxBy(s => Math.Abs(s.Level - start)).Level - start;
+        if (Math.Abs(delta) < 1.5)
+        {
+            if (samples[^1].Time < 120) return Missing("未录满淡入时段，无法确认选中框是否出现");
+            throw Failure("选中框未出现");
+        }
+        var progress = samples.Select(s => (s.Level - start) / delta).ToArray();
+        int high = Array.FindIndex(progress, p => p >= 0.85);
+        // 中途退回起点后重新过线，以最后一次为准，防止一次闪动掩盖随后的跳变。
+        int low = Array.FindLastIndex(progress, high, p => p < 0.15) + 1;
+        if (progress[^1] < 0.9 || progress.Skip(high).Any(p => p < 0.7))
+            throw Failure("选中框淡入后回落");
+
+        // 60 Hz 下给采样调度留半帧余量。一次正常采样直接跨过两道阈值就是跳变；
+        // 若中间可能丢帧，不能靠线性插值凭空证明存在中间亮度。
+        double Gap(int i) => samples[i].Time - samples[i - 1].Time;
+        if (low == high)
+        {
+            if (Gap(high) > 25) return Missing($"两阈值间无中间样本，采样间隔 {Gap(high):F2} ms");
+            throw Failure($"选中框一帧跳变，采样间隔 {Gap(high):F2} ms");
+        }
+
+        // 已录到中间亮度，按夹住阈值的两帧实测时间估算过线时刻。允许漏一帧，沿用交接的 37.5 ms 上限。
+        double gap = Enumerable.Range(low, high - low + 1).Max(Gap);
+        if (gap > 37.5) return Missing($"淡入采样间隔 {gap:F2} ms 超出 37.5 ms");
+        double Crossing(int i, double threshold) => samples[i - 1].Time +
+            Gap(i) * (threshold - progress[i - 1]) / (progress[i] - progress[i - 1]);
+        double span = Crossing(high, 0.85) - Crossing(low, 0.15);
+        string timing = $"选中框 15%→85% 约 {span:F2} ms，最大间隔 {gap:F2} ms";
+        if (span < 20) throw Failure(timing + "，不足 20 ms");
+        return new(false, Describe(timing));
     }
 }

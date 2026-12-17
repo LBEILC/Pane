@@ -13,6 +13,7 @@ internal static partial class Program
         var settings = new SettingsStore(dir, Defaults()); settings.Load();
         var cache = new ClipFileStore(settings);
         byte[] key = SHA256.HashData("fixture"u8);
+        await MoveDuringSend(dir, key);
         const int length = 128 * 1048576 + 1;
         string path = Path.Combine(dir,"sample.bin");
         await using (var output = File.Create(path))
@@ -73,5 +74,41 @@ internal static partial class Program
         try { await ClipFileStore.Send(f,snapshot.Times[0],key,0,(_,_,_)=>throw new Exception(),default);throw new Exception(); }
         catch (IOException) { }
         Console.WriteLine("PASS 187 文件快照、缓存、取消和内存边界");
+    }
+
+    static async Task MoveDuringSend(string dir, byte[] key)
+    {
+        string path = Path.Combine(dir, "cut.bin");
+        string moved = Path.Combine(Directory.CreateDirectory(Path.Combine(dir, "target")).FullName, "renamed.bin");
+        var data = new byte[ClipFileLimits.ChunkBytes + 1];
+        foreach (bool delete in new[] { false, true })
+        {
+            File.WriteAllBytes(path, data);
+            var snapshot = await ClipFileStore.Snapshot([path], default);
+            int writes = 0, changed = 0;
+            try
+            {
+                await ClipFileStore.Send(snapshot.Items[0], snapshot.Times[0], key, 0, (_, _, _) =>
+                {
+                    writes++;
+                    if (delete) File.Delete(path);
+                    else
+                    {
+                        File.Move(path, moved);
+                        File.WriteAllBytes(path, data);
+                    }
+                    return Task.CompletedTask;
+                }, default, () => changed++);
+                throw new Exception("源文件移走后仍完成发送");
+            }
+            catch (IOException e) when (e.Message == "source_changed") { }
+            Check(writes == 1 && changed == 1, "移走并同名替换或删除时停止发送，通知源文件变更");
+            if (delete) Check(!File.Exists(path), "发送中删除的文件立即释放");
+            else
+            {
+                using var handle = File.OpenHandle(moved, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                Check(RandomAccess.GetLength(handle) == data.Length, "移走的源文件可独占打开");
+            }
+        }
     }
 }

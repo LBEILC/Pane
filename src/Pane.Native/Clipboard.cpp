@@ -5,6 +5,7 @@
 #include <shobjidl.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#include <wrl/wrappers/corewrappers.h>
 #include <thread>
 #include <atomic>
 #include <future>
@@ -105,8 +106,12 @@ API int PaneClipImageAlloc(void** output,int* length){
  if(FAILED(hr)||read!=static_cast<ULONG>(*length)){CoTaskMemFree(*output);*output=nullptr;return 0;}return 1;
 }
 API int PaneClipSaveImage(const wchar_t* input,const wchar_t* full,const wchar_t* thumb,int* width,int* height){
- Apartment apartment;auto f=Factory();if(!f)return 0;ComPtr<IWICBitmapDecoder> decoder;ComPtr<IWICBitmapFrameDecode> frame;ComPtr<IWICBitmapScaler> scale;
- HRESULT hr=f->CreateDecoderFromFilename(input,nullptr,GENERIC_READ,WICDecodeMetadataCacheOnLoad,&decoder);if(SUCCEEDED(hr))hr=decoder->GetFrame(0,&frame);
+ Apartment apartment;auto f=Factory();if(!f)return 0;
+ // 后台生成缩略图时允许系统剪切移动。句柄比解码器活得久，移动后仍从同一文件读取。
+ Microsoft::WRL::Wrappers::FileHandle file(CreateFileW(input,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr));
+ if(!file.IsValid())return 0;
+ ComPtr<IWICBitmapDecoder> decoder;ComPtr<IWICBitmapFrameDecode> frame;ComPtr<IWICBitmapScaler> scale;
+ HRESULT hr=f->CreateDecoderFromFileHandle(reinterpret_cast<ULONG_PTR>(file.Get()),nullptr,WICDecodeMetadataCacheOnLoad,&decoder);if(SUCCEEDED(hr))hr=decoder->GetFrame(0,&frame);
  UINT w=0,h=0;if(SUCCEEDED(hr))hr=frame->GetSize(&w,&h);if(!w||!h||w>INT_MAX||h>INT_MAX)return 0;*width=static_cast<int>(w);*height=static_cast<int>(h);
  ComPtr<IWICBitmapSource> source;if(SUCCEEDED(hr))hr=NormalizeImage(f.Get(),frame.Get(),source);
  if(SUCCEEDED(hr)&&full)hr=Save(f.Get(),source.Get(),full);if(SUCCEEDED(hr))hr=f->CreateBitmapScaler(&scale);double k=std::min(1.0,640.0/std::max(w,h));

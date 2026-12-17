@@ -161,6 +161,7 @@ public sealed partial class AppLibraryView
     void CloseFolder(bool reselect = true, bool render = true)
     {
         if (openFolder is not { } id) return;
+        HideMenu();
         CommitTitle();
         openFolder = null;
         cardTiles = [];
@@ -179,6 +180,8 @@ public sealed partial class AppLibraryView
         Card.Scale = new Vector3(0.96f, 0.96f, 1);
         Card.IsHitTestVisible = false;
         frostCardQueued = false;
+        refreshingCard = false;
+        cardFrost.CancelPending();
         cardShown = false;
         int mine = ++cardFade;
         Fade(cardVisual, 0, Dur("PaneDurFast"), () => { if (mine == cardFade && openFolder is null) cardFrost.Clear(); });
@@ -189,6 +192,16 @@ public sealed partial class AppLibraryView
         Card.Visibility = Visibility.Collapsed;
         CardBoard.Children.Clear();
         cardPool.Clear();
+    }
+
+    // 卡片重拍期间换页、打开菜单，都要带上这次重拍，直到当前页提交成功或降级。
+    bool refreshingCard;
+
+    void FinishCard(bool ok)
+    {
+        refreshingCard = false;
+        Card.Background = ok ? OverlayFrostProto.Background : OverlaySolidProto.Background;
+        RevealCard();
     }
 
     // 卡片压着的格子换成磨砂。第一次（卡片还看不见）准备好以后同一帧挂上磨砂、卡片开始出现；
@@ -203,13 +216,19 @@ public sealed partial class AppLibraryView
             if (!cardShown) { Card.Background = OverlaySolidProto.Background; RevealCard(); }
             return;
         }
+        refreshingCard = true;
+        if (menuFor != null)
+        {
+            prepared?.Dispose();
+            LayoutMenu();
+            return;
+        }
         var at = CardShell.TransformToVisual(CardFrost).TransformPoint(new Point(Card.ActualOffset.X, Card.ActualOffset.Y));   // 卡片自己的缩放还在 0.96，按排版位置算
         var region = new Rect(at.X, at.Y, Card.ActualWidth, Card.ActualHeight);
         await cardFrost.Apply(Board.Children.OfType<FrameworkElement>(), region, Card.CornerRadius.TopLeft, cardVisual, ok =>
         {
             if (openFolder != id) return;
-            Card.Background = ok ? OverlayFrostProto.Background : OverlaySolidProto.Background;
-            RevealCard();
+            FinishCard(ok);
         }, prepared);
     }
 
@@ -217,6 +236,7 @@ public sealed partial class AppLibraryView
     bool frostCardQueued;
     void FrostCardSoon()
     {
+        cardFrost.CancelPending();
         if (frostCardQueued) return;
         frostCardQueued = true;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
@@ -247,6 +267,22 @@ public sealed partial class AppLibraryView
         if (drag is { InCard: true } d && cardPool.TryGetValue(d.Id, out var lifted)) Lifted(lifted, 0);
         KeepLanding(true);
         if (cardSelected >= cardTiles.Count) cardSelected = cardTiles.Count - 1;
+        if (menuFor is { } target)
+        {
+            int index = cardTiles.FindIndex(t => t.Id == target);
+            if (index < 0)
+            {
+                HideMenu();
+                if (cardSelected < 0) cardHighlight.Hide();
+            }
+            else
+            {
+                // 同一应用可能换了位置或图标，按身份跟随，保留菜单页和当前操作。
+                menuTile = cardTiles[index];
+                cardSelected = index;
+                cardHighlight.MoveTo(menuTile.Root, false);
+            }
+        }
         if (drag is null && landing is null && menuFor is null && cardSelected >= 0) cardHighlight.MoveTo(cardTiles[cardSelected].Root, flip);
         Foot();
     }
@@ -320,22 +356,29 @@ public sealed partial class AppLibraryView
     IReadOnlyList<LauncherItemAction> menuActions = [];
     Point? menuPoint;
     Tile? menuTile;
+    int menuRequest;
 
     async Task OpenMenu(Tile tile, Point? at)
     {
         HideMenu();
+        int request = menuRequest;
         if (frostPress is not { Menu: true } existing || existing.Tile != tile)
             PrepareFrostPress(tile, true, at ?? MenuAnchor(tile), null);
         // RightTapped 已经认领这次按下。系统操作仍在查询期间，重画或滚动照常使这一批失效。
         var pending = frostPress = frostPress is { } f ? f with { Pointer = null } : null;
-        menuActions = [];
+        IReadOnlyList<LauncherItemAction> available = [];
         if (tile.App is { Item.Kind: LauncherItemKind.App } app && host.Actions is { } actions)
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
-            try { menuActions = await actions.GetActionsAsync(app.Item, cts.Token).WaitAsync(cts.Token); }
-            catch (Exception) { menuActions = []; }
-            if (!showing || drag is not null) { TakeFrostPress(pending)?.Dispose(); return; }
+            try { available = await actions.GetActionsAsync(app.Item, cts.Token).WaitAsync(cts.Token); }
+            catch (Exception) { }
+            if (request != menuRequest || !showing || drag is not null || !ActiveTiles.Contains(tile))
+            {
+                TakeFrostPress(pending)?.Dispose();
+                return;
+            }
         }
+        menuActions = available;
         menuFor = tile.Id;
         menuTile = tile;
         menuSub = null;
@@ -351,7 +394,7 @@ public sealed partial class AppLibraryView
 
     // 建好这一页的行、量出高度、定位置，再准备磨砂：磨砂好了以后同一帧换上新的行、挂上磨砂（第一次再开始淡入，--dur-fast）。
     // 换子菜单时菜单开着：新的行先不放进去，免得菜单先变高、底下的磨砂过几帧才跟上。
-    // 磨砂压的是：文件夹开着时卡片里的格子（主体在压暗层底下，不处理），否则是主体的格子。
+    // 菜单按整个面板定位。文件夹开着时，在两块滚动画布各算一次实际位置，主体只补卡片轮廓外那一截。
     void LayoutMenu(RegionFrost.Prefetch? prepared = null)
     {
         if (menuTile is not { } t || menuFor is not { } id) { prepared?.Dispose(); return; }
@@ -364,12 +407,24 @@ public sealed partial class AppLibraryView
         probe.Children.Clear();
         var origin = MenuOrigin(menuPoint ?? MenuAnchor(t), w, h);
         double left = origin.X, top = origin.Y;
+        bool refresh = openFolder != null && refreshingCard;
         void Commit(bool frosted)
         {
             if (menuFor != id) return;
+            if (refresh) FinishCard(frosted);
             Canvas.SetLeft(Menu, left);
             Canvas.SetTop(Menu, top);
-            PutMenu(built);
+            if (!refresh || !menuShown || !built.Rows.SequenceEqual(menuRows) ||
+                MenuRows.Children[0] is not TextBlock header || header.Text != ((TextBlock)built.Children[0]).Text)
+            {
+                // 同一页刷新时按提交这一刻选中的操作定位，保留等待期间的方向键选择。
+                if (refresh && menuShown && menuRows[0].Id == built.Rows[0].Id && menuSel >= 0 && menuSel < menuRows.Count)
+                {
+                    var selectedRow = menuRows[menuSel];
+                    menuSel = built.Rows.FindIndex(r => r.Id == selectedRow.Id && r.Action == selectedRow.Action);
+                }
+                PutMenu(built);
+            }
             Menu.Background = frosted ? OverlayFrostProto.Background : OverlaySolidProto.Background;
             if (menuShown) return;
             menuShown = true;
@@ -382,13 +437,23 @@ public sealed partial class AppLibraryView
         var layer = inCard ? CardMenuFrost : MenuFrost;
         var board = inCard ? CardBoard : Board;
         var at = Root.TransformToVisual(layer).TransformPoint(new Point(left, top));
+        RegionFrost.Outside? outside = null;
+        if (inCard)
+        {
+            var pos = Root.TransformToVisual(MenuFrost).TransformPoint(origin);
+            var card = CardShell.TransformToVisual(MenuFrost).TransformPoint(new Point(Card.ActualOffset.X, Card.ActualOffset.Y));
+            outside = new(menuFrost, Board.Children.OfType<FrameworkElement>(), new Rect(pos.X, pos.Y, w, h),
+                cardFrost, new Rect(card.X, card.Y, Card.ActualWidth, Card.ActualHeight), Card.CornerRadius.TopLeft,
+                refresh ? cardVisual : null);
+        }
         // 选中高亮也压在菜单底下：一起画进磨砂（换子菜单重拍时照样带上）
-        _ = frost.Apply(board.Children.OfType<FrameworkElement>(), new Rect(at.X, at.Y, w, h), Menu.CornerRadius.TopLeft, menuVisual, Commit, prepared, inCard ? cardHighlight : highlight);
+        _ = frost.Apply(board.Children.OfType<FrameworkElement>(), new Rect(at.X, at.Y, w, h), Menu.CornerRadius.TopLeft,
+            menuVisual, Commit, prepared, inCard ? cardHighlight : highlight, outside);
     }
 
     void OnCardViewChanged(object? sender, ScrollViewerViewChangedEventArgs e) {
         if (frostPress is { Menu: true } && openFolder is not null) DiscardFrostPress();
-        if (menuFor is not null && openFolder is not null) HideMenu();
+        if (openFolder is not null) HideMenu();
     }
 
     List<MenuRow> Rows(Tile t)
@@ -517,7 +582,9 @@ public sealed partial class AppLibraryView
 
     void HideMenu()
     {
+        menuRequest++;
         if (menuFor is null) return;
+        RegionFrost.Trace?.Invoke("menu.hide");
         menuFor = null;
         menuTile = null;
         menuSub = null;
@@ -527,6 +594,8 @@ public sealed partial class AppLibraryView
         menuVisual.Opacity = 0;
         menuFrost.Clear();
         cardMenuFrost.Clear();
+        // 收起打断了联合重拍，卡片仍要独自跟进新快照。关文件夹时 HideCard 会取消排队。
+        if (refreshingCard && showing && openFolder != null) FrostCardSoon();
         Menu.IsHitTestVisible = false;
         Menu.Visibility = Visibility.Collapsed;
         menuHighlight.Hide();
@@ -535,9 +604,14 @@ public sealed partial class AppLibraryView
 
     void MenuKey(KeyRoutedEventArgs e)
     {
+        if (HandleMenuKey(e.Key)) e.Handled = true;
+    }
+
+    bool HandleMenuKey(VirtualKey key)
+    {
         var idx = menuRows.Select((r, i) => r.Separator ? -1 : i).Where(i => i >= 0).ToList();
         int at = idx.IndexOf(menuSel);
-        switch (e.Key)
+        switch (key)
         {
             case VirtualKey.Down: MarkMenu(idx[(at + 1) % idx.Count]); break;
             case VirtualKey.Up: MarkMenu(idx[(at - 1 + idx.Count) % idx.Count]); break;
@@ -547,9 +621,9 @@ public sealed partial class AppLibraryView
                 if (menuSub is not null) { menuSub = null; menuSel = 0; LayoutMenu(); }
                 else HideMenu();
                 break;
-            default: return;
+            default: return false;
         }
-        e.Handled = true;
+        return true;
     }
 
     // 点菜单外面收起；拖动、改名不受影响

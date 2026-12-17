@@ -8,19 +8,7 @@
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path "$PSScriptRoot/../..").Path
 . "$repo/src/Pane.App/scripts/common.ps1"
-
-# 标记在写入方关文件前就可能被 Wait-Ready 看见，等写入句柄释放再读完整内容。
-function Read-DropMarker([string]$Path) {
-    $until=[DateTime]::UtcNow.AddSeconds(2)
-    while ($true) {
-        try { return [IO.File]::ReadAllText($Path) }
-        catch [IO.IOException] {
-            $code=$_.Exception.GetBaseException().HResult -band 0xffff
-            if ($code -notin 32,33 -or [DateTime]::UtcNow -ge $until) { throw }
-            Start-Sleep -Milliseconds 10
-        }
-    }
-}
+. "$PSScriptRoot/probe-marker.ps1"
 
 function Write-DropSheet([string]$Prefix,[string]$Path) {
     $lines=[IO.File]::ReadAllLines("$Prefix.csv")
@@ -66,6 +54,7 @@ $variables=@{
 }
 $saved=@{}
 $failures=@()
+$incomplete=@()
 try {
     foreach ($name in $variables.Keys) {
         $saved[$name]=[Environment]::GetEnvironmentVariable($name)
@@ -74,21 +63,16 @@ try {
     foreach ($case in $Kind) {
         $env:PANE_FROST_KIND="drop:$case"
         try {
-            Invoke-PaneTemporaryScope 'Pane-library-drop-' {
+            $result=Invoke-PaneTemporaryScope 'Pane-library-drop-' {
                 $prefix=Join-Path $env:TEMP 'panel'
                 $data=New-Item -ItemType Directory (Join-Path $env:TEMP 'data')
                 [IO.File]::WriteAllText((Join-Path $data.FullName 'settings.json'),($settings | ConvertTo-Json -Depth 6))
                 $process=Start-Pane $Mode $prefix $true $data.FullName
                 try {
                     Wait-Ready $process $prefix
-                    $ready=Read-DropMarker "$prefix.ready"
-                    if ($ready -notmatch 'demo=1;hotkeys=0;tray=0' -or $ready -notmatch 'mousehook=0;keyhook=0' -or $ready -notmatch 'clipboard=False;') {
-                        throw "Expected an isolated demo instance: $ready"
-                    }
+                    Assert-ProbeDemoReady "$prefix.ready"
                     Send-Control $process $prefix 'app-library-blur-probe' 'app-library-blur-result' '0'
-                    $result=Read-DropMarker "$prefix.app-library-blur-result"
-                    if (!$result.StartsWith("$case ")) { throw "Unexpected probe result: $result" }
-                    Write-Output "PASS $Mode $result"
+                    Read-ProbeMarker "$prefix.app-library-blur-result"
                 } finally {
                     try { Stop-Pane $process $prefix } finally {
                         if ($SheetDirectory) {
@@ -101,6 +85,15 @@ try {
                     }
                 }
             }
+            # 采样不足单列，仍以非零退出。只有结果和清理都成功才报通过。
+            if ($result.StartsWith("INCONCLUSIVE $case ")) {
+                $incomplete+="$Mode $result"
+                Write-Warning $incomplete[-1]
+            } elseif ($result.StartsWith("$case ")) {
+                Write-Output "PASS $Mode $result"
+            } else {
+                throw "Unexpected probe result: $result"
+            }
         } catch {
             $failures+="$Mode $case - $($_.Exception.Message)"
             Write-Warning $failures[-1]
@@ -109,4 +102,4 @@ try {
 } finally {
     foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name,$saved[$name]) }
 }
-if ($failures.Count) { throw ($failures -join [Environment]::NewLine) }
+if ($failures.Count -or $incomplete.Count) { throw (($failures+$incomplete) -join [Environment]::NewLine) }

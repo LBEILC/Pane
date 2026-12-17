@@ -19,7 +19,8 @@ internal interface IWinVHotkey
 internal interface IWinVExplorer
 {
     string Identity { get; }
-    Task RestartAsync(CancellationToken cancellationToken);
+    Task<bool> IsRecoveredAsync(string before, CancellationToken token);
+    Task RestartAsync(CancellationToken cancellationToken, string? previous = null);
 }
 internal sealed record WinVJournal
 {
@@ -29,6 +30,12 @@ internal sealed record WinVJournal
     public bool HotkeysTouched { get; set; }
     public bool HistoryTouched { get; set; }
     public bool MayHaveReleased { get; set; }
+    // null 表示没有待核验的重启，空串表示当时没有可确认的目标，不能直接请求退出。
+    public string? RestartFrom { get; set; }
+    // 与本次接管重启绑定。RestartFrom 清空后，配置未变就只需重试注册。
+    public RegistryValue? RestartHotkeys { get; set; }
+    // 写回时没有可靠的桌面身份，只能用写完后的时间或后续观察到的身份核验。
+    public long RestoredAtUtcTicks { get; set; }
     public string Explorer { get; set; } = "";
     public RegistryValue Hotkeys { get; set; } = new();
     public RegistryValue History { get; set; } = new();
@@ -45,24 +52,36 @@ internal sealed class WinVReplacement : IWinVReplacement
     readonly SemaphoreSlim gate = new(1);
     WinVJournal journal = new();
     bool loaded, historyDisabled;
-    public WinVState State { get; private set; }
+    // 每次通知都换一个快照，即使状态相同，也能识别已过期的异步注册结果。
+    sealed record Registration(WinVState State, bool Occupied = false, int Notifications = 0);
+    volatile Registration registration = new(WinVState.Off);
+    public WinVState State
+    {
+        // 宿主可能在重启期间重新注册。桌面未核验前保留重试入口，包括与重启交错的注册回调。
+        get => journal.Enabled && journal.RestartFrom != null ? WinVState.Pending : registration.State;
+        private set => registration = new(value);
+    }
     public bool SystemHistoryDisabled => historyDisabled && !journal.Restoring;
-    sealed record Failure(string Message, bool IsOccupied = false);
-    volatile Failure? failure;
-    public string? Error => failure?.Message;
+    volatile string? failure;
+    public string? Error => failure ?? (journal.RestartFrom != null ? Strings.Settings_WinV_RestartIncomplete :
+        registration.Occupied ? Strings.Settings_WinV_Occupied : null);
     public event EventHandler? Changed;
     public void RegistrationChanged(bool registered)
     {
-        if (!journal.Enabled || journal.Restoring) return;
-        // 保存失败可能同时写入新错误，只清除这一次读到的占用错误。
-        if (registered && failure is { IsOccupied: true } occupied)
-            Interlocked.CompareExchange(ref failure, null, occupied);
-        if (registered && !journal.MayHaveReleased)
+        var owner = journal;
+        Registration current, next;
+        do
         {
-            journal.MayHaveReleased = true;
+            current = registration;
+            if (!owner.Enabled || owner.Restoring || !ReferenceEquals(owner, journal)) return;
+            next = new(registered ? WinVState.On : WinVState.Pending,
+                !registered && current.Occupied, current.Notifications + 1);
+        } while (!ReferenceEquals(Interlocked.CompareExchange(ref registration, next, current), current));
+        if (registered && !owner.MayHaveReleased)
+        {
+            owner.MayHaveReleased = true;
             _ = Task.Run(PersistAcquisitionAsync);
         }
-        State = registered ? WinVState.On : WinVState.Pending;
         Changed?.Invoke(this, EventArgs.Empty);
     }
     async Task PersistAcquisitionAsync()
@@ -70,7 +89,7 @@ internal sealed class WinVReplacement : IWinVReplacement
         // 后台宿主重新注册成功也记录下来；不在热键线程等待文件 IO。
         await gate.WaitAsync().ConfigureAwait(false);
         try { if (journal.Enabled && !journal.Restoring) Save(); }
-        catch (Exception e) { failure = new(string.Format(Strings.Settings_WinV_StateSaveError, e.Message)); }
+        catch (Exception e) { failure = string.Format(Strings.Settings_WinV_StateSaveError, e.Message); }
         finally { gate.Release(); Changed?.Invoke(this, EventArgs.Empty); }
     }
     public WinVReplacement(string directory, IWinVRegistry registry, IWinVExplorer explorer, IWinVHotkey hotkey)
@@ -99,7 +118,7 @@ internal sealed class WinVReplacement : IWinVReplacement
         catch (Exception e) when (e is not OperationCanceledException)
         {
             // TODO(design): 请复核系统操作失败的文案。
-            failure = new(string.Format(Strings.Settings_WinV_SetupError, e.Message));
+            failure = string.Format(Strings.Settings_WinV_SetupError, e.Message);
         }
         finally { gate.Release(); Changed?.Invoke(this, EventArgs.Empty); }
     }
@@ -109,8 +128,7 @@ internal sealed class WinVReplacement : IWinVReplacement
         {
             State = WinVState.RestorePending;
             RestoreValues();
-            State = journal.Explorer != explorer.Identity ? WinVState.Off : WinVState.RestorePending;
-            if (State == WinVState.Off) { journal.Restoring = false; Save(); }
+            if (await VerifyRestoreAsync(false, token)) CompleteRestore();
         }
         else if (journal.Enabled)
         {
@@ -119,16 +137,31 @@ internal sealed class WinVReplacement : IWinVReplacement
             if (journal.HistoryTouched && registry.Read(true) == journal.History)
             { Save(); registry.Write(true, new(true, Number: 0)); }
             historyDisabled = journal.HistoryTouched && registry.Read(true) == new RegistryValue(true, Number: 0);
-            if (journal.Explorer != explorer.Identity) { journal.MayHaveReleased = true; Save(); }
+            // 上次重启未完成时，空身份和原桌面都不能证明已恢复。普通登录仍按实际注册结果处理。
+            if (journal.RestartFrom is { } before)
+            {
+                if (!await explorer.IsRecoveredAsync(before, token)) return;
+                // 旧版记录没有配置快照。确实换过桌面才记作已核验，空身份仍允许之后明确重启。
+                if (before.Length != 0) journal.RestartHotkeys ??= registry.Read(false);
+                journal.RestartFrom = null;
+                journal.MayHaveReleased = true; Save();
+            }
+            else if (explorer.Identity is { Length: > 0 } current && journal.Explorer != current)
+            { journal.MayHaveReleased = true; Save(); }
             await Register();
         }
     }, token);
     async Task Register()
     {
+        var before = registration;
         bool registered = await hotkey.SetAsync(true);
-        State = registered ? WinVState.On : WinVState.Pending;
+        // 无回调或只有本次请求的同值回调时才应用结果。宿主再次应用设置后以新通知为准。
+        var current = registration;
+        if (!ReferenceEquals(before, current) &&
+            (current.Notifications != before.Notifications + 1 || (current.State == WinVState.On) != registered)) return;
+        var result = new Registration(registered ? WinVState.On : WinVState.Pending, Occupied: !registered);
+        if (!ReferenceEquals(Interlocked.CompareExchange(ref registration, result, current), current)) return;
         if (registered) { journal.MayHaveReleased = true; Save(); }
-        else failure = new(Strings.Settings_WinV_Occupied, IsOccupied: true);
     }
     public Task EnableAsync(bool restartExplorer, CancellationToken cancellationToken) => Run(async () =>
     {
@@ -146,8 +179,17 @@ internal sealed class WinVReplacement : IWinVReplacement
         ApplyHotkeys();
         if (restartExplorer)
         {
-            journal.MayHaveReleased = true; Save();
-            await explorer.RestartAsync(cancellationToken);
+            journal.MayHaveReleased = true;
+            var hotkeys = registry.Read(false);
+            if (journal.RestartFrom != null || journal.RestartHotkeys != hotkeys)
+            {
+                journal.RestartFrom ??= explorer.Identity;
+                journal.RestartHotkeys = journal.RestartFrom.Length == 0 ? null : hotkeys;
+                Save();
+                await explorer.RestartAsync(cancellationToken, journal.RestartFrom);
+                journal.RestartFrom = null;
+                Save();
+            }
             await Register();
         }
     }, cancellationToken);
@@ -155,7 +197,11 @@ internal sealed class WinVReplacement : IWinVReplacement
     {
         // 只补完写前日志；重试不能覆盖替换期间用户新增的字符。
         if (journal.HotkeysTouched && registry.Read(false) == journal.Hotkeys)
-        { Save(); registry.Write(false, new(true, (journal.Hotkeys.Text ?? "") + "V")); }
+        {
+            journal.RestartHotkeys = null;
+            Save();
+            registry.Write(false, new(true, (journal.Hotkeys.Text ?? "") + "V"));
+        }
     }
     void RestoreValues()
     {
@@ -176,21 +222,72 @@ internal sealed class WinVReplacement : IWinVReplacement
                 if (index >= 0)
                 { journal.Explorer = explorer.Identity; Save(); registry.Write(false, current with { Text = text.Remove(index, 1) }); }
             }
+            if (journal.Explorer.Length == 0) journal.RestoredAtUtcTicks = DateTime.UtcNow.Ticks;
             journal.HotkeysTouched = false; Save();
         }
         if (journal.HistoryTouched)
         { registry.Write(true, journal.History); historyDisabled = false; journal.HistoryTouched = false; Save(); }
     }
+    async Task<bool> VerifyRestoreAsync(bool restart, CancellationToken token)
+    {
+        if (restart && journal.RestartFrom == null)
+        {
+            journal.RestartFrom = journal.Explorer;
+            Save();
+        }
+        if (journal.RestartFrom is { Length: > 0 } before)
+        {
+            if (!restart) return await explorer.IsRecoveredAsync(before, token);
+            await explorer.RestartAsync(token, before);
+            return true;
+        }
+        string current = explorer.Identity;
+        if (current.Length == 0) return false;
+        if (journal.RestartFrom == null && journal.Explorer.Length != 0) return current != journal.Explorer;
+        if (journal.RestoredAtUtcTicks > 0 && ExplorerIdentity.TryParse(current, out _, out long created) &&
+            created > journal.RestoredAtUtcTicks)
+        {
+            // 只有待核验的立即重启需要等四秒，且观察结束时仍应是这个写回后启动的实例。
+            return journal.RestartFrom == null ||
+                await explorer.IsRecoveredAsync("", token) && explorer.Identity == current;
+        }
+
+        // 身份重新可读不代表桌面已重启。先记下基准，下次明确重试才可请求关闭这个已知目标。
+        journal.Explorer = current;
+        if (journal.RestartFrom != null) journal.RestartFrom = current;
+        Save();
+        return false;
+    }
+    void CompleteRestore()
+    {
+        var before = journal.RestartFrom;
+        journal.RestartFrom = null;
+        journal.Restoring = false;
+        try { Save(); }
+        catch
+        {
+            journal.RestartFrom = before;
+            journal.Restoring = true;
+            throw;
+        }
+        State = WinVState.Off;
+    }
     public Task DisableAsync(bool restartExplorer, CancellationToken cancellationToken) => Run(async () =>
     {
         if (!journal.Enabled && !journal.Restoring) return;
-        bool needsRestart = journal.MayHaveReleased || journal.Explorer != explorer.Identity || journal.Restoring;
-        journal.Enabled = false; journal.Restoring = true; journal.Explorer = explorer.Identity; Save();
+        string current = explorer.Identity;
+        bool needsRestart = journal.MayHaveReleased || journal.Explorer != current || journal.Restoring;
+        if (!journal.Restoring)
+        {
+            journal.Explorer = current;
+            journal.RestartHotkeys = null;
+        }
+        if (!journal.Restoring || !restartExplorer) journal.RestartFrom = null;
+        journal.Enabled = false; journal.Restoring = true; Save();
         await hotkey.SetAsync(false);
         State = WinVState.RestorePending;
         RestoreValues();
-        if (needsRestart && restartExplorer) await explorer.RestartAsync(cancellationToken);
-        if (!needsRestart || restartExplorer) { State = WinVState.Off; journal.Restoring = false; Save(); }
+        if (!needsRestart || restartExplorer && await VerifyRestoreAsync(true, cancellationToken)) CompleteRestore();
     }, cancellationToken);
     public Task SetSystemHistoryDisabledAsync(bool disabled, CancellationToken cancellationToken) => Run(() =>
     {

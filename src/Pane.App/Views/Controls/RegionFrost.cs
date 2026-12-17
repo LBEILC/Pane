@@ -20,7 +20,9 @@
 // 选中高亮（2026-12-10 补，调度反馈「右键菜单背后的磨砂没有高亮框，高亮在菜单边上被截断」）：高亮是格子底下单独一层合成图形（SlidingHighlight），
 //   快照只拍格子，拍不到它，菜单底下只剩清楚的一块被 72% 着色压着、和外面的模糊格子对不上。现在把它照最终的样子（滑动中按终点、圆角、
 //   填充 + 1 像素描边）画进拼图、格子的下面，A / B / C 都带着它；挂上磨砂的同一帧藏起真的高亮，还原原格子时一起放回。按下时的预拍只拍格子，
-//   高亮在 Apply 拼图时才画，预拍和不预拍（键盘、菜单键打开）两条路一样。
+//   高亮在 Apply 拼图时才画，预拍命中与否不影响它。
+// 文件夹里的菜单：卡片内照常拍卡片格子，越界段在压暗层下面处理主体。复用卡片已拍的像素，
+// 把卡片的 A 换成同时挖掉卡片和菜单的 A，主体菜单的 B、C 都扣除卡片圆角。两处就绪后一起挂、一起撤。
 using System.Numerics;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Composition;
@@ -42,9 +44,30 @@ internal sealed class RegionFrost(FrameworkElement host, float blur)
     sealed class Layer
     {
         public ContainerVisual? Root;
+        public SpriteVisual? Rest;   // A，卡片下的 B、C 始终保留
+        public Layer? ReplacesRest;
+        public readonly Dictionary<UIElement, Shot> Pixels = [];
+        public readonly List<(FrameworkElement El, Rect At, Shot Shot)> Under = [];
+        public double Scale;
         public readonly List<Visual> Hidden = [];
         public readonly List<IDisposable> Parts = [];
         public SlidingHighlight? Highlight;   // 画进了拼图、藏起来的选中高亮
+    }
+
+    // 主体的两个磨砂画布重叠，菜单与卡片的坐标都换算到主体画布后传入。
+    internal sealed record Outside(RegionFrost Target, IEnumerable<FrameworkElement> Sources, Rect Menu,
+        RegionFrost Card, Rect Bounds, double Radius, Visual? RefreshDriver)
+    {
+        // 菜单四角均落在卡片内时不用再拍主体，换到短子菜单时也要同步撤下旧的越界层。
+        public bool Contained
+        {
+            get
+            {
+                double dx = Math.Max(0, Radius + Math.Max(Bounds.Left - Menu.Left, Menu.Right - Bounds.Right));
+                double dy = Math.Max(0, Radius + Math.Max(Bounds.Top - Menu.Top, Menu.Bottom - Bounds.Bottom));
+                return dx * dx + dy * dy <= Radius * Radius;
+            }
+        }
     }
 
     internal sealed record Shot(byte[] Pixels, int Width, int Height, Size Size);
@@ -78,24 +101,82 @@ internal sealed class RegionFrost(FrameworkElement host, float blur)
 
     Layer? current;
     int generation;
-    // 拍过的格子的像素：重拍时（浮层变大小、底下重画）格子已经藏着，拍不出来，用上次的（Clear 时清掉）
-    readonly Dictionary<UIElement, Shot> pixels = [];
 
     /// <summary>磨砂在不在（叠加层已经挂上）。</summary>
     public bool Active => current is not null;
+
+    // 布局已经变化，下一次排版后才重拍。先阻止上一轮把过期快照挂回，已显示的层继续保留。
+    public void CancelPending() => generation++;
 
     /// <summary>
     /// 把 sources 里压在 region（host 坐标，圆角 radius）底下的格子换成磨砂，模糊程度跟着 driver（浮层自己的合成视觉）的 Opacity 走。
     /// 准备好以后在同一段同步代码里藏原格子、挂叠加层、调用 reveal(true)；失败时不藏原格子，调用 reveal(false)。
     /// 被后来的 Apply / Clear 顶替时什么都不做，reveal 也不调用。beneath：格子底下的选中高亮，压在浮层底下时一起画进磨砂。
     /// </summary>
-    public async Task Apply(IEnumerable<FrameworkElement> sources, Rect region, double radius, Visual driver, Action<bool> reveal, Prefetch? prepared = null, SlidingHighlight? beneath = null)
+    public async Task Apply(IEnumerable<FrameworkElement> sources, Rect region, double radius, Visual driver, Action<bool> reveal,
+        Prefetch? prepared = null, SlidingHighlight? beneath = null, Outside? outside = null)
     {
         int mine = ++generation;
-        if (!host.IsLoaded || region.Width <= 0 || region.Height <= 0) { prepared?.Dispose(); Clear(); reveal(false); return; }
-        float pad = MathF.Ceiling(blur * 2.5f);
+        int other = outside == null ? 0 : ++outside.Target.generation;
         var layer = new Layer();
+        var outer = outside is { Contained: false } ? new Layer() : null;
+        var refreshed = outside?.RefreshDriver != null ? new Layer() : null;
+        int behind = outside == null ? 0 : refreshed == null ? outside.Card.generation : ++outside.Card.generation;
+        bool Stale() => mine != generation || outside != null &&
+            (other != outside.Target.generation || behind != outside.Card.generation);
+        async Task Backdrop(Outside area)
+        {
+            // 重拍时卡片也需要借用菜单当前藏住的主体格子。新卡片先在内存中建好，
+            // 越界段用它的新轮廓和清晰外段，不依赖将被换下的那张卡片。
+            if (refreshed != null)
+            {
+                await area.Card.Build(refreshed, behind, area.Sources, area.Bounds, area.Radius,
+                    area.RefreshDriver!, null, null, null, area.Target.current);
+                if (Stale()) return;
+            }
+            if (outer != null)
+                await area.Target.Build(outer, other, area.Sources, area.Menu, radius, driver, null, null,
+                    area, refreshed ?? area.Card.current);
+        }
         try
+        {
+            var inside = Build(layer, mine, sources, region, radius, driver, prepared, beneath, null);
+            if (outside == null) await inside;
+            else await Task.WhenAll(inside, Backdrop(outside));
+            if (Stale()) return;
+            // 三层和菜单行一起提交。子菜单切换、库刷新时，原来的层都保留到此刻。
+            if (refreshed != null) outside!.Card.Install(refreshed);
+            if (outer != null) outside!.Target.Install(outer);
+            else outside?.Target.Detach();
+            Install(layer);
+            reveal(true);
+            Trace?.Invoke("revealed");
+        }
+        catch (Exception e)
+        {
+            if (Stale()) return;
+            Trace?.Invoke("failed." + e.GetType().Name);
+            Clear();
+            outside?.Target.Clear();
+            if (refreshed != null) outside!.Card.Clear();
+            reveal(false);
+        }
+        finally
+        {
+            prepared?.Dispose();
+            if (current != layer) Dispose(layer);
+            if (outer != null && outside!.Target.current != outer) Dispose(outer);
+            if (refreshed != null && outside!.Card.current != refreshed) Dispose(refreshed);
+        }
+    }
+
+    async Task Build(Layer layer, int mine, IEnumerable<FrameworkElement> sources, Rect region, double radius, Visual driver,
+        Prefetch? prepared, SlidingHighlight? beneath, Outside? outside, Layer? sibling = null)
+    {
+        if (!host.IsLoaded || region.Width <= 0 || region.Height <= 0) throw new InvalidOperationException("磨砂范围不可用");
+        float pad = MathF.Ceiling(blur * 2.5f);
+        var card = outside != null ? sibling : null;
+        if (outside != null && card == null) throw new InvalidOperationException("卡片快照不可用");
         {
             Trace?.Invoke("shoot.begin");
             var picked = Nearby(sources, region).ToList();
@@ -103,19 +184,22 @@ internal sealed class RegionFrost(FrameworkElement host, float blur)
             prepared?.Dispose();
             if (mine != generation) return;
             Trace?.Invoke("shoot.end");
-            var live = picked.Select(x => (UIElement)x.El).ToHashSet();
-            foreach (var gone in pixels.Keys.Where(k => !live.Contains(k)).ToList()) pixels.Remove(gone);
             // 拍不下来的格子不藏、不进拼图
-            var under = new List<(FrameworkElement El, Rect At, Shot Shot)>();
+            var under = layer.Under;
             var all = new List<(FrameworkElement El, Rect At, Shot Shot)>();
             for (int i = 0; i < picked.Count; i++)
             {
-                if (shots[i] is not { } shot) continue;
-                pixels[picked[i].El] = shot;
+                if (shots[i] is not { } shot)
+                {
+                    Trace?.Invoke(picked[i].Under ? "missing.under" : "missing.near");
+                    continue;
+                }
+                layer.Pixels[picked[i].El] = shot;
                 all.Add((picked[i].El, picked[i].At, shot));
-                if (picked[i].Under) under.Add((picked[i].El, picked[i].At, shot));
+                if (picked[i].Under && (outside == null || HasPixelsInMenu(shot, picked[i].At, region)))
+                    under.Add((picked[i].El, picked[i].At, shot));
             }
-            double scale = all.Count > 0 ? all[0].Shot.Width / all[0].Shot.Size.Width : host.XamlRoot.RasterizationScale;
+            double scale = layer.Scale = card?.Scale ?? (all.Count > 0 ? all[0].Shot.Width / all[0].Shot.Size.Width : host.XamlRoot.RasterizationScale);
             // 选中高亮压在浮层底下（和浮层有重叠）才画进来；拼图范围把它也框进去，藏起真的高亮后外面那截照样在
             var hl = beneath?.Backdrop(host) is { } b && Overlaps(b.Bounds, region) ? b : default((Rect Bounds, double Radius, Windows.UI.Color Fill, Windows.UI.Color Stroke)?);
             IEnumerable<Rect> WithHighlight(IEnumerable<Rect> rects) => hl is { } h ? rects.Append(h.Bounds) : rects;
@@ -123,36 +207,67 @@ internal sealed class RegionFrost(FrameworkElement host, float blur)
             {
                 if (hl is { } h) Underlay(bytes, pw, ph, scale, new Rect(h.Bounds.X - bounds.X, h.Bounds.Y - bounds.Y, h.Bounds.Width, h.Bounds.Height), h.Radius, h.Fill, h.Stroke);
             }
-            // 拼图：压着的格子一张（整的 + 挖掉浮层那块的），附近所有格子一张（只用来模糊）；三张一起编码、载入
-            Task<Atlas?> underFull = Task.FromResult<Atlas?>(null), underCut = underFull, allFull = underFull;
+            // 纹理只归这次构建所有。即使另一张失败或结果作废，已经载入的也随 layer 一起释放。
+            async Task<Atlas?> Image(string role, byte[] bytes, int w, int h, Rect bounds)
+            {
+                var image = await Load(bytes, w, h, bounds) ?? throw new InvalidOperationException("拼图载入失败");
+                layer.Parts.Add(image.Surface);
+                Trace?.Invoke((outside == null ? "load." : "outside.load.") + role);
+                return image;
+            }
+            void CutCard(byte[] bytes, int w, int h, Rect bounds)
+            {
+                if (outside != null)
+                    FrostBackdrop.Hollow(bytes, w, h, scale, outside.Bounds.X - bounds.X, outside.Bounds.Y - bounds.Y,
+                        outside.Bounds.Width, outside.Bounds.Height, outside.Radius);
+            }
+            Task<Atlas?> underFull = Task.FromResult<Atlas?>(null), underCut = underFull, allFull = underFull, mask = underFull;
             bool hasUnder = under.Count > 0 || hl is not null;
             if (hasUnder)
             {
-                var (bounds, pw, ph) = Bounds(WithHighlight(under.Select(x => x.At)), scale);
+                // 卡片 A 正画着跨边格子在卡外的部分。临时接管整张 A，交叠的格子只拼一次；
+                // 藏放只计本次菜单自己的格子。卡片仍持有原来的 A 和全部像素。
+                var parts = under;
+                if (card?.Rest != null)
+                {
+                    layer.ReplacesRest = card;
+                    parts = [.. card.Under.Concat(under).DistinctBy(x => x.El)];
+                }
+                var (bounds, pw, ph) = Bounds(WithHighlight(parts.Select(x => x.At)), scale);
                 Trace?.Invoke("compose.begin");
-                var bytes = Compose(under, bounds, pw, ph, scale);
+                var bytes = Compose(parts, bounds, pw, ph, scale);
                 Paint(bytes, pw, ph, bounds);
+                CutCard(bytes, pw, ph, bounds);
                 var holed = (byte[])bytes.Clone();
                 FrostBackdrop.Hollow(holed, pw, ph, scale, region.X - bounds.X, region.Y - bounds.Y, region.Width, region.Height, radius);
                 Trace?.Invoke("compose.end");
-                underFull = Load(bytes, pw, ph, bounds);
-                underCut = Load(holed, pw, ph, bounds);
+                underFull = Image("full", bytes, pw, ph, bounds);
+                underCut = Image("cut", holed, pw, ph, bounds);
             }
-            if (all.Count > under.Count)
+            if (all.Count > under.Count || outside != null && all.Count > 0)
             {
                 var (bounds, pw, ph) = Bounds(WithHighlight(all.Select(x => x.At)), scale);
                 Trace?.Invoke("compose.begin");
                 var bytes = Compose(all, bounds, pw, ph, scale);
                 Paint(bytes, pw, ph, bounds);
                 Trace?.Invoke("compose.end");
-                allFull = Load(bytes, pw, ph, bounds);
+                allFull = Image("near", bytes, pw, ph, bounds);
+                if (outside != null)
+                {
+                    // C 先用完整主体模糊，再从结果扣掉卡片，边缘才不会缺色或晕回卡片里。
+                    var padded = new Rect(bounds.X - pad, bounds.Y - pad, bounds.Width + 2 * pad, bounds.Height + 2 * pad);
+                    int mw = (int)Math.Round(padded.Width * scale), mh = (int)Math.Round(padded.Height * scale);
+                    var alpha = new byte[mw * mh * 4];
+                    Array.Fill(alpha, (byte)255);
+                    CutCard(alpha, mw, mh, padded);
+                    mask = Image("mask", alpha, mw, mh, padded);
+                }
             }
             else allFull = underFull;
-            var images = await Task.WhenAll(underFull, underCut, allFull);
+            var images = await Task.WhenAll(underFull, underCut, allFull, mask);
             Trace?.Invoke("load.end");
-            foreach (var image in images.Distinct()) if (image is not null) layer.Parts.Add(image.Surface);
-            if (mine != generation || !host.IsLoaded) { Dispose(layer); return; }
-            if (hasUnder && (images[0] is null || images[1] is null) || (all.Count > 0 || hasUnder) && images[2] is null) throw new InvalidOperationException("拼图载入失败");
+            if (mine != generation) return;
+            if (!host.IsLoaded) throw new InvalidOperationException("磨砂画布已卸载");
 
             var c = ElementCompositionPreview.GetElementVisual(host).Compositor;
             T Keep<T>(T value) where T : IDisposable { layer.Parts.Add(value); return value; }
@@ -168,6 +283,7 @@ internal sealed class RegionFrost(FrameworkElement host, float blur)
                 var offset = new Vector3((float)full.Bounds.X, (float)full.Bounds.Y, 0);
                 var hole = new Vector2((float)(region.X - full.Bounds.X), (float)(region.Y - full.Bounds.Y));
                 var rest = Keep(c.CreateSpriteVisual());   // A：挖掉浮层那块
+                layer.Rest = rest;
                 rest.Brush = Keep(Surface(c, cut.Surface));
                 rest.Size = size; rest.Offset = offset;
                 root.Children.InsertAtTop(rest);
@@ -191,7 +307,14 @@ internal sealed class RegionFrost(FrameworkElement host, float blur)
                 Trace?.Invoke("effect.end");
                 brush.SetSourceParameter("Source", inner);
                 var blurred = Keep(c.CreateSpriteVisual());
-                blurred.Brush = brush;
+                if (images[3] is { } cutMask)
+                {
+                    var masked = Keep(c.CreateMaskBrush());
+                    masked.Source = brush;
+                    masked.Mask = Keep(Surface(c, cutMask.Surface));
+                    blurred.Brush = masked;
+                }
+                else blurred.Brush = brush;
                 blurred.Size = padded;
                 blurred.Offset = new Vector3((float)source.Bounds.X - pad, (float)source.Bounds.Y - pad, 0);
                 var hole = new Vector2((float)(region.X - source.Bounds.X) + pad, (float)(region.Y - source.Bounds.Y) + pad);
@@ -200,27 +323,14 @@ internal sealed class RegionFrost(FrameworkElement host, float blur)
                 root.Children.InsertAtTop(blurred);
             }
             layer.Root = root;
-            // 同一段同步代码：藏原格子（和画进去的高亮）、挂新的、拆旧的、让浮层出现，合成层一次提交
-            foreach (var v in layer.Hidden) Hide(v);
-            if (hl is not null && images[0] is not null) { beneath!.Suppress(true); layer.Highlight = beneath; }
-            ElementCompositionPreview.SetElementChildVisual(host, root);
-            var old = current;
-            current = layer;
-            if (old is not null) Restore(old);
-            reveal(true);
-            Trace?.Invoke("revealed");
-        }
-        catch (Exception)
-        {
-            prepared?.Dispose();
-            Dispose(layer);
-            if (mine != generation) return;
-            Clear();
-            reveal(false);
+            if (hl is not null && images[0] is not null) layer.Highlight = beneath;
         }
         async Task<Shot?> Read(FrameworkElement el, Rect at)
         {
-            if (pixels.TryGetValue(el, out var cached) && Math.Abs(cached.Size.Width - at.Width) < 0.5 && Math.Abs(cached.Size.Height - at.Height) < 0.5) return cached;
+            // 新卡片、当前菜单和旧卡片都可能持有已隐藏格子的原图。只读，绝不提前覆盖活动层。
+            var cached = sibling?.Pixels.GetValueOrDefault(el) ?? current?.Pixels.GetValueOrDefault(el)
+                ?? outside?.Card.current?.Pixels.GetValueOrDefault(el);
+            if (cached != null && Math.Abs(cached.Size.Width - at.Width) < 0.5 && Math.Abs(cached.Size.Height - at.Height) < 0.5) return cached;
             if (prepared?.Find(el, at, host.XamlRoot.RasterizationScale) is { } task && await task is { } shot)
             {
                 Trace?.Invoke("reuse");
@@ -228,6 +338,20 @@ internal sealed class RegionFrost(FrameworkElement host, float blur)
             }
             return mine == generation ? await Shoot(el, at) : null;
         }
+    }
+
+    void Install(Layer layer)
+    {
+        var old = current;
+        current = layer;
+        try
+        {
+            foreach (var v in layer.Hidden) Hide(v);
+            layer.Highlight?.Suppress(true);
+            if (layer.ReplacesRest?.Rest is { } rest) rest.IsVisible = false;
+            ElementCompositionPreview.SetElementChildVisual(host, layer.Root);
+        }
+        finally { if (old != null) Restore(old); }
     }
 
     IEnumerable<(FrameworkElement El, Rect At, bool Under)> Nearby(IEnumerable<FrameworkElement> sources, Rect region)
@@ -247,7 +371,11 @@ internal sealed class RegionFrost(FrameworkElement host, float blur)
     public void Clear()
     {
         generation++;
-        pixels.Clear();
+        Detach();
+    }
+
+    void Detach()
+    {
         if (current is not { } layer) return;
         current = null;
         Restore(layer);
@@ -259,6 +387,7 @@ internal sealed class RegionFrost(FrameworkElement host, float blur)
         layer.Hidden.Clear();
         layer.Highlight?.Suppress(false);
         layer.Highlight = null;
+        if (layer.ReplacesRest?.Rest is { } rest && current?.ReplacesRest != layer.ReplacesRest) rest.IsVisible = true;
         if (layer.Root is not null && ElementCompositionPreview.GetElementChildVisual(host) == layer.Root)
             ElementCompositionPreview.SetElementChildVisual(host, null);
         Dispose(layer);
@@ -268,6 +397,7 @@ internal sealed class RegionFrost(FrameworkElement host, float blur)
     {
         for (int i = layer.Parts.Count - 1; i >= 0; i--) layer.Parts[i].Dispose();
         layer.Parts.Clear();
+        layer.Rest = null;
         layer.Root = null;
     }
 
@@ -286,6 +416,21 @@ internal sealed class RegionFrost(FrameworkElement host, float blur)
     }
 
     static bool Overlaps(Rect a, Rect b) => a.X < b.X + b.Width && b.X < a.X + a.Width && a.Y < b.Y + b.Height && b.Y < a.Y + a.Height;
+
+    // 菜单只碰到主体格子的透明留白时保留原格，避免换成像素对齐的快照后，菜单旁的图标挪动半个像素。
+    // 这些格子仍然参加 C 的模糊取样。交集向外取整，实际轮廓仍按圆角裁切。
+    static bool HasPixelsInMenu(Shot shot, Rect at, Rect menu)
+    {
+        double sx = shot.Width / at.Width, sy = shot.Height / at.Height;
+        int x0 = Math.Max(0, (int)Math.Floor((menu.Left - at.Left) * sx));
+        int y0 = Math.Max(0, (int)Math.Floor((menu.Top - at.Top) * sy));
+        int x1 = Math.Min(shot.Width, (int)Math.Ceiling((menu.Right - at.Left) * sx));
+        int y1 = Math.Min(shot.Height, (int)Math.Ceiling((menu.Bottom - at.Top) * sy));
+        for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++)
+                if (shot.Pixels[(y * shot.Width + x) * 4 + 3] != 0) return true;
+        return false;
+    }
 
     // 拼图的范围：几个格子的外接框，四边对齐到物理像素（返回 DIP 范围和像素宽高，两者正好差 scale 倍，画出来不拉伸）
     static (Rect Bounds, int Width, int Height) Bounds(IEnumerable<Rect> rects, double scale)
@@ -346,7 +491,26 @@ internal sealed class RegionFrost(FrameworkElement host, float blur)
     sealed record Atlas(LoadedImageSurface Surface, Rect Bounds);
 
     static async Task<Atlas?> Load(byte[] bgra, int width, int height, Rect bounds)
-        => await FrostBackdrop.Load(bgra, width, height) is { } surface ? new Atlas(surface, bounds) : null;
+    {
+        // 载入异步等 LoadCompleted。保留每张图的任务到完成，异常时也不能把菜单永久留在透明状态。
+        var pending = FrostBackdrop.Load(bgra, width, height);
+        try
+        {
+            var surface = await pending.WaitAsync(TimeSpan.FromSeconds(2));
+            return surface == null ? null : new Atlas(surface, bounds);
+        }
+        catch (TimeoutException)
+        {
+            _ = ReleaseLate(pending);
+            throw;
+        }
+
+        static async Task ReleaseLate(Task<LoadedImageSurface?> loading)
+        {
+            try { (await loading)?.Dispose(); }
+            catch (Exception) { } // 载入超时已按失败处理，迟到的结果只做清理
+        }
+    }
 
     static CompositionSurfaceBrush Surface(Compositor c, LoadedImageSurface image)
     {

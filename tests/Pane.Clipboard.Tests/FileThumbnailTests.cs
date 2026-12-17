@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using Pane.Contracts;
+using Pane.Services;
 using Pane.Services.Clipboard;
 using Pane.Settings;
 
@@ -36,7 +37,32 @@ static partial class Program
         using(var history=new ClipboardHistory(settings,new FakeSource(),new FakeWriter(),codec)){
             await history.Ready;Check(history.Snapshot().Single(e=>e.Id==id).Thumbnail is {} t&&File.Exists(t.Path),"file thumbnail survives reload cleanup");
         }
+        await MovableImage(root,codec,original);
         Console.WriteLine($"PASS file thumbnails assertions={checks-before}");
+    }
+
+    static async Task MovableImage(string root, WindowsClipboardImages codec, byte[] png)
+    {
+        string path = Path.Combine(root, "cut.png"), thumb = Path.Combine(root, "cut.thumb.png");
+        var entry = new ClipEntry("cut", ClipKind.Files, null, [path], null, null, null, "", null, DateTimeOffset.Now, false);
+        File.WriteAllBytes(path, png);
+        // 预先持有 DELETE 访问权，稳定检查解码器是否允许移动，不依赖读图耗时。
+        using (File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, FileOptions.DeleteOnClose))
+        {
+            var pin = ScreenshotPinReader.ReadAsync(entry, default);
+            Check(codec.Thumbnail(path, thumb) == (1280, 720), "移动请求与缩略图读取兼容");
+            Check((await pin)?.Image is { Width: 1280, Height: 720 }, "移动请求与贴图读取兼容");
+        }
+        Check(!File.Exists(path), "解码完成后无源文件占用");
+        File.WriteAllText(path, "invalid");
+        Check(codec.Thumbnail(path, thumb) == null, "损坏图片不生成缩略图");
+        using (File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+        File.WriteAllBytes(path, png);
+        Check(codec.Thumbnail(path, Path.Combine(root, "missing", "thumb.png")) == null, "缩略图输出失败");
+        string moved = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "target")).FullName, "renamed.png");
+        File.Move(path, moved);
+        Check(codec.Thumbnail(path, thumb) == null && codec.Thumbnail(moved, thumb) == (1280, 720), "移走后跳过旧路径，新路径能正常解码");
+        Check(File.ReadAllBytes(moved).SequenceEqual(png), "移动不改原图");
     }
     sealed class GatedImages(IClipboardImages inner):IClipboardImages
     {

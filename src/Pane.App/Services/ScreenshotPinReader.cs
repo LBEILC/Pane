@@ -201,7 +201,7 @@ internal static class ScreenshotPinReader
 
     static Task<PinContent?> ReadFile(string path,bool gif,CancellationToken token)=>Task.Run<PinContent?>(async ()=>
     {
-        using var file=File.OpenRead(path);
+        using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
         if(gif && file.Length<=MaxGif)
         {
             var data=new byte[(int)file.Length];

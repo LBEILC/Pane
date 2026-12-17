@@ -15,6 +15,7 @@ if (!$HiddenChild) {
 }
 [HiddenDesktop027]::Require()
 . "$repo/src/Pane.App/scripts/common.ps1"
+. "$PSScriptRoot/probe-marker.ps1"
 $env:PANE_BIN_DIR=Join-Path $repo 'src/Pane.App/bin'
 $env:PANE_DATA_DIR=Join-Path $env:TEMP 'data'
 $env:PANE_INSTANCE=Join-Path $env:TEMP 'instance'
@@ -50,7 +51,7 @@ try {
                 $mutex.Dispose()
             } else {
                 Wait-Ready $app $prefix
-                if ([IO.File]::ReadAllText("$prefix.ready") -notmatch 'demo=1;hotkeys=0;tray=0') { throw 'Expected demo with no hotkeys or tray' }
+                Assert-ProbeDemoReady "$prefix.ready"
                 Send-Control $app $prefix 'show-launcher' 'shown-launcher'
                 Send-Control $app $prefix 'show-settings' 'shown-settings'
                 Send-Control $app $prefix 'arm-panel-exit' 'exit-armed' $scenario

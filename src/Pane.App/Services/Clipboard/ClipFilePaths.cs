@@ -31,9 +31,10 @@ internal sealed class ClipFilePaths : IDisposable
         catch { guard.Dispose(); throw; }
     }
 
-    internal static FileStream OpenSource(string path, bool touch = false)
+    internal static FileStream OpenSource(string path, bool touch = false, bool allowMove = false)
     {
-        var handle = CreateFileW(path, touch ? 0x80000100u : 0x80000000u, FileShare.Read, 0, 3, 0x08200000, 0);
+        var share = allowMove ? FileShare.Read | FileShare.Delete : FileShare.Read;
+        var handle = CreateFileW(path, touch ? 0x80000100u : 0x80000000u, share, 0, 3, 0x08200000, 0);
         try
         {
             if (handle.IsInvalid || (File.GetAttributes(handle) & (FileAttributes.ReparsePoint | FileAttributes.Directory | FileAttributes.Device)) != 0)
@@ -43,6 +44,33 @@ internal sealed class ClipFilePaths : IDisposable
         }
         catch { handle.Dispose(); throw; }
     }
+
+    internal string SourcePath(string path) =>
+        Path.Combine(StorageLocation.FinalPath(held[^1]), Path.GetFileName(Path.GetFullPath(path)));
+
+    // 从原句柄检查改名和待删除状态，不重新打开可能已被替换的路径。
+    internal static bool SourceUnmoved(FileStream input, string expected)
+    {
+        const int fileStandardInfo = 1;
+        try
+        {
+            var handle = input.SafeFileHandle;
+            return GetFileInformationByHandleEx(handle, fileStandardInfo, out var info, (uint)Marshal.SizeOf<FileStandardInfo>()) &&
+                info.DeletePending == 0 && StorageLocation.FinalPath(handle).Equals(expected, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (IOException) { return false; }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileStandardInfo
+    {
+        public long AllocationSize, EndOfFile;
+        public uint NumberOfLinks;
+        public byte DeletePending, Directory;
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int infoClass, out FileStandardInfo info, uint size);
 
     internal static FileStream CreatePartial(string path)
     {

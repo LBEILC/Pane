@@ -30,10 +30,11 @@ internal sealed class ClipFileStore(SettingsStore settings)
             for (int attempt = 0; ; attempt++)
             {
                 ct.ThrowIfCancellationRequested();
-                using var input = ClipFilePaths.OpenSource(path);
+                using var input = ClipFilePaths.OpenSource(path, allowMove: true);
                 long len = input.Length, stamp = File.GetLastWriteTimeUtc(input.SafeFileHandle).Ticks;
                 if (len > ClipFileLimits.LanMaxBytes - total) throw new InvalidDataException("too_large");
                 string sha = Convert.ToHexString(await SHA256.HashDataAsync(input, ct));
+                if (!ClipFilePaths.SourceUnmoved(input, parents.SourcePath(path))) throw new IOException("source_changed");
                 if (input.Position == len && input.Length == len && File.GetLastWriteTimeUtc(input.SafeFileHandle).Ticks == stamp)
                 {
                     items.Add(new(CloudKeys.Encode(RandomNumberGenerator.GetBytes(16)), CloudKeys.Encode(RandomNumberGenerator.GetBytes(16)),
@@ -50,7 +51,8 @@ internal sealed class ClipFileStore(SettingsStore settings)
         Func<int, ReadOnlyMemory<byte>, CancellationToken, Task> write, CancellationToken ct, Action? changed = null)
     {
         string path = item.LocalPath ?? throw new IOException("source_changed");
-        using var input = await VerifiedSource(path, item, stamp, changed, ct);
+        var (stream, expected) = await VerifiedSource(path, item, stamp, changed, ct);
+        using var input = stream;
         using var crypto = new ClipFileCrypto(key, item);
         if (first < 0 || first >= crypto.Count) throw new InvalidDataException();
         input.Position = (long)first * ClipFileLimits.ChunkBytes;
@@ -61,21 +63,28 @@ internal sealed class ClipFileStore(SettingsStore settings)
             await input.ReadExactlyAsync(plain.AsMemory(0, size), ct);
             crypto.Encrypt(i, plain.AsSpan(0, size), packet.AsSpan(0, size + 17));
             await write(i, packet.AsMemory(0, size + 17), ct);
+            if (!ClipFilePaths.SourceUnmoved(input, expected))
+            {
+                changed?.Invoke();
+                throw new IOException("source_changed");
+            }
         }
     }
 
-    static async Task<FileStream> VerifiedSource(string path, ClipFileItem item, long stamp, Action? changed, CancellationToken ct)
+    static async Task<(FileStream Stream, string Expected)> VerifiedSource(string path, ClipFileItem item, long stamp, Action? changed, CancellationToken ct)
     {
         FileStream? stream = null;
         try
         {
             using var parents = ClipFilePaths.Lock(Path.GetDirectoryName(path)!);
-            stream = ClipFilePaths.OpenSource(path);
-            // 句柄禁止写入和移走；先验摘要避免对不同明文重用同一版本的 nonce。
+            stream = ClipFilePaths.OpenSource(path, allowMove: true);
+            // 禁止写入；摘要和发送共用同一只读句柄，避免对不同明文重用同一版本的 nonce。
             if (stream.Length != item.Length || File.GetLastWriteTimeUtc(stream.SafeFileHandle).Ticks != stamp ||
                 !Convert.ToHexString(await SHA256.HashDataAsync(stream, ct)).Equals(item.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("source_changed");
-            var result = stream; stream = null;
+            string expected = parents.SourcePath(path);
+            if (!ClipFilePaths.SourceUnmoved(stream, expected)) throw new IOException("source_changed");
+            var result = (stream, expected); stream = null;
             return result;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
