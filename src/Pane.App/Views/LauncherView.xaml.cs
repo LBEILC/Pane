@@ -198,6 +198,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         activate = context.Activate;
         navigating = false;
         previousWindow = context.PreviousForegroundWindow;
+        Native.GetCursorPos(out restingCursor);
         ApplyGeometry(context);
         var notice = ((App)Application.Current).CurrentNotice();
         noticeHeight = Notice.Show(notice);
@@ -1332,10 +1333,16 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
     void OnInputLostFocus(object sender, RoutedEventArgs e) { ShowNumbers(false); ShowResultNumbers(false); }
 
+    Native.Point restingCursor;   // 上次认定指针所在的屏幕位置
+
     void OnResultsPointerMoved(object sender, PointerRoutedEventArgs e)
     {
         if (pressElement is not null) { TryStartDrag(e); return; }
         if (draggingOut) return;
+        // 面板在静止的指针下面出现、或结果在指针下面换了一批时也会收到移动事件：指针真的动过才改选中
+        Native.GetCursorPos(out var cursor);
+        if (cursor.Equals(restingCursor)) return;
+        restingCursor = cursor;
         if (RowFrom(e.OriginalSource) is { } row && row.Index != selected) Select(row.Index, scroll: false);
     }
 
