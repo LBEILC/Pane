@@ -34,6 +34,24 @@ public sealed partial class App
             v => ((OcrResultView)v).Open(image, Strings.Screenshot_FromScreenshot, RecognizeText));
     }
 
+    /// <summary>识别并直接复制（截图层 Shift+C）。识别不可用或失败时打开提取文字窗口，那里写原因、给重试和下载入口。</summary>
+    internal async Task CopyScreenshotText(ScreenshotImage image)
+    {
+        try
+        {
+            var result = await RecognizeText(image, CancellationToken.None);
+            if (closing) return;
+            if (result.Outcome == OcrOutcome.NoText) ScreenshotNotice(Strings.Screenshot_NoText);
+            else if (result.Outcome != OcrOutcome.Text) ExtractScreenshotText(image);
+            else
+            {
+                await secondaryActions!.CopyAsync(result.Text, CancellationToken.None);
+                ScreenshotNotice(Strings.Screenshot_TextCopied);
+            }
+        }
+        catch (Exception e) { ReportFailure(Strings.Screenshot_ExtractText, e); }
+    }
+
     // 设计预览：一张 640 × 240 的浅灰假图（不截屏），打开提取文字窗口
     void DesignOcrResult()
     {
