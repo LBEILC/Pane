@@ -316,6 +316,10 @@ sealed partial class ScreenshotSession
                 if (Selection == null && !from.SelectSnap()) return true;
                 Copy();
                 return true;
+            // 还没点选、只是吸附高亮时：Ctrl+C / Shift+C 直接按高亮的窗口复制图片 / 文字
+            case VirtualKey.C when (ctrl || shift) && Selection == null:
+                if (from.SelectSnap()) { if (ctrl) Copy(); else CopyText(); }
+                return true;
             case VirtualKey.C when ctrl && Selection != null: Copy(); return true;
             case VirtualKey.C when shift && !ctrl && Selection != null: CopyText(); return true;
             case VirtualKey.S when ctrl && Selection != null: Save(); return true;
