@@ -6,7 +6,7 @@
   "use strict";
   const base = document.currentScript.src.replace(/[^/]*$/, "");
   const COMPONENTS = ["highlight", "match", "icon", "keys", "button", "segmented", "toggle", "switch", "slider", "hotkey", "swatch", "field", "tag", "wordchip", "tooltip",
-    "window", "scroll-fade", "clipboard", "tray-menu", "rows", "cap", "notes", "notice", "ai-card", "launcher", "files", "pager", "super", "swap"];
+    "window", "scroll-fade", "clipboard", "tray-menu", "rows", "cap", "notes", "notice", "ai-card", "launcher", "files", "pager", "super", "swap", "confirm"];
   const CSS_ONLY = new Set(["highlight", "match", "field"]);
   const css = (file) => document.write(`<link rel="stylesheet" href="${base}${file}">`);
   const js = (file) => document.write(`<script src="${base}${file}"><\/script>`);

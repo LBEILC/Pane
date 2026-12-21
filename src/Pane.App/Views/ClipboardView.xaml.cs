@@ -562,7 +562,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         {
             case PanelKey.More: OpenMenu(); break;
             case PanelKey.Tags: if (SelectedRow is { } tr) OpenTags(tr.Entry); break;
-            case PanelKey.Edit: if (SelectedRow is { } er) StartEdit(er.Entry); break;
+            case PanelKey.Edit: if (SelectedRow is { IsMasked: false } er) StartEdit(er.Entry); break;   // 敏感条目不进编辑（PANE-98）
             case PanelKey.Quick:
                 var i = lineStart + press.Number - 1; // 编号只给时间线
                 if (press.Number is >= 1 and <= 9 && i < matched.Count)
@@ -580,7 +580,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
                 else _ = Paste(plainText: press.Key == PanelKey.ShiftEnter);
                 break;
             case PanelKey.Pin: if (SelectedRow is { } p) TogglePin(p); break;
-            case PanelKey.Send: if (SelectedRow is { } t && ModuleGate.On(Contracts.ModuleIds.Launcher)) Send(t); break;
+            case PanelKey.Send: if (SelectedRow is { IsMasked: false } t && ModuleGate.On(Contracts.ModuleIds.Launcher)) Send(t); break;
             case PanelKey.Words: if (SelectedRow is { } w && (w.CanSplit || w.CanRecognize)) Words(w); break;
             case PanelKey.Delete: if (!InMode && SelectedRow is { } d) Delete(d); break;
             case PanelKey.NextFilter or PanelKey.PrevFilter: StepFilter(press.Key == PanelKey.NextFilter ? 1 : -1); break;
@@ -771,6 +771,8 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
     public event EventHandler<ClipEntry>? OpenWords;
     /// <summary>操作列表「存为备忘录」（123）：文字条目存成一条新备忘录。</summary>
     public event EventHandler<ClipEntry>? SaveMemo;
+    /// <summary>操作列表「存入密钥库」（PANE-99）：宿主打开设置 → Agent 接口的存入表单（剪贴板收起）。</summary>
+    public event EventHandler<ClipEntry>? SaveToVault;
     public void Words(ClipRow row) { if (row.CanRecognize) OpenImage?.Invoke(this, row.Entry); else OpenWords?.Invoke(this, row.Entry); }
     /// <summary>识别图片（162）：图片条目的行尾按钮、操作列表、Ctrl+B。</summary>
     public event EventHandler<ClipEntry>? OpenImage;

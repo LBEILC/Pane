@@ -65,14 +65,19 @@ internal sealed class WindowsClipboardCapture(SettingsStore settings):IClipboard
         }
     }
     public ClipboardContent Metadata(){
-        string program=Program;
+        nint owner=NativeClip.GetClipboardOwner();
+        path="";display="";
+        (path,display)=SourceProgram.Read(owner);
+        string program=Path.GetFileName(path);
+        string? windowTitle=SourceProgram.ForegroundTitle(owner);
         // 写入方的临时 owner 窗口会销毁，单独的来源格式只负责归属，不抑制历史。
-        if(Has("Pane.SourceClipboard")||Has("Pane.OwnClipboard")){program="Pane.exe";display="Pane";path=Environment.ProcessPath??"";}
+        if(Has("Pane.SourceClipboard")||Has("Pane.OwnClipboard")){program="Pane.exe";display="Pane";path=Environment.ProcessPath??"";windowTitle=null;}
         bool screenshot=Has("Pane.ScreenshotClipboard");
-        if(screenshot){program="Pane.exe";display="截图";path=Environment.ProcessPath??"";}
+        if(screenshot){program="Pane.exe";display="截图";path=Environment.ProcessPath??"";windowTitle=null;}
         return new(Program:program,Source:string.IsNullOrWhiteSpace(display)?program:display,
             Own:Has("Pane.OwnClipboard"),Exclude:Has("ExcludeClipboardContentFromMonitorProcessing"),
-            History:Flag("CanIncludeInClipboardHistory"),Cloud:Flag("CanUploadToCloudClipboard"),Screenshot:screenshot);
+            History:Flag("CanIncludeInClipboardHistory"),Cloud:Flag("CanUploadToCloudClipboard"),Screenshot:screenshot,
+            WindowTitle:windowTitle);
     }
     public string Kind=>NativeClip.IsClipboardFormatAvailable(15)?"files":
         Has("PNG")||NativeClip.IsClipboardFormatAvailable(17)||NativeClip.IsClipboardFormatAvailable(8)?"image":

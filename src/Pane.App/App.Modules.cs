@@ -89,8 +89,9 @@ public sealed partial class App
         if (!demo) Views.SettingsView.FreeSync = residentSync = new Services.Cloud.SyncService(Store);
         cloudModule = new(() => demo ? new DesignData.CloudSample() : new Services.Cloud.AccountService(Store.DirectoryPath, Settings.SettingsStore.CurrentVersion()), Store, cloud => aiService?.SetCloud(cloud), residentSync);
         var host = new ModuleHost([new LauncherModule(this), new AppLibraryModule(this), new ClipboardModule(this), new GesturesModule(this),
-            new SuperModule(this), new AiModule(this), new TranslationModule(this), new FolderJumpModule(this), new RenameModule(this), new PowerTimerModule(this), new ScreenshotModule(this), new WordsModule(this), new MemoModule(this), cloudModule], Store,
-            () => WinVService?.State is WinVState.On or WinVState.Pending, OnUi);
+            new SuperModule(this), new AiModule(this), new TranslationModule(this), new FolderJumpModule(this), new RenameModule(this), new PowerTimerModule(this), new ScreenshotModule(this), new WordsModule(this), new MemoModule(this), cloudModule, new AgentModule(this)], Store,
+            // 读 WinV：正式实例就是 WinVService；演示实例是 WinVSample（PANE_DESIGN_WINV=on 时能走到「停用并恢复」确认，PANE-110 走查）
+            () => WinV?.State is WinVState.On or WinVState.Pending, OnUi);
         Modules = host;
         Store.DispatchSyncNotification = notify => queue.TryEnqueue(() => { if (!closing) notify(); });
         Store.SyncedModulesChanged += async () =>
@@ -111,10 +112,14 @@ public sealed partial class App
         // 设计预览（只在演示模式）：设了 PANE_DESIGN_ACCOUNT 时打开隐藏的「Pane 云」能力，截图核对设置「账号」分区
         if (demo && Environment.GetEnvironmentVariable("PANE_DESIGN_ACCOUNT") is { Length: > 0 } && Store.Current.Modules?.ContainsKey(ModuleIds.Cloud) != true)
             Store.Save(Store.Current with { Modules = new(Store.Current.Modules ?? []) { [ModuleIds.Cloud] = true } });
+        // 设计预览（只在演示模式）：设了 PANE_DESIGN_AGENT 时打开默认停用的「Agent 接口」能力，截图核对设置「Agent 接口」分区和剪贴板「存入密钥库」（PANE-99）
+        if (demo && Environment.GetEnvironmentVariable("PANE_DESIGN_AGENT") is { Length: > 0 } && Store.Current.Modules?.ContainsKey(ModuleIds.Agent) != true)
+            Store.Save(Store.Current with { Modules = new(Store.Current.Modules ?? []) { [ModuleIds.Agent] = true } });
         // 设计预览：PANE_DESIGN_CAPSULE=1 时启动器右侧显示账号头像（核对头像胶囊和创始会员金属环）
         if (demo && Environment.GetEnvironmentVariable("PANE_DESIGN_CAPSULE") == "1" && !Store.Current.Launcher.CapsuleAvatar)
             Store.Save(Store.Current with { Launcher = Store.Current.Launcher with { CapsuleAvatar = true } });
-        await host.InitializeAsync(cancellation.Token);
+        try { await host.InitializeAsync(cancellation.Token); }
+        finally { NotifyAgentModulesInitialized(); }
     }
     Pane.Settings.PaneSettings ModuleShellSettings()
     {
@@ -338,7 +343,9 @@ public sealed partial class App
                 a.clipboardSource = new(a.Store, Environment.GetEnvironmentVariable("PANE_OBSERVE") == "1" || Environment.GetEnvironmentVariable("PANE_VERIFY") == "1");
                 a.clipboardService = new(a.Store, a.clipboardSource, new Pane.Services.Clipboard.WindowsClipboardWriter(), new Pane.Services.Clipboard.WindowsClipboardImages());
                 await a.clipboardService.Ready; history = a.clipboardService; a.clipboardBridge.Attach(history);
+                a.SetAgentClipboard(a.clipboardService);
                 a.EnsurePanelKeys();   // 和超级面板共用（079）
+                a.SyncSensitiveScan(); // Agent 能力启用时开始敏感识别补扫（任务 200 6.6）
             }
             var view = new ClipboardView(history);
             view.SendToLauncher += (_, entry) => { if (a.AllowModule(ModuleIds.Launcher)) { a.launcherView?.AttachNext(entry); a.Command("show-launcher"); } };
@@ -355,6 +362,8 @@ public sealed partial class App
                 await winv.DisableAsync(false, token);
                 if (winv.Error != null) throw new InvalidOperationException(winv.Error);
             }
+            a.SetAgentClipboard(null);
+            a.SyncSensitiveScan(clipboardStopping: true); // 先停补扫，再释放历史
             a.RemoveModulePanel("clipboard"); a.clipboardBridge.Attach(null);
             a.ReleasePanelKeys(false, a.superModule);
             try { a.clipboardService?.Dispose(); }
@@ -476,9 +485,10 @@ public sealed partial class App
         {
             string Folder() => (SettingsView.DataStorage as IMemoLocation)?.Memo.Path ?? Services.Clipboard.StorageLocation.ResolveMemo(App.Store.DirectoryPath,App.Store.Current.Storage).Path;
             var log = new Services.SelectionLog(App.Store.DirectoryPath,"memo.log");
-            var store = new Services.Memo.NoteStore(Folder,App.Store.StorageSync,log:log.Write);
+            var store = new Services.Memo.NoteStore(Folder,App.Store.StorageSync,log:log.Write,editing:App.noteEditing);
             await store.Completion;
             App.Notes = store;
+            App.SetAgentNotes(store);
             App.cloudModule?.SetNotes(store);
             if (SettingsView.DataStorage is Services.Clipboard.DataStorage data)
             {
@@ -489,6 +499,8 @@ public sealed partial class App
         public override async Task StopAsync(CancellationToken token)
         {
             var store = App.Notes as Services.Memo.NoteStore;
+            App.SetAgentNotes(null);
+            App.noteEditing.SetUnsaved(null);
             App.cloudModule?.SetNotes(null);
             App.Notes = null;
             if (store != null) await store.Completion;

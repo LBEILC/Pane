@@ -34,6 +34,15 @@
                     <TextBlock x:Name="CodeBody" x:Load="{x:Bind IsCode}" clip:ClipMatch.Source="{x:Bind Body}"
                                FontFamily="{StaticResource PaneFontMono}" FontSize="12.5" LineHeight="19"
                                Foreground="{ThemeResource PaneText1Brush}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                    <!-- 敏感条目（PANE-98，Agent 接口启用时）：种类 + 首尾几位（等宽），不显示正文；一条里有多个密钥时后面写「共 3 处敏感内容」 -->
+                    <StackPanel x:Name="MaskBody" x:Load="{x:Bind IsMasked}" Orientation="Horizontal" Spacing="8" MinHeight="20">
+                        <TextBlock Text="{x:Bind MaskKind}" VerticalAlignment="Center"
+                                   FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextMd}" Foreground="{ThemeResource PaneText2Brush}"/>
+                        <TextBlock Text="{x:Bind MaskHint}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   FontFamily="{StaticResource PaneFontMono}" FontSize="12.5" Foreground="{ThemeResource PaneText1Brush}"/>
+                        <TextBlock Text="{x:Bind MaskMore}" Visibility="{x:Bind MaskMoreVisibility}" VerticalAlignment="Center"
+                                   FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}" Foreground="{ThemeResource PaneText3Brush}"/>
+                    </StackPanel>
                     <!-- 颜色：色块 + 色值 -->
                     <StackPanel x:Name="ColorBody" x:Load="{x:Bind IsColor}" Orientation="Horizontal" Spacing="8">
                         <Border Width="16" Height="16" CornerRadius="5" Background="{x:Bind Swatch}" BorderBrush="#26000000" BorderThickness="1"/>

@@ -20,6 +20,9 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Services/Ocr/catalog.json" LogicalName="Pane.Ocr.catalog.json" />
+    <!-- 文件名里的 zh-Hans 会被当成区域名放进附属程序集，WithCulture="false" 让它留在主程序集 -->
+    <EmbeddedResource Include="Services/Agent/Guide.zh-Hans.md" LogicalName="Pane.Agent.Guide.zh-Hans.md" WithCulture="false" />
+    <EmbeddedResource Include="Services/Agent/Guide.zh-Hant.md" LogicalName="Pane.Agent.Guide.zh-Hant.md" WithCulture="false" />
     <InternalsVisibleTo Include="Pane.Ocr.Tests" />
     <ProjectReference Include="../Pane.Gestures/Pane.Gestures.csproj" />
     <PackageReference Include="NSec.Cryptography" Version="25.4.0" />

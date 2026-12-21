@@ -18,8 +18,14 @@ internal sealed partial class SyncService
     async Task<string> Upload(byte[] key,string kind,byte[] bytes,CancellationToken ct)
     {
         string id=CloudKeys.Encode(Guid.NewGuid().ToByteArray());
-        await Backend.WriteBlobAsync(id,kind,SyncCrypto.EncryptBlob(key,id,bytes),ct);
-        return id;
+        var packet=SyncCrypto.EncryptBlob(key,id,bytes);
+        while(true)
+        {
+            try{await Backend.WriteBlobAsync(id,kind,packet,ct);return id;}
+            // Pane 云按分钟限流：等到下一分钟再传同一个块，不让整轮失败后换新 id 从头重传。
+            catch(AccountService.Failure e) when(e.Status==429)
+            {await Task.Delay(TimeSpan.FromSeconds(Math.Clamp((int?)e.Detail?["retry_after"]??30,1,60)),ct);}
+        }
     }
     sealed class ClipboardCategory(SyncService engine,string name, bool supportsFiles = true):ISyncCategory
     {
@@ -253,13 +259,29 @@ internal sealed partial class SyncService
         }
         public void Rejected(SyncJournal j,JsonObject rejection)
         {
-            if(name!="clip" || (string?)rejection["error"] is not ("blob_expired" or "storage_full"))throw new InvalidDataException();
+            if(name!="clip" || (string?)rejection["error"] is not ("blob_expired" or "storage_full" or "blob_missing"))throw new InvalidDataException();
             string id=(string)rejection["id"]!;
+            if((string?)rejection["error"]=="blob_missing"){BlobMissing(j,id,Values(rejection["blobs"]).ToHashSet(StringComparer.Ordinal));return;}
             var b=j.Records[id].Body!;
             if(b["orig"]==null || !Values(rejection["blobs"]).Contains((string)b["orig"]!))throw new InvalidDataException();
             b.Remove("orig");b["size"]=null;
             var clip=History.CloudLookup(Owner,id);
             if(clip?.Entry is {Kind:ClipKind.Image,ContentPath:null})History.SetDownload(clip,false,null,ClipOriginal.Expired);
+        }
+        // 上传过的块在推送成功前被服务端清理（超过一天没被记录引用）：去掉失效引用，记录保持待上传，下一次编码时从本机重新上传。
+        void BlobMissing(SyncJournal j,string id,HashSet<string> missing)
+        {
+            var rec=j.Records[id];
+            var b=rec.Body;
+            if(b==null)return;
+            if((string?)b["thumb"] is {} thumb && missing.Contains(thumb))b.Remove("thumb");
+            if((string?)b["orig"] is {} orig && missing.Contains(orig)){b.Remove("orig");b.Remove("size");}
+            if(!Values(b["richBlocks"]).Any(missing.Contains))return;
+            // 放块时正文已移出记录，从本机剪贴板历史取回；本机条目已不在时改为删除。
+            if(History.CloudLookup(Owner,id) is not {} clip){rec.Body=null;return;}
+            b["text"]=clip.Entry.Text;b.Remove("richBlocks");
+            var f=History.Formats(clip);b["html"]=f==null?null:Convert.ToBase64String(f.Html);
+            b["rtf"]=f==null?null:Convert.ToBase64String(f.Rtf);
         }
     }
 }

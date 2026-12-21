@@ -17,7 +17,7 @@ public sealed partial class App
         if(Notes is not { } store)return;
         bool shown=secondaries.TryGetValue(SecondaryId.Memo,out var existing)&&existing.Shown;
         bool fresh=existing is null;
-        Present(SecondaryId.Memo,Strings.Memo_Title,()=>{var v=new MemoView(store,secondaryActions!);v.ManageTags+=(_,_)=>OpenSettings("memo");return v;},v=>{
+        Present(SecondaryId.Memo,Strings.Memo_Title,()=>{var v=new MemoView(store,secondaryActions!);v.UnsavedNoteChanged=noteEditing.SetUnsaved;v.ManageTags+=(_,_)=>OpenSettings("memo");return v;},v=>{
             var m=(MemoView)v;
             if(create)m.OpenNew();
             else if(noteId!=null)m.OpenNote(noteId);

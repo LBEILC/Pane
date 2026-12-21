@@ -361,11 +361,16 @@ internal sealed partial class SyncService
         Capture(durable,key,device,options);
         durable.Save(file);
     }
+    // Pane 云单条记录上限（按解码后的密文算），见 docs/cloud-sync-api.md「推送」。超过时服务端整批回 413 too_large。
+    // 网盘和 WebDAV 没有这个限制。
+    static int RecordLimit(string category) => category switch { "usage" => 512 * 1024, _ => 64 * 1024 };
     async Task Exchange(SyncJournal j,byte[] key,string device,SyncOptions options,bool forceUsage,CancellationToken ct)
     {
+        // 超过单条上限的记录本轮留在本机，不能让它拖住整批；下一轮重新编码后再判断。
+        var oversized = new HashSet<SyncRecord>(ReferenceEqualityComparer.Instance);
         bool Eligible(SyncRecord r)
         {
-            if(!r.Dirty || !Enabled(r.Category,options))return false;
+            if(!r.Dirty || !Enabled(r.Category,options) || oversized.Contains(r))return false;
             if(r.Category=="clip" && r.Body!=null && (options.ClipScope==ClipSyncScope.Text && (string?)r.Body["kind"]=="Image" ||
                 r.LocalProgram!=null && options.ExcludedApps?.Contains(r.LocalProgram,StringComparer.OrdinalIgnoreCase)==true))return false;
             return r.Category!="usage" || forceUsage || Environment.TickCount64>=Interlocked.Read(ref usageDue);
@@ -383,10 +388,20 @@ internal sealed partial class SyncService
             foreach(var (id,r) in pending.Where(p => j.Pending == null && (!deleting || p.Value.DeleteFirst)).Take(j.Overwrite ? int.MaxValue : 500))
             {
                 JsonObject change = new() { ["id"] = id, ["c"] = r.Category, ["base"] = r.Base };
-                if (categories.TryGetValue(r.Category,out var handler)) change = await handler.Encode(id,r,key,ct);
+                if (categories.TryGetValue(r.Category,out var handler))
+                {
+                    // 编码时会上传块并把块 id 写进记录。中途失败也先存下已上传的，下一轮复用，不换新 id 重传。
+                    try { change = await handler.Encode(id,r,key,ct); }
+                    catch { if (options.Clipboard) j.Save(file); throw; }
+                }
                 else if (r.DeleteFirst || r.Body == null) change["deleted"] = true;
                 else change["data"] = SyncCrypto.Encrypt(key,r.Category,id,r.Body.ToJsonString());
-                bytes += ((string?)change["data"])?.Length + 128 ?? 128;
+                if (!IsFree && (string?)change["data"] is {} data && CloudKeys.Decode(data).Length > RecordLimit(r.Category))
+                {
+                    oversized.Add(r);
+                    continue;
+                }
+                bytes +=((string?)change["data"])?.Length + 128 ?? 128;
                 if (!j.Overwrite && bytes > 4*1024*1024-1024 && batch.Count != 0) break;
                 ((IList<JsonNode?>)batch).Add(change);
             }

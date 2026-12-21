@@ -55,6 +55,7 @@ Every global hotkey can be changed or cleared in **Settings → Hotkeys**. Besid
 | <img src="docs/images/icons/ai.svg" width="22" alt=""> | [AI](#ai) | Ask, polish, recognize text in images — with Pane Cloud AI, your own API key or a ChatGPT account | In launcher, clipboard, super panel |
 | <img src="docs/images/icons/translate.svg" width="22" alt=""> | [Translation](#translation) | A translation window, plus translation in the launcher, super panel, screenshots and pinned images; AI or online translation services | `fy <text>` in launcher |
 | <img src="docs/images/icons/memo.svg" width="22" alt=""> | [Memos](#memos) | Quick notes; the first line is the title; tags and Markdown preview | `bw <text>` in launcher |
+| <img src="docs/images/icons/agent.svg" width="22" alt=""> | [Agent access](#agent-access) | Let AI tools on your PC read your clipboard and memos, and use API keys kept in the key vault (off by default) | Run `pane` in a terminal |
 | <img src="docs/images/icons/words.svg" width="22" alt=""> | [Word splitter](#more-tools) | Split text into word chips, pick a few and copy | `Ctrl+B` on a clipboard text item |
 | <img src="docs/images/icons/folder.svg" width="22" alt=""> | [File dialog jump](#more-tools) | Jump an Open / Save As dialog to a folder already open in Explorer | `Ctrl+G` |
 | <img src="docs/images/icons/pencil.svg" width="22" alt=""> | [Batch rename](#more-tools) | Replace text, add numbers, change extensions — preview first, then run | Type “重命名” in launcher |
@@ -213,6 +214,19 @@ Jot down text; the first line is the title and changes save automatically. Each 
 - Simple Markdown preview (`Ctrl+E`) with to-do checkboxes; pin frequent memos to the top
 - Clipboard text items and the word splitter can “save as memo”; with Pane Cloud they sync to other PCs, the web and iPhone
 
+### Agent access
+
+Lets AI tools that can run commands, such as Claude Code and Codex, work with what's in Pane through the `pane` command. Off by default; turn it on in **Settings → Capabilities**.
+
+- **Getting started**: copy the skill in the **Agent access** section of Settings, then put it in your AI tool's skills folder or paste it into the chat; the tool runs `pane guide` to learn the rest
+- **Clipboard**: list and search the full history and read the screenshot you just took; detected API keys and tokens show only their type and first and last few characters, never the full value, when read or searched
+- **Memos**: list, search, create and append; existing text can't be rewritten or deleted
+- **Key vault**: keep API keys in Pane; when an AI tool runs a program with `pane secret run NAME -- program`, the key is passed as an environment variable and masked wherever it appears verbatim in the output; a key you just copied can be saved directly
+- **Ask before use**: can be set per key; Pane asks each time, and you choose allow once, always allow or deny
+- **Call log**: which program used what, and when; kept for 90 days, and you can clear it at any time
+
+Once it's on, any program on your PC that can run `pane` can read your clipboard history and memos, and can obtain keys set to direct use. Masking only prevents accidental display; it can't stop a program from deliberately obtaining a key, so set important keys to ask before use. Whatever an AI tool reads is sent by that tool to its own model service. Keys are stored encrypted on this PC and are never synced or exported.
+
 ### More tools
 
 - **Word splitter**: press `Ctrl+B` on a clipboard text item to split it into word chips; click or drag to pick some, then copy, search or save as a memo
@@ -283,6 +297,7 @@ To turn it on: sign in at **Settings → Account**, then enable **Settings → D
 
 - **Every local feature works without signing in**; without an account all data stays on your PC, and Pane collects no usage statistics
 - Clipboard history and screenshots stay on your PC; content marked “exclude from history” and programs you exclude are never recorded
+- With [Agent access](#agent-access) on (off by default), AI tools on your PC can read your clipboard history and memos; the key vault and call log stay on this PC
 - Pane goes online only to:
   - check for updates: GitHub, or Mirror酱 / Pane Cloud if you choose them
   - use AI, translation and image recognition: the services you chose

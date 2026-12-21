@@ -6,7 +6,12 @@ internal sealed partial class ClipboardHistory
 {
     string imageDirectory="";
     internal object StorageGate=>sync;
-    internal ClipboardIndex StorageIndex()=>new(2,[..tags],[..entries],ledger.Copy());
+    internal ClipboardIndex StorageIndex()
+    {
+        var snapshot = new StoredClip[entries.Count];
+        for (int i = 0; i < entries.Count; i++) snapshot[i] = entries[i].MaterializeForStorage();
+        return new(2, [.. tags], snapshot, ledger.Copy());
+    }
     internal StoredClip[] StorageSnapshot()=>entries.ToArray(); // 调用方持有 StorageGate。
     internal void StorageMoved(StoredClip[] moved,string target)
     {

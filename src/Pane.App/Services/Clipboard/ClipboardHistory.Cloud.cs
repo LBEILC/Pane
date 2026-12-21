@@ -89,6 +89,8 @@ internal sealed partial class ClipboardHistory
     ClipEntry DisplayEntry(StoredClip clip)
     {
         var entry=clip.Entry;
+        var sens=clip.EffectiveSensitivity;
+        if(!ReferenceEquals(entry.Sensitivity,sens))entry=entry with{Sensitivity=sens};
         if(clip.Replica is not {Origin:{} origin} replica)return entry.Kind == ClipKind.Files ? entry with { FileItems = null } : entry;
         return entry with {SourceDevice=CloudLink.DeviceName?.Invoke(origin)??Strings.Clipboard_OtherDevice,
             Original=entry.Original==ClipOriginal.QuotaExceeded && replica.QuotaMonth!=CloudLink.Month ||
@@ -168,7 +170,7 @@ internal sealed partial class ClipboardHistory
     }
     internal StoredClip? Lookup(string id)
     {
-        lock(sync)return entries.Find(c=>c.Entry.Id==id);
+        lock(sync)return entries.Find(c=>c.Entry.Id==id)?.MaterializeForStorage();
     }
     internal RichFormats? Formats(StoredClip c)=>c.FormatId==null?null:RichFormats.Read(directory,c.FormatId);
     internal void CloudClear(string owner,long before)
@@ -273,9 +275,22 @@ internal sealed partial class ClipboardHistory
                     entry = entry with { FileItems = files, Files = ReadyPaths(files) };
                 }
             }
+            var markers=prior?.Markers??ClipSourceMarkers.None;
+            var priorSens=prior?.EffectiveSensitivity;
+            bool textChanged=prior==null||prior.Entry.Kind!=entry.Kind||prior.Entry.Text!=entry.Text;
+            ClipSensitivity? sensitivity=!textChanged
+                ? priorSens
+                : priorSens?.Manual switch
+                {
+                    false => priorSens,
+                    true => SensitiveDetector.Evaluate(entry.Kind, entry.Text, markers, true, settings.Current.Agent.EntropyDetection),
+                    _ => null
+                };
+            entry=entry with{WindowTitle=prior?.Entry.WindowTitle,Sensitivity=sensitivity};
             result=new(entry,fingerprint,format,replica with{ReceivedAt=received,ReceivedHash=receivedHash},hash)
-                {FileWriteTimes=prior?.FileWriteTimes};
+                {FileWriteTimes=prior?.FileWriteTimes,Markers=markers};
             if(index<0)entries.Add(result);else entries[index]=result;
+            if(sensitivity==null)EnqueuePendingSensitive(entry.Id);
             Schedule(false);
         }
         NotifyChanged();return result;

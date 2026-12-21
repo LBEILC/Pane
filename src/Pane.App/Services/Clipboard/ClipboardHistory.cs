@@ -10,7 +10,8 @@ namespace Pane.Services.Clipboard;
 
 internal sealed record ClipboardContent(string? Text=null, string[]? Files=null, byte[]? Png=null,
     string Program="", string Source="", string? Icon=null, bool Exclude=false,
-    int? History=null, int? Cloud=null, bool Own=false, RichFormats? Formats=null, bool Screenshot=false);
+    int? History=null, int? Cloud=null, bool Own=false, RichFormats? Formats=null, bool Screenshot=false,
+    string? WindowTitle=null);
 internal interface IClipboardSource : IDisposable
 {
     event Action<ClipboardContent>? Captured;
@@ -32,6 +33,27 @@ internal sealed record StoredClip(ClipEntry Entry,string Fingerprint,string? For
 {
     // 与 Files、FileItems 同序，只在本机索引里保存。
     public long[]? FileWriteTimes { get; init; }
+    /// <summary>复制时带的来源标记（任务 200 6.1 / 11.2）。只在本机索引和导出数据中保留，不进同步记录。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ClipSourceMarkers Markers { get; init; }
+
+    // 后台补扫原地写入的敏感识别结果（仅在 ClipboardHistory.sync 锁内读写），避免 5 万条补扫克隆 5 万份 ClipEntry/StoredClip。
+    ClipSensitivity? liveSensitivity;
+    bool hasLiveSensitivity;
+
+    [JsonIgnore]
+    internal ClipSensitivity? EffectiveSensitivity => hasLiveSensitivity ? liveSensitivity : Entry.Sensitivity;
+
+    internal void SetLiveSensitivity(ClipSensitivity? value)
+    {
+        liveSensitivity = value;
+        hasLiveSensitivity = true;
+    }
+
+    internal StoredClip MaterializeForStorage() =>
+        !hasLiveSensitivity || ReferenceEquals(liveSensitivity, Entry.Sensitivity)
+            ? this
+            : this with { Entry = Entry with { Sensitivity = liveSensitivity } };
 }
 internal sealed record ClipboardIndex(int Version,ClipTag[] Tags,StoredClip[] Entries, ClipLedger? Ledger=null);
 [JsonSerializable(typeof(ClipboardIndex))]
@@ -142,6 +164,7 @@ internal sealed partial class ClipboardHistory:IClipboardHistory,IDisposable
             else
             {
                 var formatId=fingerprint.StartsWith("t:",StringComparison.Ordinal)?content.Formats?.Save(directory):null;
+                var markers=SourceMarkersOf(content);
                 var owner=kind == ClipKind.Files && (content.Exclude || content.History == 0 || content.Cloud == 0)
                     ? null : CaptureOwner(content.Program,kind);
                 var match = s.Dedupe ? FindDuplicate(s.DedupeScope, kind, fingerprint, hash, owner, now, content) : null;
@@ -150,20 +173,29 @@ internal sealed partial class ClipboardHistory:IClipboardHistory,IDisposable
                     var entry = match.Entry;
                     if (kind == ClipKind.Image && !File.Exists(entry.ContentPath))
                         entry = SaveCapturedImage(entry, content.Png!);
+                    var mergedMarkers = match.Markers | markers;
+                    var existingSens = match.EffectiveSensitivity;
+                    var updatedSensitivity = mergedMarkers != match.Markers && existingSens?.Manual != false
+                        ? null : existingSens;
                     entries[entries.IndexOf(match)] = match with
                     {
                         Replica = match.Replica?.Copied(now), Fingerprint = fingerprint, SyncHash = hash, FormatId = formatId,
                         FileWriteTimes = kind == ClipKind.Files ? null : match.FileWriteTimes,
+                        Markers = mergedMarkers,
                         Entry = entry with { CopiedAt = now, Rich = formatId != null, FileItems = null,
-                            Source = content.Screenshot ? content.Source : entry.Source }
+                            Source = content.Screenshot ? content.Source : entry.Source,
+                            WindowTitle = content.WindowTitle ?? entry.WindowTitle,
+                            Sensitivity = updatedSensitivity }
                     };
+                    if (updatedSensitivity == null) EnqueuePendingSensitive(entry.Id);
                 }
                 else {
                     string id=Guid.NewGuid().ToString("N");
                     var entry = new ClipEntry(id,kind,kind==ClipKind.Image?null:content.Text,kind==ClipKind.Files?content.Files?.ToArray():null,
-                        null,null,null,content.Source,content.Icon==null?null:new("app",content.Icon),now,false){Rich=formatId!=null};
+                        null,null,null,content.Source,content.Icon==null?null:new("app",content.Icon),now,false){Rich=formatId!=null,WindowTitle=content.WindowTitle};
                     if (kind == ClipKind.Image) entry = SaveCapturedImage(entry, content.Png!);
-                    entries.Add(new(entry,fingerprint,formatId,owner==null?null:ClipReplica.Create(owner,content.Program,now),hash));
+                    entries.Add(new(entry,fingerprint,formatId,owner==null?null:ClipReplica.Create(owner,content.Program,now),hash){Markers=markers});
+                    EnqueuePendingSensitive(id);
                     if(kind==ClipKind.Files){
                         string thumbnail=Path.Combine(imageDirectory,id+".thumb.png");
                         pendingThumbnails.Add(thumbnail);
@@ -335,6 +367,8 @@ internal sealed partial class ClipboardHistory:IClipboardHistory,IDisposable
             try{
                 if(failures==0){signal.WaitOne();shutdown.WaitOne(200);}
                 else shutdown.WaitOne(RetryDelay(failures));
+                // 新捕获或新同步条目在写入同一批索引前于锁外完成识别，不拖慢复制捕获线程（6.6、第十四节）。
+                bool sensitiveUpdated=ProcessPendingSensitivity();
                 step="snapshot";
                 ClipboardIndex? snapshot;
                 lock(settings.StorageSync){
@@ -345,8 +379,8 @@ internal sealed partial class ClipboardHistory:IClipboardHistory,IDisposable
                     if(failures>0)log.Write("save-recovered",count:failures);
                     failures=0;bool changed;
                     lock(sync){changed=storageProblem!=null;storageProblem=null;}
-                    if(changed)NotifyChanged();
-                }}
+                    if(changed||sensitiveUpdated)NotifyChanged();
+                }else if(sensitiveUpdated){NotifyChanged();}}
             }catch(Exception e){
                 failures++;lock(sync){StorageFailures++;dirty=true;storageProblem=Problem(e,failures);}
                 log.Write("save-failed",e,step,failures);NotifyChanged();

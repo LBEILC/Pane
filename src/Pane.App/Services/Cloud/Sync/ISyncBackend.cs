@@ -26,7 +26,8 @@ internal sealed class CloudSyncBackend(AccountService account, string token, Act
     public Task<JsonObject> ReadInitialAsync(string? checkpoint, CancellationToken ct) =>
         Page(new() { ["initial"] = true, ["cursor"] = Cursor(checkpoint), ["changes"] = new JsonArray() }, ct);
     public Task<JsonObject> ExchangeAsync(JsonArray changes, string? checkpoint, CancellationToken ct) =>
-        Page(new() { ["cursor"] = Cursor(checkpoint), ["changes"] = changes }, ct);
+        // 声明能处理逐条的 blob_missing：引用的块已被服务端清理时只拒那一条，不整批回 400。
+        Page(new() { ["cursor"] = Cursor(checkpoint), ["changes"] = changes, ["reject_missing_blobs"] = true }, ct);
     public async Task<bool> WaitAsync(string? checkpoint, CancellationToken ct)
     {
         long cursor = Cursor(checkpoint);

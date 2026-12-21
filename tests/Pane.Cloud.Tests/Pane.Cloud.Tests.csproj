@@ -24,7 +24,7 @@
     <Compile Include="$(AppSource)/Services/Launcher/WebSearchHistory.cs;$(AppSource)/Services/SelectionService.cs;$(AppSource)/Services/SelectionLog.cs" />
     <Compile Include="$(AppSource)/Services/PasteTransfer.cs;$(AppSource)/Services/FileSelection.cs" />
     <Compile Include="$(AppSource)/Hosting/RuntimeMode.cs;$(AppSource)/Hosting/ShellHotkeyBindings.cs" />
-    <Compile Include="$(AppSource)/Contracts/Clipboard.cs;$(AppSource)/Contracts/DataStorage.cs;$(AppSource)/Contracts/Launcher.cs;$(AppSource)/Contracts/Selection.cs;$(AppSource)/Contracts/Rename.cs;$(AppSource)/Contracts/Update.cs;$(AppSource)/Contracts/ReleaseNotes.cs" />
+    <Compile Include="$(AppSource)/Contracts/Clipboard.cs;$(AppSource)/Contracts/Agent.cs;$(AppSource)/Contracts/DataStorage.cs;$(AppSource)/Contracts/Launcher.cs;$(AppSource)/Contracts/Selection.cs;$(AppSource)/Contracts/Rename.cs;$(AppSource)/Contracts/Update.cs;$(AppSource)/Contracts/ReleaseNotes.cs" />
     <Content Include="$(AppSource)/bin/native/Pane.Native.dll" Link="Pane.Native.dll" CopyToOutputDirectory="PreserveNewest" />
     <!-- 服务端的密钥派生测试向量（与 Pane 云服务端同一份），原样复制。 -->
     <!-- 服务端的同步加密测试向量（与 Pane 云服务端同一份），原样复制。 -->

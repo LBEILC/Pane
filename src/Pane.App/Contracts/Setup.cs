@@ -54,6 +54,12 @@ public interface ISetupService
     /// 默认实现只为了在工程实现前能编译。
     /// </summary>
     bool AutostartBlocked => false;
+
+    /// <summary>
+    /// 最近一次 InstallAsync 成功完成，但想把 &lt;安装目录&gt;\bin 写进用户 PATH 时被拦了（任务 200 3.5，PANE-98 接到界面）。
+    /// 和开机启动一样不让整次安装失败：完成页提示用户手动把 bin 加进 PATH。默认实现只为了在工程实现前能编译。
+    /// </summary>
+    bool PathBlocked => false;
 }
 
 /// <param name="DataPath">用户数据目录（设置、剪贴板历史、手势……），卸载时可选一起删。</param>

@@ -44,7 +44,39 @@ public sealed record ClipEntry(
     /// 所以粘贴、「粘贴路径」、打开都只作用在已完成的几项上；一项都没完成时 Files 为空数组。
     /// </summary>
     public IReadOnlyList<ClipFileItem>? FileItems { get; init; }
+    /// <summary>
+    /// 敏感识别结果（任务 200）。null = 还没识别过（能力从没启用，或补扫还没到这条）。
+    /// 界面阶段二按它显示敏感条目的样式；Agent 命令按它决定只给元数据。
+    /// </summary>
+    public ClipSensitivity? Sensitivity { get; init; }
+    /// <summary>复制时前台窗口的标题（任务 200）。前台窗口不属于剪贴板所有者进程、或旧条目时为 null。只在本机，不进同步记录。</summary>
+    public string? WindowTitle { get; init; }
 }
+
+/// <summary>复制时带的来源标记（任务 200）。不论 Agent 接口是否启用都记下，存在本机索引里，不进同步记录。</summary>
+[Flags]
+public enum ClipSourceMarkers
+{
+    None = 0,
+    ExcludeFromMonitor = 1,   // ExcludeClipboardContentFromMonitorProcessing
+    NoHistory = 2,            // CanIncludeInClipboardHistory = 0
+    NoCloud = 4,              // CanUploadToCloudClipboard = 0
+}
+
+public enum SensitiveReason { SourceMarker, KnownPrefix, HighEntropy, Manual }
+
+/// <summary>
+/// 条目里的一个敏感片段（任务 200 第六节）。Index 从 1 开始；Start / Length 按 UTF-16 下标，只在 Pane 内部用（取值、遮罩显示），不输出给 Agent。
+/// Kind 是可扩展的字符串（见任务 200 的 kind 表）；Label 是所在行的变量名，没有为 null。
+/// </summary>
+public sealed record SensitivePart(int Index, string Kind, string Hint, string? Label, int Start, int Length);
+
+/// <summary>
+/// 一条剪贴板条目的敏感识别结果。Sensitive 为最终结论；Manual：true = 用户手动标为敏感，false = 用户手动取消（之后不再自动标回），null = 没手动改过。
+/// Kind / Hint 是整条的（取第一个片段，没有片段时按 marked / manual 和整段正文算）。Version 是识别规则版本，低于当前版本的会被补扫。
+/// </summary>
+public sealed record ClipSensitivity(bool Sensitive, string Kind, string Hint,
+    IReadOnlyList<SensitiveReason> Reasons, IReadOnlyList<SensitivePart> Parts, bool? Manual, int Version);
 
 /// <summary>
 /// 文件传输的固定口径（187 已拍板，2026-12-07）。界面文案里 20 MiB 写成「20 MB」、4 GiB 写成「4 GB」。
@@ -219,4 +251,10 @@ public interface IClipboardHistory
     /// 设置页剪贴板分区显示它；变化时触发 <see cref="Changed"/>。
     /// </summary>
     string? StorageProblem => null;
+
+    /// <summary>
+    /// 手动标记 / 取消敏感（任务 200；入口在阶段二 PANE-98）。true = 标为敏感，false = 取消（不再自动标回），null = 恢复自动识别。
+    /// 改完存盘、触发 Changed。条目不存在时什么也不做。
+    /// </summary>
+    void SetSensitive(string id, bool? sensitive) { }
 }

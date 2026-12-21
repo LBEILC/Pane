@@ -418,6 +418,16 @@ internal static partial class Program
             Console.WriteLine($"PASS 153 assertions={checks}");
             return;
         }
+        if (args is ["--200"])
+        {
+            await SensitiveSync200Tests();
+            return;
+        }
+        if (args is ["--106"])
+        {
+            await Vault106SyncTests();
+            return;
+        }
         if (args is ["--152"])
         {
             await ExcludedApps152();
@@ -465,6 +475,9 @@ internal static partial class Program
             merged.HomeTools!.SequenceEqual(["memo"]) && merged.CustomActions.Single().Target == incomingPanel.CustomActions[0].Target,
             "三个场景与快捷动作目标跨机同步");
         await FreeSyncTests();
+        await SensitiveSync200Tests();
+        await Vault106SyncTests();
+        await Memo105SyncTests();
         Vectors();
         await FileVectors(Path.Combine(AppContext.BaseDirectory, "files-187"), false);
         await LanTests187();

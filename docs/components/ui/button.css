@@ -99,6 +99,8 @@ pane-button[aria-expanded="true"] .chev { transform: rotate(180deg); }
 pane-button { user-select: none; }
 pane-button[aria-disabled="true"] { pointer-events: none; }
 pane-button.btn[aria-disabled="true"], pane-button.chipbtn[aria-disabled="true"], pane-button.btn-primary[aria-disabled="true"] { opacity: 0.45; }
+/* 页面里直接写的 <button class="btn" disabled>（设置页成行的按钮，如密钥库暂不可用的「测试」）同样变淡；WinUI 设置页 Enable(false) 是 0.4 */
+button.btn:disabled { opacity: 0.45; cursor: default; pointer-events: none; }
 /* 原生 button 自带的文字居中，自定义元素要自己写（.btn 平分一行时、图标按钮） */
 pane-button.btn { display: inline-flex; align-items: center; justify-content: center; }
 pane-button.icon-btn, pane-button.wbtn, pane-button.mini { flex: none; }

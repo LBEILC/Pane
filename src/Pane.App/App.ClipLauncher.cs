@@ -20,12 +20,21 @@ public sealed partial class App
         return over ? panels["launcher"] : null;
     }
 
+    /// <summary>剪贴板条目「存入密钥库」（PANE-99）：打开设置 → Agent 接口，存入表单的值取自这一条。Agent 接口没在运行时什么也不做。</summary>
+    void SaveClipToVault(ClipEntry entry)
+    {
+        if (Modules?.IsActive(ModuleIds.Agent) != true) return;
+        OpenSettings("agent");
+        if (settings?.View is SettingsView v) v.StartVaultFromClip(entry);
+    }
+
     /// <summary>剪贴板模块装配时接上（App.Modules）。</summary>
     void WireClipboardLauncher(GlassPanel panel, ClipboardView view)
     {
         view.OpenWords += (_, entry) => { if (entry.Text is { } text) ShowWords(text, entry.Source, fromClipboard: true); };   // 分词（093）
         view.OpenImage += (_, entry) => ShowImage(entry, null, fromLauncher: false);   // 识别图片（162）
         view.SaveMemo += (_, entry) => { if (entry.Text is { } text) SaveToMemo(text, entry.Tags); };   // 备忘录（123）；带上这条的标签（144）
+        view.SaveToVault += (_, entry) => SaveClipToVault(entry);   // 存入密钥库（PANE-99）
         view.PinToScreen += (_, entry) => PinClipEntry(entry);   // 贴到屏幕（PANE-24）：面板自己按钉住与否决定收不收
         view.UseInLauncher += (_, entry) =>
         {

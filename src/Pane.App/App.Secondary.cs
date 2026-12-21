@@ -18,7 +18,7 @@ public sealed partial class App
     public IWebSuggestions? WebSuggestions {get;set;}
     /// <summary>终端命令历史（037）：设置页「清空」用。工程赋真实实现。</summary>
     public ITerminalHistory? TerminalHistory {get;set;}
-    enum SecondaryId { Files, Translate, Chat, Rename, Timer, Reminder, Words, Memo, Image, Ocr }   // Image：识别图片（162），AI 对话窗口的图片模式，和 AI 对话分开   // Reminder：定时关机的到点前提醒（058），不是二级窗口，借这张表逐帧推进和释放
+    enum SecondaryId { Files, Translate, Chat, Rename, Timer, Reminder, Words, Memo, Image, Ocr, AgentConfirm }   // Image：识别图片（162），AI 对话窗口的图片模式，和 AI 对话分开   // Reminder：定时关机的到点前提醒（058），不是二级窗口，借这张表逐帧推进和释放；AgentConfirm：Agent 确认面板（PANE-100），同上
     readonly Dictionary<SecondaryId,GlassPanel> secondaries=[];
     readonly Dictionary<SecondaryId,(int X,int Y,double W,double H)> secondaryBounds=[];
     // 销毁窗口前要做的退订（关窗口、能力停用两条路径都调用）
@@ -165,6 +165,7 @@ public sealed partial class App
                 break;
             }
             case "timer":ShowTimer();break;   /* 058：PANE_DESIGN_TIMER=分钟数 先定一个 */
+            case "agent-confirm":DesignAgentConfirm();break;   /* PANE-100：Agent 确认面板，PANE_DESIGN_CONFIRM 选样本（见 App.AgentConfirm.cs） */
             case "words":   /* 093：带上 PANE_DESIGN_QUERY（默认一段地址）；PANE_DESIGN_WORDS=clipboard 时按从剪贴板进入写来源 */
                 Words??=new Pane.DesignData.TextSegmenterSample();
                 ShowWords(q??"收货地址：上海市浦东新区张江路 123 号 4 栋 501 室，电话 138 0013 8000，邮编 201203。\n收件人：王小明（工作日 9:00-18:00 在）","微信",Environment.GetEnvironmentVariable("PANE_DESIGN_WORDS")=="clipboard"); // 不翻译：演示数据

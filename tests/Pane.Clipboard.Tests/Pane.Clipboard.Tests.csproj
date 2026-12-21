@@ -9,6 +9,9 @@
     <Compile Include="../../src/Pane.App/Services/SelectionLog.cs" Link="SelectionLog.cs"/>
     <Compile Include="../../src/Pane.App/Hosting/RuntimeMode.cs" Link="RuntimeMode.cs"/>
     <Compile Include="../../src/Pane.App/Contracts/Clipboard.cs" Link="Contracts/Clipboard.cs"/>
+    <Compile Include="../../src/Pane.App/Contracts/Agent.cs" Link="Contracts/Agent.cs"/>
+    <!-- PANE-106：密钥库与 secret 命令接真实的 ClipboardHistory 测（参数 vault）。 -->
+    <Compile Include="../../src/Pane.App/Services/Agent/**/*.cs" Link="Agent/%(RecursiveDir)%(Filename)%(Extension)"/>
     <Compile Include="../../src/Pane.App/Contracts/DataStorage.cs" Link="Contracts/DataStorage.cs"/>
     <Compile Include="../../src/Pane.App/Contracts/Notes.cs;../../src/Pane.App/Services/Memo/*.cs;../../src/Pane.App/Services/Launcher/NameMatcher.cs" />
     <Content Include="../../src/Pane.App/Services/Launcher/Data/pinyin.tsv" Link="LauncherData/pinyin.tsv" CopyToOutputDirectory="PreserveNewest" />

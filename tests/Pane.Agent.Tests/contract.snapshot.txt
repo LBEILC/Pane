@@ -1,0 +1,1846 @@
+# PANE-102 契约快照（api 1）。由 tests/Pane.Agent.Tests 生成，不要手改。
+
+## 能力停用
+
+$ pane --version
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"pane":"2.1.0","entry":"2.1.0","api":1}}
+
+$ pane --version --pretty
+exit=0 result=ok
+[stdout]
+{
+  "ok": true,
+  "result": {
+    "pane": "2.1.0",
+    "entry": "2.1.0",
+    "api": 1
+  }
+}
+
+$ pane capabilities
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"api":1,"enabled":false,"features":{"clipboard_read":{"available":false,"reason":"capability_disabled"},"memo_read":{"available":false,"reason":"capability_disabled"},"memo_write":{"available":false,"reason":"capability_disabled"},"secrets":{"available":false,"reason":"capability_disabled"},"secret_test":{"available":false,"reason":"capability_disabled"},"confirm":{"available":false,"reason":"capability_disabled"}},"commands":["guide","capabilities","version"]}}
+
+$ pane capabilities --pretty
+exit=0 result=ok
+[stdout]
+{
+  "ok": true,
+  "result": {
+    "api": 1,
+    "enabled": false,
+    "features": {
+      "clipboard_read": {
+        "available": false,
+        "reason": "capability_disabled"
+      },
+      "memo_read": {
+        "available": false,
+        "reason": "capability_disabled"
+      },
+      "memo_write": {
+        "available": false,
+        "reason": "capability_disabled"
+      },
+      "secrets": {
+        "available": false,
+        "reason": "capability_disabled"
+      },
+      "secret_test": {
+        "available": false,
+        "reason": "capability_disabled"
+      },
+      "confirm": {
+        "available": false,
+        "reason": "capability_disabled"
+      }
+    },
+    "commands": [
+      "guide",
+      "capabilities",
+      "version"
+    ]
+  }
+}
+
+$ pane guide
+exit=0 result=ok
+[stdout]
+# pane：Pane 的 Agent 接口（api 1）
+
+pane 让你读取用户在这台 Windows 电脑上的剪贴板历史（含截图）和备忘录，并使用用户放进 Pane 密钥库的 API Key。所有数据由正在运行的 Pane 提供；Pane 没运行时 pane 会在后台启动它，最多等 15 秒。
+
+## 基本规则
+
+- 输出是单行 JSON：成功 `{"ok":true,"result":{…}}`，失败 `{"ok":false,"error":{"code","message","hint"}}`。按 `error.code` 判断，按 `error.hint` 决定下一步。不要解析标准错误，那里只有给人看的等待提示。
+- 例外：`pane secret get` 的标准输出只有值本身；`pane secret run` 的输出属于子进程。这两条命令的错误写在标准错误，退出码非 0。
+- pane 从不提问。缺参数会直接报 `missing_argument`，补齐后重试即可。
+- 退出码：0 成功；2 用法错误；3 找不到；4 当前不允许；5 用户未允许；6 连不上 Pane；7 存储或网络错误；`secret run` 另有 125（pane 自己出错）、126、127，其余是子程序的退出码。
+- 不认识的字段和 kind 值忽略即可。
+- 先运行 `pane capabilities` 看哪些功能可用。`capability_disabled` 表示用户还没启用 Agent 接口，请告诉用户在 Pane 设置 →「能力」中启用，不要反复重试。
+
+## 敏感内容与密钥
+
+- Pane 会识别剪贴板里的 API Key、Token、私钥、带密码的连接串等。这类条目带 `"sensitive":true`，只给 `kind`（推断的类型）、`hint`（如 `sk-p…ab12`）、复制时间、来源应用和窗口标题，**任何命令都不会给出明文**；搜索也不会匹配它们的正文。
+- 用户让你保存刚复制的 key 时：用 `pane clip list --limit 10` 找到这条（看 kind、hint、来源和时间），然后 `pane secret add 名字 --from-clip <id>`，并根据对话填写 `--service`、`--description`、`--endpoint`、`--tag`。值只在 Pane 内部流转，你不会看到它。存入后这条默认从剪贴板历史删除。一条里有多个 key 时会报 `part_required`，按 `details.parts` 的 label 和 hint 选 `--part`。
+- 名字要能当环境变量名，建议写成 `OPENAI_API_KEY` 这种样子。
+- 使用密钥首选 `pane secret run 名字 -- 程序 参数…`：密钥作为同名环境变量注入子程序，子程序输出里出现的密钥会被换成 `[secret:名字]`。要换变量名写 `名字:变量名`（输出里仍换成 `[secret:名字]`）。可以一次写多个。程序按 PATH 查找，`.cmd`、`.bat` 经 cmd 运行；子程序继承当前终端的工作目录、环境变量和标准输入，退出码就是子程序的退出码。pane 自己出错时退出码是 125，错误写在标准错误。
+- 不想存、只用一次剪贴板里的 key：`pane secret run --from-clip <id> --as 变量名 -- 程序 …`，输出里换成 `[secret:变量名]`。这样用不经用户确认，key 不会存进密钥库，这条也不会从剪贴板历史删除。一条里有多个 key 时同样用 `--part` 选择；可以写多组，按顺序配对。遮罩挡不住子程序有意变形后的输出；需要更严的控制时，请用户把 key 存进密钥库并设为「用前确认」。
+- `pane secret get 名字` 只在必须把值放进命令替换时用，例如 `curl -H "Authorization: Bearer $(pane secret get OPENAI_API_KEY)" …`。标准输出只有值本身，不带换行。不要直接运行它把值打印出来，那会把密钥留在对话里。
+- 遮罩不是安全边界，只防止密钥意外出现在输出里：它只换掉值原样出现的地方（含网址编码和当前代码页的形式），子程序把值变形后输出（如倒序、Base64）是遮不住的；子程序输出值的开头后停顿超过 0.5 秒时，这一截会先原样写出，其余部分仍会遮住。不要让子程序以任何形式输出密钥。子程序的输出经 pane 转写、不再直接连着终端，彩色输出可能消失。
+- 某些密钥设为「用前确认」时，`get`、`run`、`test`、`remove` 和 `add --replace` 会先等用户在 Pane 中点允许：标准错误有一行等待提示，默认最多等 90 秒，可用 `--timeout 秒` 调整（5～600；`secret test` 固定等 90 秒，它的 `--timeout` 是请求超时）。一次 `run` 用到的这类密钥只确认一次。用户拒绝报 `confirm_denied`，关掉确认窗口报 `confirm_canceled`，超时报 `confirm_timeout`，退出码都是 5。`confirm_denied` 不要重复请求，向用户说明用途后由用户决定。
+- 想知道密钥还能不能用：`pane secret test 名字`。Pane 向对应服务发一个只读请求（如 OpenAI 兼容服务的 `/models`），不发送任何用户内容。`status` 为 `valid` 表示有效，为 `unknown` 表示服务返回了其他状态码、无法判断；服务拒绝报 `secret_rejected`（退出码 1），连不上报 `network_error`，认不出服务又没有 endpoint 时报 `test_unsupported`。网络请求默认 15 秒超时，可用 `--timeout 秒` 调整。
+- 从密码管理器复制的内容通常不会进入剪贴板历史；这类 key 请用户在 Pane 的密钥库里手动添加。
+
+## 剪贴板
+
+- 截图复制后就是一条图片条目。`pane clip read <id>` 读图片时返回一个临时 PNG 的路径（24 小时后删除）；要长期保留用 `--out 路径`。
+- 历史不限条数和时间，用 `--cursor` 翻页即可读完。
+
+## 备忘录
+
+- 可读取备忘录列表、按关键词或 `#标签` 搜索（支持标题拼音）并读取全文；`memo list` 按固定优先、修改时间从新到旧排列，支持 `--tag`、`--pinned` 与 `--cursor` 翻页。
+- 写入仅支持新建（`pane memo add`，第一行为标题）与末尾追加（`pane memo append`，与原文之间自动空一行），不能改写或删除已有内容；正文可通过 `--text` 或管道 `--stdin` 传入。开着同步时写入会随备忘录同步到其他设备，结果中带 `"sync":"on"` 或 `"off"`。若备忘录窗口正打开该条且有未保存修改，`append` 会报 `memo_busy`。
+- 正文中识别出的 API Key、Token 等敏感片段在 `memo read` 和 `memo search` 中会被替换为 `[sensitive:编号 kind hint]`，且搜索不会仅凭密钥内容命中。需要存入密钥库时，运行 `pane secret add 名字 --from-memo <id> [--part N]` 按引用存入；备忘录原文不会被修改。
+
+## 命令一览
+
+### pane capabilities
+
+`pane capabilities`
+
+查询 Agent 能力启用状态、各功能可用性及当前可用命令列表
+
+- 示例：`pane capabilities`
+
+### pane --version
+
+`pane --version`
+
+查询正在运行的 Pane 版本、入口版本及契约版本
+
+- 示例：`pane --version`
+
+## 常见流程
+
+1. 用户说「把我刚复制的 DeepSeek key 存起来」：
+   `pane clip list --limit 5` → 找到 `sensitive:true`、kind 为 `sk` 的最新一条 →
+   `pane secret add DEEPSEEK_API_KEY --from-clip <id> --service DeepSeek --endpoint https://api.deepseek.com --tag ai`
+2. 用它跑脚本：`pane secret run DEEPSEEK_API_KEY:OPENAI_API_KEY -- python app.py`
+3. 用户说「看看我刚才的截图」：`pane clip list --type image --limit 1` → `pane clip read <id>` → 打开返回的 path。
+4. 用户说「把这次会议结论记到备忘录」：`pane memo add --stdin --tag 工作`（标题写在第一行）。
+
+$ pane guide --json
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"api":1,"text":"# pane：Pane 的 Agent 接口（api 1）\n\npane 让你读取用户在这台 Windows 电脑上的剪贴板历史（含截图）和备忘录，并使用用户放进 Pane 密钥库的 API Key。所有数据由正在运行的 Pane 提供；Pane 没运行时 pane 会在后台启动它，最多等 15 秒。\n\n## 基本规则\n\n- 输出是单行 JSON：成功 `{\"ok\":true,\"result\":{…}}`，失败 `{\"ok\":false,\"error\":{\"code\",\"message\",\"hint\"}}`。按 `error.code` 判断，按 `error.hint` 决定下一步。不要解析标准错误，那里只有给人看的等待提示。\n- 例外：`pane secret get` 的标准输出只有值本身；`pane secret run` 的输出属于子进程。这两条命令的错误写在标准错误，退出码非 0。\n- pane 从不提问。缺参数会直接报 `missing_argument`，补齐后重试即可。\n- 退出码：0 成功；2 用法错误；3 找不到；4 当前不允许；5 用户未允许；6 连不上 Pane；7 存储或网络错误；`secret run` 另有 125（pane 自己出错）、126、127，其余是子程序的退出码。\n- 不认识的字段和 kind 值忽略即可。\n- 先运行 `pane capabilities` 看哪些功能可用。`capability_disabled` 表示用户还没启用 Agent 接口，请告诉用户在 Pane 设置 →「能力」中启用，不要反复重试。\n\n## 敏感内容与密钥\n\n- Pane 会识别剪贴板里的 API Key、Token、私钥、带密码的连接串等。这类条目带 `\"sensitive\":true`，只给 `kind`（推断的类型）、`hint`（如 `sk-p…ab12`）、复制时间、来源应用和窗口标题，**任何命令都不会给出明文**；搜索也不会匹配它们的正文。\n- 用户让你保存刚复制的 key 时：用 `pane clip list --limit 10` 找到这条（看 kind、hint、来源和时间），然后 `pane secret add 名字 --from-clip <id>`，并根据对话填写 `--service`、`--description`、`--endpoint`、`--tag`。值只在 Pane 内部流转，你不会看到它。存入后这条默认从剪贴板历史删除。一条里有多个 key 时会报 `part_required`，按 `details.parts` 的 label 和 hint 选 `--part`。\n- 名字要能当环境变量名，建议写成 `OPENAI_API_KEY` 这种样子。\n- 使用密钥首选 `pane secret run 名字 -- 程序 参数…`：密钥作为同名环境变量注入子程序，子程序输出里出现的密钥会被换成 `[secret:名字]`。要换变量名写 `名字:变量名`（输出里仍换成 `[secret:名字]`）。可以一次写多个。程序按 PATH 查找，`.cmd`、`.bat` 经 cmd 运行；子程序继承当前终端的工作目录、环境变量和标准输入，退出码就是子程序的退出码。pane 自己出错时退出码是 125，错误写在标准错误。\n- 不想存、只用一次剪贴板里的 key：`pane secret run --from-clip <id> --as 变量名 -- 程序 …`，输出里换成 `[secret:变量名]`。这样用不经用户确认，key 不会存进密钥库，这条也不会从剪贴板历史删除。一条里有多个 key 时同样用 `--part` 选择；可以写多组，按顺序配对。遮罩挡不住子程序有意变形后的输出；需要更严的控制时，请用户把 key 存进密钥库并设为「用前确认」。\n- `pane secret get 名字` 只在必须把值放进命令替换时用，例如 `curl -H \"Authorization: Bearer $(pane secret get OPENAI_API_KEY)\" …`。标准输出只有值本身，不带换行。不要直接运行它把值打印出来，那会把密钥留在对话里。\n- 遮罩不是安全边界，只防止密钥意外出现在输出里：它只换掉值原样出现的地方（含网址编码和当前代码页的形式），子程序把值变形后输出（如倒序、Base64）是遮不住的；子程序输出值的开头后停顿超过 0.5 秒时，这一截会先原样写出，其余部分仍会遮住。不要让子程序以任何形式输出密钥。子程序的输出经 pane 转写、不再直接连着终端，彩色输出可能消失。\n- 某些密钥设为「用前确认」时，`get`、`run`、`test`、`remove` 和 `add --replace` 会先等用户在 Pane 中点允许：标准错误有一行等待提示，默认最多等 90 秒，可用 `--timeout 秒` 调整（5～600；`secret test` 固定等 90 秒，它的 `--timeout` 是请求超时）。一次 `run` 用到的这类密钥只确认一次。用户拒绝报 `confirm_denied`，关掉确认窗口报 `confirm_canceled`，超时报 `confirm_timeout`，退出码都是 5。`confirm_denied` 不要重复请求，向用户说明用途后由用户决定。\n- 想知道密钥还能不能用：`pane secret test 名字`。Pane 向对应服务发一个只读请求（如 OpenAI 兼容服务的 `/models`），不发送任何用户内容。`status` 为 `valid` 表示有效，为 `unknown` 表示服务返回了其他状态码、无法判断；服务拒绝报 `secret_rejected`（退出码 1），连不上报 `network_error`，认不出服务又没有 endpoint 时报 `test_unsupported`。网络请求默认 15 秒超时，可用 `--timeout 秒` 调整。\n- 从密码管理器复制的内容通常不会进入剪贴板历史；这类 key 请用户在 Pane 的密钥库里手动添加。\n\n## 剪贴板\n\n- 截图复制后就是一条图片条目。`pane clip read <id>` 读图片时返回一个临时 PNG 的路径（24 小时后删除）；要长期保留用 `--out 路径`。\n- 历史不限条数和时间，用 `--cursor` 翻页即可读完。\n\n## 备忘录\n\n- 可读取备忘录列表、按关键词或 `#标签` 搜索（支持标题拼音）并读取全文；`memo list` 按固定优先、修改时间从新到旧排列，支持 `--tag`、`--pinned` 与 `--cursor` 翻页。\n- 写入仅支持新建（`pane memo add`，第一行为标题）与末尾追加（`pane memo append`，与原文之间自动空一行），不能改写或删除已有内容；正文可通过 `--text` 或管道 `--stdin` 传入。开着同步时写入会随备忘录同步到其他设备，结果中带 `\"sync\":\"on\"` 或 `\"off\"`。若备忘录窗口正打开该条且有未保存修改，`append` 会报 `memo_busy`。\n- 正文中识别出的 API Key、Token 等敏感片段在 `memo read` 和 `memo search` 中会被替换为 `[sensitive:编号 kind hint]`，且搜索不会仅凭密钥内容命中。需要存入密钥库时，运行 `pane secret add 名字 --from-memo <id> [--part N]` 按引用存入；备忘录原文不会被修改。\n\n## 命令一览\n\n### pane capabilities\n\n`pane capabilities`\n\n查询 Agent 能力启用状态、各功能可用性及当前可用命令列表\n\n- 示例：`pane capabilities`\n\n### pane --version\n\n`pane --version`\n\n查询正在运行的 Pane 版本、入口版本及契约版本\n\n- 示例：`pane --version`\n\n## 常见流程\n\n1. 用户说「把我刚复制的 DeepSeek key 存起来」：\n   `pane clip list --limit 5` → 找到 `sensitive:true`、kind 为 `sk` 的最新一条 →\n   `pane secret add DEEPSEEK_API_KEY --from-clip <id> --service DeepSeek --endpoint https://api.deepseek.com --tag ai`\n2. 用它跑脚本：`pane secret run DEEPSEEK_API_KEY:OPENAI_API_KEY -- python app.py`\n3. 用户说「看看我刚才的截图」：`pane clip list --type image --limit 1` → `pane clip read <id>` → 打开返回的 path。\n4. 用户说「把这次会议结论记到备忘录」：`pane memo add --stdin --tag 工作`（标题写在第一行）。\n"}}
+
+$ pane clip list
+exit=4 result=capability_disabled
+[stdout]
+{"ok":false,"error":{"code":"capability_disabled","message":"Agent 接口未启用","hint":"请用户在 Pane 设置 →「能力」中启用「Agent 接口」"}}
+
+$ pane clip search
+exit=4 result=capability_disabled
+[stdout]
+{"ok":false,"error":{"code":"capability_disabled","message":"Agent 接口未启用","hint":"请用户在 Pane 设置 →「能力」中启用「Agent 接口」"}}
+
+$ pane clip read
+exit=4 result=capability_disabled
+[stdout]
+{"ok":false,"error":{"code":"capability_disabled","message":"Agent 接口未启用","hint":"请用户在 Pane 设置 →「能力」中启用「Agent 接口」"}}
+
+$ pane memo list
+exit=4 result=capability_disabled
+[stdout]
+{"ok":false,"error":{"code":"capability_disabled","message":"Agent 接口未启用","hint":"请用户在 Pane 设置 →「能力」中启用「Agent 接口」"}}
+
+$ pane memo search
+exit=4 result=capability_disabled
+[stdout]
+{"ok":false,"error":{"code":"capability_disabled","message":"Agent 接口未启用","hint":"请用户在 Pane 设置 →「能力」中启用「Agent 接口」"}}
+
+$ pane memo read
+exit=4 result=capability_disabled
+[stdout]
+{"ok":false,"error":{"code":"capability_disabled","message":"Agent 接口未启用","hint":"请用户在 Pane 设置 →「能力」中启用「Agent 接口」"}}
+
+$ pane memo add
+exit=4 result=capability_disabled
+[stdout]
+{"ok":false,"error":{"code":"capability_disabled","message":"Agent 接口未启用","hint":"请用户在 Pane 设置 →「能力」中启用「Agent 接口」"}}
+
+$ pane memo append
+exit=4 result=capability_disabled
+[stdout]
+{"ok":false,"error":{"code":"capability_disabled","message":"Agent 接口未启用","hint":"请用户在 Pane 设置 →「能力」中启用「Agent 接口」"}}
+
+$ pane secret add
+exit=4 result=capability_disabled
+[stdout]
+{"ok":false,"error":{"code":"capability_disabled","message":"Agent 接口未启用","hint":"请用户在 Pane 设置 →「能力」中启用「Agent 接口」"}}
+
+$ pane secret list
+exit=4 result=capability_disabled
+[stdout]
+{"ok":false,"error":{"code":"capability_disabled","message":"Agent 接口未启用","hint":"请用户在 Pane 设置 →「能力」中启用「Agent 接口」"}}
+
+$ pane secret get
+exit=4 result=capability_disabled
+[stderr]
+{"ok":false,"error":{"code":"capability_disabled","message":"Agent 接口未启用","hint":"请用户在 Pane 设置 →「能力」中启用「Agent 接口」"}}
+
+$ pane secret run
+exit=4 result=capability_disabled
+[stderr]
+{"ok":false,"error":{"code":"capability_disabled","message":"Agent 接口未启用","hint":"请用户在 Pane 设置 →「能力」中启用「Agent 接口」"}}
+
+$ pane secret test
+exit=4 result=capability_disabled
+[stdout]
+{"ok":false,"error":{"code":"capability_disabled","message":"Agent 接口未启用","hint":"请用户在 Pane 设置 →「能力」中启用「Agent 接口」"}}
+
+$ pane secret remove
+exit=4 result=capability_disabled
+[stdout]
+{"ok":false,"error":{"code":"capability_disabled","message":"Agent 接口未启用","hint":"请用户在 Pane 设置 →「能力」中启用「Agent 接口」"}}
+
+## 用法错误
+
+$ pane 
+exit=2 result=missing_command
+[stdout]
+{"ok":false,"error":{"code":"missing_command","message":"缺少命令","hint":"运行 pane guide 查看全部命令"}}
+
+$ pane foo
+exit=2 result=unknown_command
+[stdout]
+{"ok":false,"error":{"code":"unknown_command","message":"未知命令：foo","hint":"运行 pane guide 查看全部命令","details":{"command":"foo"}}}
+
+$ pane clip
+exit=2 result=unknown_command
+[stdout]
+{"ok":false,"error":{"code":"unknown_command","message":"未知命令：clip","hint":"运行 pane guide 查看全部命令","details":{"command":"clip"}}}
+
+$ pane clip foo
+exit=2 result=unknown_command
+[stdout]
+{"ok":false,"error":{"code":"unknown_command","message":"未知命令：clip foo","hint":"运行 pane guide 查看全部命令","details":{"command":"clip foo"}}}
+
+$ pane capabilities --foo
+exit=2 result=unknown_option
+[stdout]
+{"ok":false,"error":{"code":"unknown_option","message":"未知参数：--foo","hint":"运行 pane guide 查看该命令支持的参数","details":{"option":"--foo"}}}
+
+$ pane --version extra
+exit=2 result=unknown_option
+[stdout]
+{"ok":false,"error":{"code":"unknown_option","message":"未知参数：extra","hint":"运行 pane guide 查看该命令支持的参数","details":{"option":"extra"}}}
+
+$ pane guide --json --pretty x
+exit=2 result=unknown_option
+[stdout]
+{
+  "ok": false,
+  "error": {
+    "code": "unknown_option",
+    "message": "未知参数：x",
+    "hint": "运行 pane guide 查看该命令支持的参数",
+    "details": {
+      "option": "x"
+    }
+  }
+}
+
+## 能力启用（阶段一骨架：业务命令尚未接通）
+
+$ pane capabilities
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"api":1,"enabled":true,"features":{"clipboard_read":{"available":false,"reason":"not_available"},"memo_read":{"available":false,"reason":"not_available"},"memo_write":{"available":false,"reason":"not_available"},"secrets":{"available":false,"reason":"not_available"},"secret_test":{"available":false,"reason":"not_available"},"confirm":{"available":false,"reason":"not_available"}},"commands":["guide","capabilities","version"]}}
+
+$ pane clip list
+exit=4 result=not_available
+[stdout]
+{"ok":false,"error":{"code":"not_available","message":"当前版本暂不支持此命令","hint":"运行 pane capabilities 查看可用的功能"}}
+
+$ pane clip search
+exit=4 result=not_available
+[stdout]
+{"ok":false,"error":{"code":"not_available","message":"当前版本暂不支持此命令","hint":"运行 pane capabilities 查看可用的功能"}}
+
+$ pane clip read
+exit=4 result=not_available
+[stdout]
+{"ok":false,"error":{"code":"not_available","message":"当前版本暂不支持此命令","hint":"运行 pane capabilities 查看可用的功能"}}
+
+$ pane memo list
+exit=4 result=not_available
+[stdout]
+{"ok":false,"error":{"code":"not_available","message":"当前版本暂不支持此命令","hint":"运行 pane capabilities 查看可用的功能"}}
+
+$ pane memo search
+exit=4 result=not_available
+[stdout]
+{"ok":false,"error":{"code":"not_available","message":"当前版本暂不支持此命令","hint":"运行 pane capabilities 查看可用的功能"}}
+
+$ pane memo read
+exit=4 result=not_available
+[stdout]
+{"ok":false,"error":{"code":"not_available","message":"当前版本暂不支持此命令","hint":"运行 pane capabilities 查看可用的功能"}}
+
+$ pane memo add
+exit=4 result=not_available
+[stdout]
+{"ok":false,"error":{"code":"not_available","message":"当前版本暂不支持此命令","hint":"运行 pane capabilities 查看可用的功能"}}
+
+$ pane memo append
+exit=4 result=not_available
+[stdout]
+{"ok":false,"error":{"code":"not_available","message":"当前版本暂不支持此命令","hint":"运行 pane capabilities 查看可用的功能"}}
+
+$ pane secret add
+exit=4 result=not_available
+[stdout]
+{"ok":false,"error":{"code":"not_available","message":"当前版本暂不支持此命令","hint":"运行 pane capabilities 查看可用的功能"}}
+
+$ pane secret list
+exit=4 result=not_available
+[stdout]
+{"ok":false,"error":{"code":"not_available","message":"当前版本暂不支持此命令","hint":"运行 pane capabilities 查看可用的功能"}}
+
+$ pane secret get
+exit=4 result=not_available
+[stderr]
+{"ok":false,"error":{"code":"not_available","message":"当前版本暂不支持此命令","hint":"运行 pane capabilities 查看可用的功能"}}
+
+$ pane secret run
+exit=4 result=not_available
+[stderr]
+{"ok":false,"error":{"code":"not_available","message":"当前版本暂不支持此命令","hint":"运行 pane capabilities 查看可用的功能"}}
+
+$ pane secret test
+exit=4 result=not_available
+[stdout]
+{"ok":false,"error":{"code":"not_available","message":"当前版本暂不支持此命令","hint":"运行 pane capabilities 查看可用的功能"}}
+
+$ pane secret remove
+exit=4 result=not_available
+[stdout]
+{"ok":false,"error":{"code":"not_available","message":"当前版本暂不支持此命令","hint":"运行 pane capabilities 查看可用的功能"}}
+
+## 能力项已接通但剪贴板能力停用
+
+$ pane capabilities
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"api":1,"enabled":true,"features":{"clipboard_read":{"available":false,"reason":"module_disabled"},"memo_read":{"available":false,"reason":"not_available"},"memo_write":{"available":false,"reason":"not_available"},"secrets":{"available":false,"reason":"not_available"},"secret_test":{"available":false,"reason":"not_available"},"confirm":{"available":false,"reason":"not_available"}},"commands":["guide","capabilities","version"]}}
+
+$ pane clip list
+exit=4 result=module_disabled
+[stdout]
+{"ok":false,"error":{"code":"module_disabled","message":"剪贴板未启用","hint":"请用户在 Pane 设置 →「能力」中启用「剪贴板」","details":{"module":"clipboard"}}}
+
+## 剪贴板命令（PANE-104）
+
+$ pane capabilities
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"api":1,"enabled":true,"features":{"clipboard_read":{"available":true},"memo_read":{"available":false,"reason":"not_available"},"memo_write":{"available":false,"reason":"not_available"},"secrets":{"available":false,"reason":"not_available"},"secret_test":{"available":false,"reason":"not_available"},"confirm":{"available":false,"reason":"not_available"}},"commands":["guide","capabilities","version","clip_list","clip_search","clip_read"]}}
+
+$ pane clip list --limit 2
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"items":[{"id":"88d30000000000000000000000000005","type":"files","sensitive":false,"files":["D:\\项目\\已下载.txt"],"file_count":2,"copied_at":"2026-12-17T10:34:00+08:00","app":"资源管理器","window_title":null,"pinned":true,"tags":["工作"],"device":"书房台式机"},{"id":"77c20000000000000000000000000003","type":"image","sensitive":false,"width":4,"height":4,"copied_at":"2026-12-17T10:33:00+08:00","app":"截图","window_title":null,"pinned":false,"tags":[],"device":null}],"next_cursor":"MjAyNi0xMi0xN1QwMjozMzowMC4wMDAwMDAwKzAwOjAwfDc3YzIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAz"}}
+
+$ pane clip list --limit 3 --cursor MjAyNi0xMi0xN1QwMjozMzowMC4wMDAwMDAwKzAwOjAwfDc3YzIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAz
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"items":[{"id":"3f1c8a00000000000000000000000001","type":"text","sensitive":false,"preview":"会议改到周四下午三点","chars":10,"copied_at":"2026-12-17T10:32:05+08:00","app":"微信","window_title":"文件传输助手","pinned":false,"tags":[],"device":null},{"id":"77c20000000000000000000000000004","type":"image","sensitive":false,"width":800,"height":600,"copied_at":"2026-12-17T10:31:00+08:00","app":"微信","window_title":null,"pinned":false,"tags":[],"device":"书房台式机"},{"id":"9a0e3c00000000000000000000000002","type":"text","sensitive":true,"kind":"openai","hint":"sk-p…ab12","copied_at":"2026-12-17T10:30:41+08:00","app":"Microsoft Edge","window_title":"API keys - OpenAI Platform","parts":[{"part":1,"kind":"openai","hint":"sk-p…ab12","label":null}]}],"next_cursor":null}}
+
+$ pane clip search 会议
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"items":[{"id":"3f1c8a00000000000000000000000001","type":"text","sensitive":false,"preview":"会议改到周四下午三点","chars":10,"copied_at":"2026-12-17T10:32:05+08:00","app":"微信","window_title":"文件传输助手","pinned":false,"tags":[],"device":null}],"next_cursor":null}}
+
+$ pane clip search sk-proj
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"items":[],"next_cursor":null}}
+
+$ pane clip search Edge
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"items":[{"id":"9a0e3c00000000000000000000000002","type":"text","sensitive":true,"kind":"openai","hint":"sk-p…ab12","copied_at":"2026-12-17T10:30:41+08:00","app":"Microsoft Edge","window_title":"API keys - OpenAI Platform","parts":[{"part":1,"kind":"openai","hint":"sk-p…ab12","label":null}]}],"next_cursor":null}}
+
+$ pane clip read 3f1c8a00000000000000000000000001
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"id":"3f1c8a00000000000000000000000001","type":"text","sensitive":false,"preview":"会议改到周四下午三点","chars":10,"copied_at":"2026-12-17T10:32:05+08:00","app":"微信","window_title":"文件传输助手","pinned":false,"tags":[],"device":null,"text":"会议改到周四下午三点"}}
+
+$ pane clip read 3f1c8a00000000000000000000000001 --start 2 --max-chars 4
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"id":"3f1c8a00000000000000000000000001","type":"text","sensitive":false,"preview":"会议改到周四下午三点","chars":10,"copied_at":"2026-12-17T10:32:05+08:00","app":"微信","window_title":"文件传输助手","pinned":false,"tags":[],"device":null,"text":"改到周四","truncated":true}}
+
+$ pane clip read 9a0e3c00000000000000000000000002
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"id":"9a0e3c00000000000000000000000002","type":"text","sensitive":true,"kind":"openai","hint":"sk-p…ab12","copied_at":"2026-12-17T10:30:41+08:00","app":"Microsoft Edge","window_title":"API keys - OpenAI Platform","parts":[{"part":1,"kind":"openai","hint":"sk-p…ab12","label":null}],"content_withheld":true}}
+
+$ pane clip read 77c20000000000000000000000000003
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"id":"77c20000000000000000000000000003","type":"image","sensitive":false,"width":4,"height":4,"copied_at":"2026-12-17T10:33:00+08:00","app":"截图","window_title":null,"pinned":false,"tags":[],"device":null,"bytes":72,"path":"C:\\Users\\你\\AppData\\Local\\Temp\\Pane-agent\\77c20000000000000000000000000003-k3f9.png","expires_at":"2026-12-18T10:35:00+08:00"}}
+
+$ pane clip read 77c20000000000000000000000000004
+exit=4 result=image_not_local
+[stdout]
+{"ok":false,"error":{"code":"image_not_local","message":"原图不在本机","hint":"加 --fetch 从 Pane 云下载原图，或加 --thumbnail 读取缩略图","details":{"id":"77c20000000000000000000000000004"}}}
+
+$ pane clip read 77c20000000000000000000000000004 --thumbnail
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"id":"77c20000000000000000000000000004","type":"image","sensitive":false,"width":800,"height":600,"copied_at":"2026-12-17T10:31:00+08:00","app":"微信","window_title":null,"pinned":false,"tags":[],"device":"书房台式机","bytes":73,"path":"C:\\Users\\你\\AppData\\Local\\Temp\\Pane-agent\\77c20000000000000000000000000004-thumb-k3f9.png","expires_at":"2026-12-18T10:35:00+08:00","thumbnail":true}}
+
+$ pane clip read 88d30000000000000000000000000005
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"id":"88d30000000000000000000000000005","type":"files","sensitive":false,"files":["D:\\项目\\已下载.txt"],"file_count":2,"copied_at":"2026-12-17T10:34:00+08:00","app":"资源管理器","window_title":null,"pinned":true,"tags":["工作"],"device":"书房台式机","remote_files":[{"name":"视频.mp4","bytes":52428800}]}}
+
+$ pane clip read missing-id
+exit=3 result=clip_not_found
+[stdout]
+{"ok":false,"error":{"code":"clip_not_found","message":"未找到剪贴板条目 missing-id","hint":"运行 pane clip list 或 pane clip search 获取条目 id","details":{"id":"missing-id"}}}
+
+$ pane clip search
+exit=2 result=missing_argument
+[stdout]
+{"ok":false,"error":{"code":"missing_argument","message":"缺少参数：query","hint":"按 pane guide 中该命令的用法补齐参数","details":{"argument":"query"}}}
+
+$ pane clip list --type bad
+exit=2 result=invalid_argument
+[stdout]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --type 的值无效：须为 text、code、link、color、image、files 或 text-like","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--type"}}}
+
+$ pane clip list --limit 0
+exit=2 result=invalid_argument
+[stdout]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --limit 的值无效：须为 1 至 200 的整数","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--limit"}}}
+
+$ pane clip read 77c20000000000000000000000000004 --fetch --thumbnail
+exit=2 result=conflicting_arguments
+[stdout]
+{"ok":false,"error":{"code":"conflicting_arguments","message":"参数 --fetch 与 --thumbnail 不能同时使用","hint":"只保留其中一个","details":{"a":"--fetch","b":"--thumbnail"}}}
+
+## 密钥库（PANE-106：secret add / list / remove）
+
+$ pane capabilities
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"api":1,"enabled":true,"features":{"clipboard_read":{"available":false,"reason":"not_available"},"memo_read":{"available":false,"reason":"not_available"},"memo_write":{"available":false,"reason":"not_available"},"secrets":{"available":true},"secret_test":{"available":false,"reason":"not_available"},"confirm":{"available":false,"reason":"not_available"}},"commands":["guide","capabilities","version","secret_add","secret_list","secret_remove"]}}
+
+$ pane secret list
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"secrets":[]}}
+
+$ pane secret add OPENAI_API_KEY --from-clip c1 --service OpenAI --endpoint https://api.openai.com/v1 --tag ai
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"name":"OPENAI_API_KEY","id":"sec_fixture0001","type":"api_key","hint":"sk-p…xIYH","clip_removed":true}}
+
+$ pane secret add openai_api_key --from-clip c2 --part 1
+exit=4 result=secret_exists
+[stdout]
+{"ok":false,"error":{"code":"secret_exists","message":"已有名为 openai_api_key 的密钥","hint":"换一个名字，或加 --replace 覆盖","details":{"name":"openai_api_key"}}}
+
+$ pane secret add ENV_KEY --from-clip c2
+exit=2 result=part_required
+[stdout]
+{"ok":false,"error":{"code":"part_required","message":"该条目含 3 个敏感片段，必须指定 --part","hint":"按 details.parts 中的 kind、label 和 hint 选择片段","details":{"count":3,"parts":[{"part":1,"kind":"openai","hint":"sk-p…gIB0","label":"OPENAI_API_KEY"},{"part":2,"kind":"github","hint":"ghp_…XnW7","label":"GITHUB_TOKEN"},{"part":3,"kind":"anthropic","hint":"sk-a…CSX9","label":"ANTHROPIC_API_KEY"}]}}}
+
+$ pane secret add ENV_KEY --from-clip c2 --part 9
+exit=3 result=part_not_found
+[stdout]
+{"ok":false,"error":{"code":"part_not_found","message":"片段 9 不存在","hint":"按 details.parts 中的编号重新指定","details":{"part":9,"parts":[{"part":1,"kind":"openai","hint":"sk-p…gIB0","label":"OPENAI_API_KEY"},{"part":2,"kind":"github","hint":"ghp_…XnW7","label":"GITHUB_TOKEN"},{"part":3,"kind":"anthropic","hint":"sk-a…CSX9","label":"ANTHROPIC_API_KEY"}]}}}
+
+$ pane secret add ENV_KEY --from-clip c2 --part 2
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"name":"ENV_KEY","id":"sec_fixture0002","type":"token","hint":"ghp_…XnW7","clip_removed":false}}
+
+$ pane secret add OPENAI_API_KEY --from-clip c2 --part 3 --replace --description 个人账号 --pretty
+exit=0 result=ok
+[stdout]
+{
+  "ok": true,
+  "result": {
+    "name": "OPENAI_API_KEY",
+    "id": "sec_fixture0001",
+    "type": "api_key",
+    "hint": "sk-a…CSX9",
+    "clip_removed": false
+  }
+}
+
+$ pane secret add DB_URL --from-clip c5 --keep-clip
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"name":"DB_URL","id":"sec_fixture0003","type":"connection_string","hint":"postgres://db.example.com:5432/…main","clip_removed":false}}
+
+$ pane secret add BAD-NAME --from-clip c2
+exit=2 result=invalid_argument
+[stdout]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 NAME 的值无效：须以字母或下划线开头，只含字母、数字和下划线，最多 64 个字符","hint":"按 pane guide 中的格式重新填写","details":{"argument":"NAME"}}}
+
+$ pane secret add X --from-clip c3
+exit=4 result=clip_not_text
+[stdout]
+{"ok":false,"error":{"code":"clip_not_text","message":"该条目不是文字，无法作为密钥","hint":"选择文字类条目"}}
+
+$ pane secret add X --from-clip c4
+exit=4 result=value_too_short
+[stdout]
+{"ok":false,"error":{"code":"value_too_short","message":"值少于 8 个字符，无法作为密钥","hint":"确认选中了完整的 API Key"}}
+
+$ pane secret add X --from-clip c1
+exit=3 result=clip_not_found
+[stdout]
+{"ok":false,"error":{"code":"clip_not_found","message":"未找到剪贴板条目 c1","hint":"运行 pane clip list 或 pane clip search 获取条目 id","details":{"id":"c1"}}}
+
+$ pane secret add X --from-memo mE3kQ9x2
+exit=4 result=not_available
+[stdout]
+{"ok":false,"error":{"code":"not_available","message":"当前版本暂不支持此命令","hint":"运行 pane capabilities 查看可用的功能"}}
+
+$ pane secret add X
+exit=2 result=missing_argument
+[stdout]
+{"ok":false,"error":{"code":"missing_argument","message":"缺少参数：--from-clip","hint":"按 pane guide 中该命令的用法补齐参数","details":{"argument":"--from-clip"}}}
+
+$ pane secret add
+exit=2 result=missing_argument
+[stdout]
+{"ok":false,"error":{"code":"missing_argument","message":"缺少参数：NAME","hint":"按 pane guide 中该命令的用法补齐参数","details":{"argument":"NAME"}}}
+
+$ pane secret add X --from-clip c2 --from-memo m
+exit=2 result=conflicting_arguments
+[stdout]
+{"ok":false,"error":{"code":"conflicting_arguments","message":"参数 --from-clip 与 --from-memo 不能同时使用","hint":"只保留其中一个","details":{"arguments":["--from-clip","--from-memo"]}}}
+
+$ pane secret add X --from-clip c2 --keep-clip --remove-clip
+exit=2 result=conflicting_arguments
+[stdout]
+{"ok":false,"error":{"code":"conflicting_arguments","message":"参数 --keep-clip 与 --remove-clip 不能同时使用","hint":"只保留其中一个","details":{"arguments":["--keep-clip","--remove-clip"]}}}
+
+$ pane secret add X --from-clip c2 --type password
+exit=2 result=invalid_argument
+[stdout]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --type 的值无效：须为 api_key、token、webhook、connection_string 或 other","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--type"}}}
+
+$ pane secret add X --from-clip c2 --endpoint ftp://example.com
+exit=2 result=invalid_argument
+[stdout]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --endpoint 的值无效：须为 http:// 或 https:// 地址","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--endpoint"}}}
+
+$ pane secret add X --from-clip c2 --part 0
+exit=2 result=invalid_argument
+[stdout]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --part 的值无效：须为从 1 开始的片段编号","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--part"}}}
+
+$ pane secret add X --from-clip c2 --timeout 3
+exit=2 result=invalid_argument
+[stdout]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --timeout 的值无效：须为 5～600 之间的整数","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--timeout"}}}
+
+$ pane secret add X --from-clip c2 --description 长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长
+exit=2 result=invalid_argument
+[stdout]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --description 的值无效：不能超过 200 个字符","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--description"}}}
+
+$ pane secret add X --from-clip c2 --foo
+exit=2 result=unknown_option
+[stdout]
+{"ok":false,"error":{"code":"unknown_option","message":"未知参数：--foo","hint":"运行 pane guide 查看该命令支持的参数","details":{"option":"--foo"}}}
+
+$ pane secret list
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"secrets":[{"name":"DB_URL","id":"sec_fixture0003","type":"connection_string","service":null,"description":null,"endpoint":null,"tags":[],"permission":"direct","hint":"postgres://db.example.com:5432/…main","origin":"agent_clipboard","created_at":"2026-12-17T10:32:05+08:00","modified_at":"2026-12-17T10:32:05+08:00","last_used_at":null},{"name":"ENV_KEY","id":"sec_fixture0002","type":"token","service":null,"description":null,"endpoint":null,"tags":[],"permission":"direct","hint":"ghp_…XnW7","origin":"agent_clipboard","created_at":"2026-12-17T10:32:05+08:00","modified_at":"2026-12-17T10:32:05+08:00","last_used_at":null},{"name":"OPENAI_API_KEY","id":"sec_fixture0001","type":"api_key","service":"OpenAI","description":"个人账号","endpoint":"https://api.openai.com/v1","tags":["ai"],"permission":"direct","hint":"sk-a…CSX9","origin":"agent_clipboard","created_at":"2026-12-17T10:32:05+08:00","modified_at":"2026-12-17T10:32:05+08:00","last_used_at":null}]}}
+
+$ pane secret list --pretty
+exit=0 result=ok
+[stdout]
+{
+  "ok": true,
+  "result": {
+    "secrets": [
+      {
+        "name": "DB_URL",
+        "id": "sec_fixture0003",
+        "type": "connection_string",
+        "service": null,
+        "description": null,
+        "endpoint": null,
+        "tags": [],
+        "permission": "direct",
+        "hint": "postgres://db.example.com:5432/…main",
+        "origin": "agent_clipboard",
+        "created_at": "2026-12-17T10:32:05+08:00",
+        "modified_at": "2026-12-17T10:32:05+08:00",
+        "last_used_at": null
+      },
+      {
+        "name": "ENV_KEY",
+        "id": "sec_fixture0002",
+        "type": "token",
+        "service": null,
+        "description": null,
+        "endpoint": null,
+        "tags": [],
+        "permission": "direct",
+        "hint": "ghp_…XnW7",
+        "origin": "agent_clipboard",
+        "created_at": "2026-12-17T10:32:05+08:00",
+        "modified_at": "2026-12-17T10:32:05+08:00",
+        "last_used_at": null
+      },
+      {
+        "name": "OPENAI_API_KEY",
+        "id": "sec_fixture0001",
+        "type": "api_key",
+        "service": "OpenAI",
+        "description": "个人账号",
+        "endpoint": "https://api.openai.com/v1",
+        "tags": [
+          "ai"
+        ],
+        "permission": "direct",
+        "hint": "sk-a…CSX9",
+        "origin": "agent_clipboard",
+        "created_at": "2026-12-17T10:32:05+08:00",
+        "modified_at": "2026-12-17T10:32:05+08:00",
+        "last_used_at": null
+      }
+    ]
+  }
+}
+
+$ pane secret list --query OPENAI
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"secrets":[{"name":"OPENAI_API_KEY","id":"sec_fixture0001","type":"api_key","service":"OpenAI","description":"个人账号","endpoint":"https://api.openai.com/v1","tags":["ai"],"permission":"direct","hint":"sk-a…CSX9","origin":"agent_clipboard","created_at":"2026-12-17T10:32:05+08:00","modified_at":"2026-12-17T10:32:05+08:00","last_used_at":null}]}}
+
+$ pane secret list --tag AI
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"secrets":[{"name":"OPENAI_API_KEY","id":"sec_fixture0001","type":"api_key","service":"OpenAI","description":"个人账号","endpoint":"https://api.openai.com/v1","tags":["ai"],"permission":"direct","hint":"sk-a…CSX9","origin":"agent_clipboard","created_at":"2026-12-17T10:32:05+08:00","modified_at":"2026-12-17T10:32:05+08:00","last_used_at":null}]}}
+
+$ pane secret list --type connection_string
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"secrets":[{"name":"DB_URL","id":"sec_fixture0003","type":"connection_string","service":null,"description":null,"endpoint":null,"tags":[],"permission":"direct","hint":"postgres://db.example.com:5432/…main","origin":"agent_clipboard","created_at":"2026-12-17T10:32:05+08:00","modified_at":"2026-12-17T10:32:05+08:00","last_used_at":null}]}}
+
+$ pane secret list --type password
+exit=2 result=invalid_argument
+[stdout]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --type 的值无效：须为 api_key、token、webhook、connection_string 或 other","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--type"}}}
+
+$ pane secret remove env_key
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"name":"ENV_KEY","removed":true}}
+
+$ pane secret remove ENV_KEY
+exit=3 result=secret_not_found
+[stdout]
+{"ok":false,"error":{"code":"secret_not_found","message":"未找到名为 ENV_KEY 的密钥","hint":"运行 pane secret list 查看已有密钥","details":{"name":"ENV_KEY"}}}
+
+$ pane secret remove
+exit=2 result=missing_argument
+[stdout]
+{"ok":false,"error":{"code":"missing_argument","message":"缺少参数：NAME","hint":"按 pane guide 中该命令的用法补齐参数","details":{"argument":"NAME"}}}
+
+$ pane secret remove OPENAI_API_KEY --timeout 601
+exit=2 result=invalid_argument
+[stdout]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --timeout 的值无效：须为 5～600 之间的整数","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--timeout"}}}
+
+$ pane secret list
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"secrets":[{"name":"DB_URL","id":"sec_fixture0003","type":"connection_string","service":null,"description":null,"endpoint":null,"tags":[],"permission":"direct","hint":"postgres://db.example.com:5432/…main","origin":"agent_clipboard","created_at":"2026-12-17T10:32:05+08:00","modified_at":"2026-12-17T10:32:05+08:00","last_used_at":null},{"name":"OPENAI_API_KEY","id":"sec_fixture0001","type":"api_key","service":"OpenAI","description":"个人账号","endpoint":"https://api.openai.com/v1","tags":["ai"],"permission":"direct","hint":"sk-a…CSX9","origin":"agent_clipboard","created_at":"2026-12-17T10:32:05+08:00","modified_at":"2026-12-17T10:32:05+08:00","last_used_at":null}]}}
+
+## 密钥库：剪贴板能力停用 / 历史未就绪
+
+$ pane secret add Y --from-clip c2 --part 1
+exit=4 result=module_disabled
+[stdout]
+{"ok":false,"error":{"code":"module_disabled","message":"剪贴板未启用","hint":"请用户在 Pane 设置 →「能力」中启用「剪贴板」","details":{"module":"clipboard"}}}
+
+$ pane secret add Y --from-clip c2 --part 1
+exit=4 result=history_unavailable
+[stdout]
+{"ok":false,"error":{"code":"history_unavailable","message":"剪贴板历史尚未加载完成","hint":"稍后重试"}}
+
+## 密钥使用（PANE-107：secret get / run / --from-clip --as）
+
+下面的 exit 是 Pane 回给入口的退出码；secret run 在子进程启动前的错误由入口统一改为 125（任务 200 4.6 末段），找不到程序 127、不能运行 126 由入口判断。
+
+$ pane capabilities
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"api":1,"enabled":true,"features":{"clipboard_read":{"available":false,"reason":"not_available"},"memo_read":{"available":false,"reason":"not_available"},"memo_write":{"available":false,"reason":"not_available"},"secrets":{"available":true},"secret_test":{"available":false,"reason":"not_available"},"confirm":{"available":false,"reason":"not_available"}},"commands":["guide","capabilities","version","secret_add","secret_list","secret_get","secret_run","secret_remove"]}}
+
+$ pane secret get OPENAI_API_KEY
+exit=0 result=ok
+[stdout]
+<value:OPENAI_API_KEY>⏎（无换行）
+
+$ pane secret get openai_api_key --json
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"name":"OPENAI_API_KEY","value":"<value:OPENAI_API_KEY>"}}
+
+$ pane secret get OPENAI_API_KEY --json --pretty
+exit=0 result=ok
+[stdout]
+{
+  "ok": true,
+  "result": {
+    "name": "OPENAI_API_KEY",
+    "value": "<value:OPENAI_API_KEY>"
+  }
+}
+
+$ pane secret get MISSING_KEY
+exit=3 result=secret_not_found
+[stderr]
+{"ok":false,"error":{"code":"secret_not_found","message":"未找到名为 MISSING_KEY 的密钥","hint":"运行 pane secret list 查看已有密钥","details":{"name":"MISSING_KEY"}}}
+
+$ pane secret get BAD-NAME
+exit=2 result=invalid_argument
+[stderr]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 NAME 的值无效：须以字母或下划线开头，只含字母、数字和下划线，最多 64 个字符","hint":"按 pane guide 中的格式重新填写","details":{"argument":"NAME"}}}
+
+$ pane secret get CONFIRM_KEY
+exit=4 result=permission_unsupported
+[stderr]
+{"ok":false,"error":{"code":"permission_unsupported","message":"该密钥需要用前确认，当前版本暂不支持","hint":"请用户在 Pane 中把它改为「直接用」"}}
+
+$ pane secret get
+exit=2 result=missing_argument
+[stderr]
+{"ok":false,"error":{"code":"missing_argument","message":"缺少参数：NAME","hint":"按 pane guide 中该命令的用法补齐参数","details":{"argument":"NAME"}}}
+
+$ pane secret get OPENAI_API_KEY --timeout 3
+exit=2 result=invalid_argument
+[stderr]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --timeout 的值无效：须为 5～600 之间的整数","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--timeout"}}}
+
+$ pane secret get OPENAI_API_KEY --from-clip c1
+exit=2 result=unknown_option
+[stderr]
+{"ok":false,"error":{"code":"unknown_option","message":"未知参数：--from-clip","hint":"运行 pane guide 查看该命令支持的参数","details":{"option":"--from-clip"}}}
+
+$ pane secret run OPENAI_API_KEY -- python.exe app.py
+exit=0 result=ok
+[run] env=OPENAI_API_KEY mask=OPENAI_API_KEY
+[targets] Secret:OPENAI_API_KEY
+
+$ pane secret run DEEPSEEK_KEY:OPENAI_API_KEY OPENAI_API_KEY:OPENAI_KEY_2 -- python.exe
+exit=0 result=ok
+[run] env=OPENAI_API_KEY,OPENAI_KEY_2 mask=DEEPSEEK_KEY,OPENAI_API_KEY
+[targets] Secret:DEEPSEEK_KEY | Secret:OPENAI_API_KEY
+
+$ pane secret run --from-clip c2 --part 2 --as GH --from-clip c1 --as FOO -- node.exe
+exit=0 result=ok
+[run] env=GH,FOO mask=GH,FOO
+[targets] Clip:c2 | Clip:c1
+
+$ pane secret run OPENAI_API_KEY --from-clip c1 --as COPIED --timeout 30 -- cmd.exe /c set
+exit=0 result=ok
+[run] env=OPENAI_API_KEY,COPIED mask=OPENAI_API_KEY,COPIED
+[targets] Secret:OPENAI_API_KEY | Clip:c1
+
+$ pane secret run OPENAI_API_KEY
+exit=2 result=command_missing
+[stderr]
+{"ok":false,"error":{"code":"command_missing","message":"缺少要运行的程序","hint":"在 -- 之后写要运行的程序和参数"}}
+
+$ pane secret run OPENAI_API_KEY --
+exit=2 result=command_missing
+[stderr]
+{"ok":false,"error":{"code":"command_missing","message":"缺少要运行的程序","hint":"在 -- 之后写要运行的程序和参数"}}
+
+$ pane secret run -- python.exe
+exit=2 result=missing_argument
+[stderr]
+{"ok":false,"error":{"code":"missing_argument","message":"缺少参数：NAME","hint":"按 pane guide 中该命令的用法补齐参数","details":{"argument":"NAME"}}}
+
+$ pane secret run MISSING_KEY -- python.exe
+exit=3 result=secret_not_found
+[stderr]
+{"ok":false,"error":{"code":"secret_not_found","message":"未找到名为 MISSING_KEY 的密钥","hint":"运行 pane secret list 查看已有密钥","details":{"name":"MISSING_KEY"}}}
+
+$ pane secret run CONFIRM_KEY -- python.exe
+exit=4 result=permission_unsupported
+[stderr]
+{"ok":false,"error":{"code":"permission_unsupported","message":"该密钥需要用前确认，当前版本暂不支持","hint":"请用户在 Pane 中把它改为「直接用」"}}
+
+$ pane secret run BAD-NAME -- python.exe
+exit=2 result=invalid_argument
+[stderr]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 NAME 的值无效：须以字母或下划线开头，只含字母、数字和下划线，最多 64 个字符","hint":"按 pane guide 中的格式重新填写","details":{"argument":"NAME"}}}
+
+$ pane secret run OPENAI_API_KEY:1BAD -- python.exe
+exit=2 result=invalid_argument
+[stderr]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 VAR 的值无效：须以字母或下划线开头，只含字母、数字和下划线，最多 64 个字符","hint":"按 pane guide 中的格式重新填写","details":{"argument":"VAR"}}}
+
+$ pane secret run OPENAI_API_KEY DEEPSEEK_KEY:openai_api_key -- python.exe
+exit=2 result=invalid_argument
+[stderr]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 VAR 的值无效：变量名重复","hint":"按 pane guide 中的格式重新填写","details":{"argument":"VAR","variable":"openai_api_key"}}}
+
+$ pane secret run --from-clip c1 --as X --from-clip c2 --as x -- python.exe
+exit=2 result=invalid_argument
+[stderr]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 VAR 的值无效：变量名重复","hint":"按 pane guide 中的格式重新填写","details":{"argument":"VAR","variable":"x"}}}
+
+$ pane secret run --from-clip c1 -- python.exe
+exit=2 result=missing_argument
+[stderr]
+{"ok":false,"error":{"code":"missing_argument","message":"缺少参数：--as","hint":"按 pane guide 中该命令的用法补齐参数","details":{"argument":"--as"}}}
+
+$ pane secret run --as FOO -- python.exe
+exit=2 result=missing_argument
+[stderr]
+{"ok":false,"error":{"code":"missing_argument","message":"缺少参数：--from-clip","hint":"按 pane guide 中该命令的用法补齐参数","details":{"argument":"--from-clip"}}}
+
+$ pane secret run --part 1 --from-clip c2 --as FOO -- python.exe
+exit=2 result=missing_argument
+[stderr]
+{"ok":false,"error":{"code":"missing_argument","message":"缺少参数：--from-clip","hint":"按 pane guide 中该命令的用法补齐参数","details":{"argument":"--from-clip"}}}
+
+$ pane secret run --from-clip c2 --part 1 --part 2 --as FOO -- python.exe
+exit=2 result=invalid_argument
+[stderr]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --part 的值无效：每组 --from-clip 只能指定一个 --part","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--part"}}}
+
+$ pane secret run --from-clip c2 --part 0 --as FOO -- python.exe
+exit=2 result=invalid_argument
+[stderr]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --part 的值无效：须为从 1 开始的片段编号","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--part"}}}
+
+$ pane secret run --from-clip c1 --as BAD-VAR -- python.exe
+exit=2 result=invalid_argument
+[stderr]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --as 的值无效：须以字母或下划线开头，只含字母、数字和下划线，最多 64 个字符","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--as"}}}
+
+$ pane secret run --from-clip c2 --as FOO -- python.exe
+exit=2 result=part_required
+[stderr]
+{"ok":false,"error":{"code":"part_required","message":"该条目含 3 个敏感片段，必须指定 --part","hint":"按 details.parts 中的 kind、label 和 hint 选择片段","details":{"count":3,"parts":[{"part":1,"kind":"openai","hint":"sk-p…NG4T","label":"OPENAI_API_KEY"},{"part":2,"kind":"github","hint":"ghp_…MTC0","label":"GITHUB_TOKEN"},{"part":3,"kind":"anthropic","hint":"sk-a…8qt6","label":"ANTHROPIC_API_KEY"}]}}}
+
+$ pane secret run --from-clip c2 --part 9 --as FOO -- python.exe
+exit=3 result=part_not_found
+[stderr]
+{"ok":false,"error":{"code":"part_not_found","message":"片段 9 不存在","hint":"按 details.parts 中的编号重新指定","details":{"part":9,"parts":[{"part":1,"kind":"openai","hint":"sk-p…NG4T","label":"OPENAI_API_KEY"},{"part":2,"kind":"github","hint":"ghp_…MTC0","label":"GITHUB_TOKEN"},{"part":3,"kind":"anthropic","hint":"sk-a…8qt6","label":"ANTHROPIC_API_KEY"}]}}}
+
+$ pane secret run --from-clip missing --as FOO -- python.exe
+exit=3 result=clip_not_found
+[stderr]
+{"ok":false,"error":{"code":"clip_not_found","message":"未找到剪贴板条目 missing","hint":"运行 pane clip list 或 pane clip search 获取条目 id","details":{"id":"missing"}}}
+
+$ pane secret run --from-clip c3 --as FOO -- python.exe
+exit=4 result=clip_not_text
+[stderr]
+{"ok":false,"error":{"code":"clip_not_text","message":"该条目不是文字，无法作为密钥","hint":"选择文字类条目"}}
+
+$ pane secret run --from-clip c4 --as FOO -- python.exe
+exit=4 result=value_too_short
+[stderr]
+{"ok":false,"error":{"code":"value_too_short","message":"值少于 8 个字符，无法作为密钥","hint":"确认选中了完整的 API Key"}}
+
+$ pane secret run OPENAI_API_KEY --timeout 601 -- python.exe
+exit=2 result=invalid_argument
+[stderr]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --timeout 的值无效：须为 5～600 之间的整数","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--timeout"}}}
+
+$ pane secret run OPENAI_API_KEY --foo -- python.exe
+exit=2 result=unknown_option
+[stderr]
+{"ok":false,"error":{"code":"unknown_option","message":"未知参数：--foo","hint":"运行 pane guide 查看该命令支持的参数","details":{"option":"--foo"}}}
+
+$ pane secret run OPENAI_API_KEY --timeout
+exit=2 result=missing_argument
+[stderr]
+{"ok":false,"error":{"code":"missing_argument","message":"缺少参数：--timeout","hint":"按 pane guide 中该命令的用法补齐参数","details":{"argument":"--timeout"}}}
+
+## 密钥使用：剪贴板能力停用 / 历史未就绪
+
+$ pane secret run --from-clip c1 --as FOO -- python.exe
+exit=4 result=module_disabled
+[stderr]
+{"ok":false,"error":{"code":"module_disabled","message":"剪贴板未启用","hint":"请用户在 Pane 设置 →「能力」中启用「剪贴板」","details":{"module":"clipboard"}}}
+
+$ pane secret run OPENAI_API_KEY -- python.exe
+exit=0 result=ok
+[run] env=OPENAI_API_KEY mask=OPENAI_API_KEY
+[targets] Secret:OPENAI_API_KEY
+
+$ pane secret run --from-clip c1 --as FOO -- python.exe
+exit=4 result=history_unavailable
+[stderr]
+{"ok":false,"error":{"code":"history_unavailable","message":"剪贴板历史尚未加载完成","hint":"稍后重试"}}
+
+## 用前确认与 secret test（PANE-109）
+
+确认界面是测试替身：命令前的「# 确认：」是它这次的回答，[confirm] 是它收到的请求，[waiting] 是发给入口的等待提示（入口写到标准错误）。
+secret test 用假网络（路径 /ok 回 200、/bad 401、/teapot 418、/fail 连不上），elapsed_ms 固定写成 12。取到的值写成 <value:名字>。
+
+$ pane capabilities
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"api":1,"enabled":true,"features":{"clipboard_read":{"available":false,"reason":"not_available"},"memo_read":{"available":false,"reason":"not_available"},"memo_write":{"available":false,"reason":"not_available"},"secrets":{"available":true},"secret_test":{"available":true},"confirm":{"available":true}},"commands":["guide","capabilities","version","secret_add","secret_list","secret_get","secret_run","secret_test","secret_remove"]}}
+
+$ pane guide
+exit=0 result=ok
+[stdout]
+# pane：Pane 的 Agent 接口（api 1）
+
+pane 让你读取用户在这台 Windows 电脑上的剪贴板历史（含截图）和备忘录，并使用用户放进 Pane 密钥库的 API Key。所有数据由正在运行的 Pane 提供；Pane 没运行时 pane 会在后台启动它，最多等 15 秒。
+
+## 基本规则
+
+- 输出是单行 JSON：成功 `{"ok":true,"result":{…}}`，失败 `{"ok":false,"error":{"code","message","hint"}}`。按 `error.code` 判断，按 `error.hint` 决定下一步。不要解析标准错误，那里只有给人看的等待提示。
+- 例外：`pane secret get` 的标准输出只有值本身；`pane secret run` 的输出属于子进程。这两条命令的错误写在标准错误，退出码非 0。
+- pane 从不提问。缺参数会直接报 `missing_argument`，补齐后重试即可。
+- 退出码：0 成功；2 用法错误；3 找不到；4 当前不允许；5 用户未允许；6 连不上 Pane；7 存储或网络错误；`secret run` 另有 125（pane 自己出错）、126、127，其余是子程序的退出码。
+- 不认识的字段和 kind 值忽略即可。
+- 先运行 `pane capabilities` 看哪些功能可用。`capability_disabled` 表示用户还没启用 Agent 接口，请告诉用户在 Pane 设置 →「能力」中启用，不要反复重试。
+
+## 敏感内容与密钥
+
+- Pane 会识别剪贴板里的 API Key、Token、私钥、带密码的连接串等。这类条目带 `"sensitive":true`，只给 `kind`（推断的类型）、`hint`（如 `sk-p…ab12`）、复制时间、来源应用和窗口标题，**任何命令都不会给出明文**；搜索也不会匹配它们的正文。
+- 用户让你保存刚复制的 key 时：用 `pane clip list --limit 10` 找到这条（看 kind、hint、来源和时间），然后 `pane secret add 名字 --from-clip <id>`，并根据对话填写 `--service`、`--description`、`--endpoint`、`--tag`。值只在 Pane 内部流转，你不会看到它。存入后这条默认从剪贴板历史删除。一条里有多个 key 时会报 `part_required`，按 `details.parts` 的 label 和 hint 选 `--part`。
+- 名字要能当环境变量名，建议写成 `OPENAI_API_KEY` 这种样子。
+- 使用密钥首选 `pane secret run 名字 -- 程序 参数…`：密钥作为同名环境变量注入子程序，子程序输出里出现的密钥会被换成 `[secret:名字]`。要换变量名写 `名字:变量名`（输出里仍换成 `[secret:名字]`）。可以一次写多个。程序按 PATH 查找，`.cmd`、`.bat` 经 cmd 运行；子程序继承当前终端的工作目录、环境变量和标准输入，退出码就是子程序的退出码。pane 自己出错时退出码是 125，错误写在标准错误。
+- 不想存、只用一次剪贴板里的 key：`pane secret run --from-clip <id> --as 变量名 -- 程序 …`，输出里换成 `[secret:变量名]`。这样用不经用户确认，key 不会存进密钥库，这条也不会从剪贴板历史删除。一条里有多个 key 时同样用 `--part` 选择；可以写多组，按顺序配对。遮罩挡不住子程序有意变形后的输出；需要更严的控制时，请用户把 key 存进密钥库并设为「用前确认」。
+- `pane secret get 名字` 只在必须把值放进命令替换时用，例如 `curl -H "Authorization: Bearer $(pane secret get OPENAI_API_KEY)" …`。标准输出只有值本身，不带换行。不要直接运行它把值打印出来，那会把密钥留在对话里。
+- 遮罩不是安全边界，只防止密钥意外出现在输出里：它只换掉值原样出现的地方（含网址编码和当前代码页的形式），子程序把值变形后输出（如倒序、Base64）是遮不住的；子程序输出值的开头后停顿超过 0.5 秒时，这一截会先原样写出，其余部分仍会遮住。不要让子程序以任何形式输出密钥。子程序的输出经 pane 转写、不再直接连着终端，彩色输出可能消失。
+- 某些密钥设为「用前确认」时，`get`、`run`、`test`、`remove` 和 `add --replace` 会先等用户在 Pane 中点允许：标准错误有一行等待提示，默认最多等 90 秒，可用 `--timeout 秒` 调整（5～600；`secret test` 固定等 90 秒，它的 `--timeout` 是请求超时）。一次 `run` 用到的这类密钥只确认一次。用户拒绝报 `confirm_denied`，关掉确认窗口报 `confirm_canceled`，超时报 `confirm_timeout`，退出码都是 5。`confirm_denied` 不要重复请求，向用户说明用途后由用户决定。
+- 想知道密钥还能不能用：`pane secret test 名字`。Pane 向对应服务发一个只读请求（如 OpenAI 兼容服务的 `/models`），不发送任何用户内容。`status` 为 `valid` 表示有效，为 `unknown` 表示服务返回了其他状态码、无法判断；服务拒绝报 `secret_rejected`（退出码 1），连不上报 `network_error`，认不出服务又没有 endpoint 时报 `test_unsupported`。网络请求默认 15 秒超时，可用 `--timeout 秒` 调整。
+- 从密码管理器复制的内容通常不会进入剪贴板历史；这类 key 请用户在 Pane 的密钥库里手动添加。
+
+## 剪贴板
+
+- 截图复制后就是一条图片条目。`pane clip read <id>` 读图片时返回一个临时 PNG 的路径（24 小时后删除）；要长期保留用 `--out 路径`。
+- 历史不限条数和时间，用 `--cursor` 翻页即可读完。
+
+## 备忘录
+
+- 可读取备忘录列表、按关键词或 `#标签` 搜索（支持标题拼音）并读取全文；`memo list` 按固定优先、修改时间从新到旧排列，支持 `--tag`、`--pinned` 与 `--cursor` 翻页。
+- 写入仅支持新建（`pane memo add`，第一行为标题）与末尾追加（`pane memo append`，与原文之间自动空一行），不能改写或删除已有内容；正文可通过 `--text` 或管道 `--stdin` 传入。开着同步时写入会随备忘录同步到其他设备，结果中带 `"sync":"on"` 或 `"off"`。若备忘录窗口正打开该条且有未保存修改，`append` 会报 `memo_busy`。
+- 正文中识别出的 API Key、Token 等敏感片段在 `memo read` 和 `memo search` 中会被替换为 `[sensitive:编号 kind hint]`，且搜索不会仅凭密钥内容命中。需要存入密钥库时，运行 `pane secret add 名字 --from-memo <id> [--part N]` 按引用存入；备忘录原文不会被修改。
+
+## 命令一览
+
+### pane secret add
+
+`pane secret add NAME (--from-clip ID | --from-memo ID) [--part N] [--type T] [--service S] [--description D] [--endpoint URL] [--tag T]… [--keep-clip|--remove-clip] [--replace] [--timeout S]`
+
+按引用将剪贴板或备忘录中的密钥存入密钥库，明文不经命令行传入或回显
+
+- `NAME`：密钥名称，须以字母或下划线开头，仅含字母、数字和下划线，最多 64 个字符
+- `--from-clip ID`：来源剪贴板条目 ID，存入后单密钥条目默认从剪贴板历史删除
+- `--from-memo ID`：来源备忘录 ID，不能与 --from-clip 同用；备忘录原文不变
+- `--part N`：条目含多个敏感片段时指定片段编号（从 1 开始），按 details.parts 选择
+- `--type T`：密钥类型，可选 api_key、token、webhook、connection_string 或 other，省略时自动推断
+- `--service S`：所属服务名称，例如 OpenAI、DeepSeek
+- `--description D`：密钥说明，不超过 200 个字符
+- `--endpoint URL`：服务地址，须以 http:// 或 https:// 开头
+- `--tag T`：附加标签，可重复指定多个
+- `--keep-clip`：存入后强制保留来源剪贴板条目，不能与 --remove-clip 同用
+- `--remove-clip`：存入后强制删除来源剪贴板条目，不能与 --keep-clip 同用
+- `--replace`：同名密钥已存在时覆盖其值，并仅更新本次传入的元数据
+- `--timeout S`：等待用户确认的最长秒数，5～600，默认 90；仅用到设为「用前确认」的密钥时生效
+- 示例：`pane secret add DEEPSEEK_API_KEY --from-clip 9a0e3c… --service DeepSeek --tag ai`
+
+### pane secret list
+
+`pane secret list [--query Q] [--tag T]… [--type T]`
+
+列出密钥库中的密钥元数据，按名称排序，不返回密钥值
+
+- `--query Q`：在名称、服务名、说明和标签中搜索，不区分大小写
+- `--tag T`：按标签筛选，可重复指定多个，须同时满足
+- `--type T`：按类型筛选，可选 api_key、token、webhook、connection_string 或 other
+- 示例：`pane secret list --tag ai`
+
+### pane secret get
+
+`pane secret get NAME [--timeout S]`
+
+读取指定密钥的值；默认仅输出值本身（不带换行），加 --json 返回 JSON
+
+- `NAME`：密钥名称，仅支持密钥库中已保存的密钥
+- `--timeout S`：等待用户确认的最长秒数，5～600，默认 90；仅用到设为「用前确认」的密钥时生效
+- 示例：`pane secret get OPENAI_API_KEY`
+
+### pane secret run
+
+`pane secret run [NAME|NAME:VAR]… [--from-clip ID [--part N] --as VAR]… [--timeout S] -- 程序 [参数…]`
+
+将密钥注入子程序环境变量并运行指定程序，自动遮罩输出中的密钥值
+
+- `NAME|NAME:VAR`：注入的密钥名称，写成 NAME:VAR 可指定不同的环境变量名，可重复指定多个
+- `--from-clip ID`：直接取用剪贴板条目的值而不存入密钥库，须与 --as 成组配对
+- `--part N`：跟在 --from-clip 后，条目含多个敏感片段时指定片段编号（从 1 开始）
+- `--as VAR`：为对应的 --from-clip 指定注入的环境变量名，须符合变量名格式
+- `--timeout S`：等待用户确认的最长秒数，5～600，默认 90；仅用到设为「用前确认」的密钥时生效
+- `-- 程序 [参数…]`：子程序及参数，位于 -- 之后，退出码原样透传
+- 示例：`pane secret run DEEPSEEK_API_KEY:OPENAI_API_KEY -- python app.py`
+
+### pane secret test
+
+`pane secret test NAME [--timeout S]`
+
+向对应服务发送最小只读请求，验证密钥是否有效
+
+- `NAME`：待验证的密钥名称
+- `--timeout S`：请求超时秒数，默认 15
+- 示例：`pane secret test OPENAI_API_KEY`
+
+### pane secret remove
+
+`pane secret remove NAME [--timeout S]`
+
+从密钥库中删除指定密钥及其加密数据
+
+- `NAME`：待删除的密钥名称
+- `--timeout S`：等待用户确认的最长秒数，5～600，默认 90；仅用到设为「用前确认」的密钥时生效
+- 示例：`pane secret remove OPENAI_API_KEY`
+
+### pane capabilities
+
+`pane capabilities`
+
+查询 Agent 能力启用状态、各功能可用性及当前可用命令列表
+
+- 示例：`pane capabilities`
+
+### pane --version
+
+`pane --version`
+
+查询正在运行的 Pane 版本、入口版本及契约版本
+
+- 示例：`pane --version`
+
+## 常见流程
+
+1. 用户说「把我刚复制的 DeepSeek key 存起来」：
+   `pane clip list --limit 5` → 找到 `sensitive:true`、kind 为 `sk` 的最新一条 →
+   `pane secret add DEEPSEEK_API_KEY --from-clip <id> --service DeepSeek --endpoint https://api.deepseek.com --tag ai`
+2. 用它跑脚本：`pane secret run DEEPSEEK_API_KEY:OPENAI_API_KEY -- python app.py`
+3. 用户说「看看我刚才的截图」：`pane clip list --type image --limit 1` → `pane clip read <id>` → 打开返回的 path。
+4. 用户说「把这次会议结论记到备忘录」：`pane memo add --stdin --tag 工作`（标题写在第一行）。
+
+# 确认：AllowOnce
+$ pane secret get CONFIRM_KEY
+exit=0 result=ok
+[confirm] command=secret get caller=claude.exe program=- secrets=CONFIRM_KEY deadline=+90s
+[waiting] confirm|等待用户在 Pane 中确认（最长 90 秒）
+[stdout]
+<value:CONFIRM_KEY>⏎（无换行）
+
+# 确认：AllowOnce
+$ pane secret get CONFIRM_KEY --json
+exit=0 result=ok
+[confirm] command=secret get caller=claude.exe program=- secrets=CONFIRM_KEY deadline=+90s
+[waiting] confirm|等待用户在 Pane 中确认（最长 90 秒）
+[stdout]
+{"ok":true,"result":{"name":"CONFIRM_KEY","value":"<value:CONFIRM_KEY>"}}
+
+# 确认：Deny
+$ pane secret get CONFIRM_KEY
+exit=5 result=confirm_denied
+[confirm] command=secret get caller=claude.exe program=- secrets=CONFIRM_KEY deadline=+90s
+[waiting] confirm|等待用户在 Pane 中确认（最长 90 秒）
+[stderr]
+{"ok":false,"error":{"code":"confirm_denied","message":"用户拒绝了此次使用","hint":"不要重复请求；向用户说明用途后由用户决定"}}
+
+# 确认：Canceled
+$ pane secret get CONFIRM_KEY --pretty
+exit=5 result=confirm_canceled
+[confirm] command=secret get caller=claude.exe program=- secrets=CONFIRM_KEY deadline=+90s
+[waiting] confirm|等待用户在 Pane 中确认（最长 90 秒）
+[stderr]
+{
+  "ok": false,
+  "error": {
+    "code": "confirm_canceled",
+    "message": "用户取消了确认",
+    "hint": "向用户说明用途后再试"
+  }
+}
+
+# 确认：TimedOut
+$ pane secret get CONFIRM_KEY --timeout 30
+exit=5 result=confirm_timeout
+[confirm] command=secret get caller=claude.exe program=- secrets=CONFIRM_KEY deadline=+30s
+[waiting] confirm|等待用户在 Pane 中确认（最长 30 秒）
+[stderr]
+{"ok":false,"error":{"code":"confirm_timeout","message":"等待确认超时","hint":"提醒用户留意 Pane 的确认窗口后再试"}}
+
+# 确认：AllowOnce
+$ pane secret run CONFIRM_KEY OTHER_CONFIRM:GH OK_KEY -- python.exe
+exit=0 result=ok
+[confirm] command=secret run caller=claude.exe program=python.exe secrets=CONFIRM_KEY,OTHER_CONFIRM deadline=+90s
+[waiting] confirm|等待用户在 Pane 中确认（最长 90 秒）
+[run] env=CONFIRM_KEY,GH,OK_KEY mask=CONFIRM_KEY,OTHER_CONFIRM,OK_KEY
+[targets] Secret:CONFIRM_KEY | Secret:OTHER_CONFIRM | Secret:OK_KEY
+
+# 确认：Deny
+$ pane secret run CONFIRM_KEY --from-clip c1 --as FOO -- python.exe
+exit=5 result=confirm_denied
+[confirm] command=secret run caller=claude.exe program=python.exe secrets=CONFIRM_KEY deadline=+90s
+[waiting] confirm|等待用户在 Pane 中确认（最长 90 秒）
+[stderr]
+{"ok":false,"error":{"code":"confirm_denied","message":"用户拒绝了此次使用","hint":"不要重复请求；向用户说明用途后由用户决定"}}
+
+# 确认：Deny
+$ pane secret remove OTHER_CONFIRM
+exit=5 result=confirm_denied
+[confirm] command=secret remove caller=claude.exe program=- secrets=OTHER_CONFIRM deadline=+90s
+[waiting] confirm|等待用户在 Pane 中确认（最长 90 秒）
+[stdout]
+{"ok":false,"error":{"code":"confirm_denied","message":"用户拒绝了此次使用","hint":"不要重复请求；向用户说明用途后由用户决定"}}
+
+# 确认：Canceled
+$ pane secret add CONFIRM_KEY --from-clip c1 --replace
+exit=5 result=confirm_canceled
+[confirm] command=secret add caller=claude.exe program=- secrets=CONFIRM_KEY deadline=+90s
+[waiting] confirm|等待用户在 Pane 中确认（最长 90 秒）
+[stdout]
+{"ok":false,"error":{"code":"confirm_canceled","message":"用户取消了确认","hint":"向用户说明用途后再试"}}
+
+# 确认：Deny
+$ pane secret test CONFIRM_KEY
+exit=5 result=confirm_denied
+[confirm] command=secret test caller=claude.exe program=- secrets=CONFIRM_KEY deadline=+90s
+[waiting] confirm|等待用户在 Pane 中确认（最长 90 秒）
+[stdout]
+{"ok":false,"error":{"code":"confirm_denied","message":"用户拒绝了此次使用","hint":"不要重复请求；向用户说明用途后由用户决定"}}
+
+$ pane secret test OK_KEY
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"name":"OK_KEY","status":"valid","http_status":200,"target":"GET https://api.example.com/ok/models","elapsed_ms":12}}
+
+$ pane secret test OK_KEY --pretty
+exit=0 result=ok
+[stdout]
+{
+  "ok": true,
+  "result": {
+    "name": "OK_KEY",
+    "status": "valid",
+    "http_status": 200,
+    "target": "GET https://api.example.com/ok/models",
+    "elapsed_ms": 12
+  }
+}
+
+$ pane secret test BAD_KEY
+exit=1 result=secret_rejected
+[stdout]
+{"ok":false,"error":{"code":"secret_rejected","message":"服务拒绝了这个密钥（HTTP 401）","hint":"密钥可能已失效，请用户在服务商后台核对","details":{"name":"BAD_KEY","http_status":401,"target":"GET https://api.example.com/bad/models"}}}
+
+$ pane secret test TEAPOT_KEY
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"name":"TEAPOT_KEY","status":"unknown","http_status":418,"target":"GET https://api.example.com/teapot/models","elapsed_ms":12}}
+
+$ pane secret test FAIL_KEY
+exit=7 result=network_error
+[stdout]
+{"ok":false,"error":{"code":"network_error","message":"无法连接 api.example.com：网络连接失败","hint":"检查网络和 Pane 的代理设置","details":{"name":"FAIL_KEY","host":"api.example.com","target":"GET https://api.example.com/fail/models"}}}
+
+$ pane secret test PLAIN_KEY
+exit=4 result=test_unsupported
+[stdout]
+{"ok":false,"error":{"code":"test_unsupported","message":"无法测试此类密钥","hint":"为密钥填写 endpoint 后重试，或请用户在 Pane 中检查","details":{"name":"PLAIN_KEY"}}}
+
+$ pane secret test NOPE_KEY
+exit=3 result=secret_not_found
+[stdout]
+{"ok":false,"error":{"code":"secret_not_found","message":"未找到名为 NOPE_KEY 的密钥","hint":"运行 pane secret list 查看已有密钥","details":{"name":"NOPE_KEY"}}}
+
+$ pane secret test
+exit=2 result=missing_argument
+[stdout]
+{"ok":false,"error":{"code":"missing_argument","message":"缺少参数：NAME","hint":"按 pane guide 中该命令的用法补齐参数","details":{"argument":"NAME"}}}
+
+$ pane secret test OK_KEY --timeout 3
+exit=2 result=invalid_argument
+[stdout]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --timeout 的值无效：须为 5～600 之间的整数","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--timeout"}}}
+
+$ pane secret test OK_KEY --foo
+exit=2 result=unknown_option
+[stdout]
+{"ok":false,"error":{"code":"unknown_option","message":"未知参数：--foo","hint":"运行 pane guide 查看该命令支持的参数","details":{"option":"--foo"}}}
+
+# 确认：AlwaysAllow
+$ pane secret get OTHER_CONFIRM --json
+exit=0 result=ok
+[confirm] command=secret get caller=claude.exe program=- secrets=OTHER_CONFIRM deadline=+90s
+[waiting] confirm|等待用户在 Pane 中确认（最长 90 秒）
+[stdout]
+{"ok":true,"result":{"name":"OTHER_CONFIRM","value":"<value:OTHER_CONFIRM>"}}
+
+$ pane secret list --query confirm
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"secrets":[{"name":"CONFIRM_KEY","id":"sec_fixture0001","type":"api_key","service":"OpenAI","description":null,"endpoint":null,"tags":[],"permission":"confirm","hint":"sk-p…XwaK","origin":"manual","created_at":"2026-12-17T10:32:05+08:00","modified_at":"2026-12-17T10:32:05+08:00","last_used_at":"2026-12-17T10:32:05+08:00"},{"name":"OTHER_CONFIRM","id":"sec_fixture0002","type":"api_key","service":null,"description":null,"endpoint":null,"tags":[],"permission":"direct","hint":"ghp_…NdaB","origin":"manual","created_at":"2026-12-17T10:32:05+08:00","modified_at":"2026-12-17T10:32:05+08:00","last_used_at":"2026-12-17T10:32:05+08:00"}]}}
+
+## 备忘录命令与 --from-memo（PANE-105）
+
+$ pane capabilities
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"api":1,"enabled":true,"features":{"clipboard_read":{"available":false,"reason":"not_available"},"memo_read":{"available":true},"memo_write":{"available":true},"secrets":{"available":true},"secret_test":{"available":false,"reason":"not_available"},"confirm":{"available":false,"reason":"not_available"}},"commands":["guide","capabilities","version","memo_list","memo_search","memo_read","memo_add","memo_append","secret_add","secret_list","secret_remove"]}}
+
+$ pane guide
+exit=0 result=ok
+[stdout]
+# pane：Pane 的 Agent 接口（api 1）
+
+pane 让你读取用户在这台 Windows 电脑上的剪贴板历史（含截图）和备忘录，并使用用户放进 Pane 密钥库的 API Key。所有数据由正在运行的 Pane 提供；Pane 没运行时 pane 会在后台启动它，最多等 15 秒。
+
+## 基本规则
+
+- 输出是单行 JSON：成功 `{"ok":true,"result":{…}}`，失败 `{"ok":false,"error":{"code","message","hint"}}`。按 `error.code` 判断，按 `error.hint` 决定下一步。不要解析标准错误，那里只有给人看的等待提示。
+- 例外：`pane secret get` 的标准输出只有值本身；`pane secret run` 的输出属于子进程。这两条命令的错误写在标准错误，退出码非 0。
+- pane 从不提问。缺参数会直接报 `missing_argument`，补齐后重试即可。
+- 退出码：0 成功；2 用法错误；3 找不到；4 当前不允许；5 用户未允许；6 连不上 Pane；7 存储或网络错误；`secret run` 另有 125（pane 自己出错）、126、127，其余是子程序的退出码。
+- 不认识的字段和 kind 值忽略即可。
+- 先运行 `pane capabilities` 看哪些功能可用。`capability_disabled` 表示用户还没启用 Agent 接口，请告诉用户在 Pane 设置 →「能力」中启用，不要反复重试。
+
+## 敏感内容与密钥
+
+- Pane 会识别剪贴板里的 API Key、Token、私钥、带密码的连接串等。这类条目带 `"sensitive":true`，只给 `kind`（推断的类型）、`hint`（如 `sk-p…ab12`）、复制时间、来源应用和窗口标题，**任何命令都不会给出明文**；搜索也不会匹配它们的正文。
+- 用户让你保存刚复制的 key 时：用 `pane clip list --limit 10` 找到这条（看 kind、hint、来源和时间），然后 `pane secret add 名字 --from-clip <id>`，并根据对话填写 `--service`、`--description`、`--endpoint`、`--tag`。值只在 Pane 内部流转，你不会看到它。存入后这条默认从剪贴板历史删除。一条里有多个 key 时会报 `part_required`，按 `details.parts` 的 label 和 hint 选 `--part`。
+- 名字要能当环境变量名，建议写成 `OPENAI_API_KEY` 这种样子。
+- 使用密钥首选 `pane secret run 名字 -- 程序 参数…`：密钥作为同名环境变量注入子程序，子程序输出里出现的密钥会被换成 `[secret:名字]`。要换变量名写 `名字:变量名`（输出里仍换成 `[secret:名字]`）。可以一次写多个。程序按 PATH 查找，`.cmd`、`.bat` 经 cmd 运行；子程序继承当前终端的工作目录、环境变量和标准输入，退出码就是子程序的退出码。pane 自己出错时退出码是 125，错误写在标准错误。
+- 不想存、只用一次剪贴板里的 key：`pane secret run --from-clip <id> --as 变量名 -- 程序 …`，输出里换成 `[secret:变量名]`。这样用不经用户确认，key 不会存进密钥库，这条也不会从剪贴板历史删除。一条里有多个 key 时同样用 `--part` 选择；可以写多组，按顺序配对。遮罩挡不住子程序有意变形后的输出；需要更严的控制时，请用户把 key 存进密钥库并设为「用前确认」。
+- `pane secret get 名字` 只在必须把值放进命令替换时用，例如 `curl -H "Authorization: Bearer $(pane secret get OPENAI_API_KEY)" …`。标准输出只有值本身，不带换行。不要直接运行它把值打印出来，那会把密钥留在对话里。
+- 遮罩不是安全边界，只防止密钥意外出现在输出里：它只换掉值原样出现的地方（含网址编码和当前代码页的形式），子程序把值变形后输出（如倒序、Base64）是遮不住的；子程序输出值的开头后停顿超过 0.5 秒时，这一截会先原样写出，其余部分仍会遮住。不要让子程序以任何形式输出密钥。子程序的输出经 pane 转写、不再直接连着终端，彩色输出可能消失。
+- 某些密钥设为「用前确认」时，`get`、`run`、`test`、`remove` 和 `add --replace` 会先等用户在 Pane 中点允许：标准错误有一行等待提示，默认最多等 90 秒，可用 `--timeout 秒` 调整（5～600；`secret test` 固定等 90 秒，它的 `--timeout` 是请求超时）。一次 `run` 用到的这类密钥只确认一次。用户拒绝报 `confirm_denied`，关掉确认窗口报 `confirm_canceled`，超时报 `confirm_timeout`，退出码都是 5。`confirm_denied` 不要重复请求，向用户说明用途后由用户决定。
+- 想知道密钥还能不能用：`pane secret test 名字`。Pane 向对应服务发一个只读请求（如 OpenAI 兼容服务的 `/models`），不发送任何用户内容。`status` 为 `valid` 表示有效，为 `unknown` 表示服务返回了其他状态码、无法判断；服务拒绝报 `secret_rejected`（退出码 1），连不上报 `network_error`，认不出服务又没有 endpoint 时报 `test_unsupported`。网络请求默认 15 秒超时，可用 `--timeout 秒` 调整。
+- 从密码管理器复制的内容通常不会进入剪贴板历史；这类 key 请用户在 Pane 的密钥库里手动添加。
+
+## 剪贴板
+
+- 截图复制后就是一条图片条目。`pane clip read <id>` 读图片时返回一个临时 PNG 的路径（24 小时后删除）；要长期保留用 `--out 路径`。
+- 历史不限条数和时间，用 `--cursor` 翻页即可读完。
+
+## 备忘录
+
+- 可读取备忘录列表、按关键词或 `#标签` 搜索（支持标题拼音）并读取全文；`memo list` 按固定优先、修改时间从新到旧排列，支持 `--tag`、`--pinned` 与 `--cursor` 翻页。
+- 写入仅支持新建（`pane memo add`，第一行为标题）与末尾追加（`pane memo append`，与原文之间自动空一行），不能改写或删除已有内容；正文可通过 `--text` 或管道 `--stdin` 传入。开着同步时写入会随备忘录同步到其他设备，结果中带 `"sync":"on"` 或 `"off"`。若备忘录窗口正打开该条且有未保存修改，`append` 会报 `memo_busy`。
+- 正文中识别出的 API Key、Token 等敏感片段在 `memo read` 和 `memo search` 中会被替换为 `[sensitive:编号 kind hint]`，且搜索不会仅凭密钥内容命中。需要存入密钥库时，运行 `pane secret add 名字 --from-memo <id> [--part N]` 按引用存入；备忘录原文不会被修改。
+
+## 命令一览
+
+### pane memo list
+
+`pane memo list [--tag T]… [--pinned] [--limit N] [--cursor C]`
+
+列出备忘录，固定条目在前，其余按修改时间从新到旧排列
+
+- `--tag T`：按标签筛选，可重复指定多个，须同时满足
+- `--pinned`：仅返回已固定的备忘录
+- `--limit N`：每页返回条数，默认 20，最大 200
+- `--cursor C`：翻页游标，传入上一页返回的 next_cursor
+- 示例：`pane memo list --tag 工作 --limit 10`
+
+### pane memo search
+
+`pane memo search <query> [--limit N]`
+
+搜索备忘录标题、正文、拼音和标签（敏感片段不参与匹配）
+
+- `<query>`：搜索词，不能为空
+- `--limit N`：最多返回条数，默认 20，最大 200
+- 示例：`pane memo search 周会 --limit 10`
+
+### pane memo read
+
+`pane memo read <id>`
+
+读取指定备忘录的完整正文，识别出的密钥片段自动替换为掩码并列出 parts
+
+- `<id>`：备忘录 ID，来自 memo list 或 memo search
+- 示例：`pane memo read mE3kQ9x2…`
+
+### pane memo add
+
+`pane memo add (--text T | --stdin) [--tag T]…`
+
+新建一条备忘录，第一行作为标题；启用同步后将同步至其他设备
+
+- `--text T`：备忘录正文，不能与 --stdin 同用
+- `--stdin`：从管道标准输入读取 UTF-8 正文（上限 1 MB），不能与 --text 同用
+- `--tag T`：附加标签，可重复指定多个
+- 示例：`pane memo add --text "周会结论" --tag 工作`
+
+### pane memo append
+
+`pane memo append <id> (--text T | --stdin)`
+
+在指定备忘录末尾追加内容，与原文之间自动空一行
+
+- `<id>`：备忘录 ID，来自 memo list 或 memo search
+- `--text T`：待追加的文字，不能与 --stdin 同用
+- `--stdin`：从管道标准输入读取待追加的 UTF-8 内容（上限 1 MB），不能与 --text 同用
+- 示例：`pane memo append mE3kQ9x2… --text "待办：确认下周排期"`
+
+### pane secret add
+
+`pane secret add NAME (--from-clip ID | --from-memo ID) [--part N] [--type T] [--service S] [--description D] [--endpoint URL] [--tag T]… [--keep-clip|--remove-clip] [--replace] [--timeout S]`
+
+按引用将剪贴板或备忘录中的密钥存入密钥库，明文不经命令行传入或回显
+
+- `NAME`：密钥名称，须以字母或下划线开头，仅含字母、数字和下划线，最多 64 个字符
+- `--from-clip ID`：来源剪贴板条目 ID，存入后单密钥条目默认从剪贴板历史删除
+- `--from-memo ID`：来源备忘录 ID，不能与 --from-clip 同用；备忘录原文不变
+- `--part N`：条目含多个敏感片段时指定片段编号（从 1 开始），按 details.parts 选择
+- `--type T`：密钥类型，可选 api_key、token、webhook、connection_string 或 other，省略时自动推断
+- `--service S`：所属服务名称，例如 OpenAI、DeepSeek
+- `--description D`：密钥说明，不超过 200 个字符
+- `--endpoint URL`：服务地址，须以 http:// 或 https:// 开头
+- `--tag T`：附加标签，可重复指定多个
+- `--keep-clip`：存入后强制保留来源剪贴板条目，不能与 --remove-clip 同用
+- `--remove-clip`：存入后强制删除来源剪贴板条目，不能与 --keep-clip 同用
+- `--replace`：同名密钥已存在时覆盖其值，并仅更新本次传入的元数据
+- `--timeout S`：等待用户确认的最长秒数，5～600，默认 90；仅用到设为「用前确认」的密钥时生效
+- 示例：`pane secret add DEEPSEEK_API_KEY --from-clip 9a0e3c… --service DeepSeek --tag ai`
+
+### pane secret list
+
+`pane secret list [--query Q] [--tag T]… [--type T]`
+
+列出密钥库中的密钥元数据，按名称排序，不返回密钥值
+
+- `--query Q`：在名称、服务名、说明和标签中搜索，不区分大小写
+- `--tag T`：按标签筛选，可重复指定多个，须同时满足
+- `--type T`：按类型筛选，可选 api_key、token、webhook、connection_string 或 other
+- 示例：`pane secret list --tag ai`
+
+### pane secret remove
+
+`pane secret remove NAME [--timeout S]`
+
+从密钥库中删除指定密钥及其加密数据
+
+- `NAME`：待删除的密钥名称
+- `--timeout S`：等待用户确认的最长秒数，5～600，默认 90；仅用到设为「用前确认」的密钥时生效
+- 示例：`pane secret remove OPENAI_API_KEY`
+
+### pane capabilities
+
+`pane capabilities`
+
+查询 Agent 能力启用状态、各功能可用性及当前可用命令列表
+
+- 示例：`pane capabilities`
+
+### pane --version
+
+`pane --version`
+
+查询正在运行的 Pane 版本、入口版本及契约版本
+
+- 示例：`pane --version`
+
+## 常见流程
+
+1. 用户说「把我刚复制的 DeepSeek key 存起来」：
+   `pane clip list --limit 5` → 找到 `sensitive:true`、kind 为 `sk` 的最新一条 →
+   `pane secret add DEEPSEEK_API_KEY --from-clip <id> --service DeepSeek --endpoint https://api.deepseek.com --tag ai`
+2. 用它跑脚本：`pane secret run DEEPSEEK_API_KEY:OPENAI_API_KEY -- python app.py`
+3. 用户说「看看我刚才的截图」：`pane clip list --type image --limit 1` → `pane clip read <id>` → 打开返回的 path。
+4. 用户说「把这次会议结论记到备忘录」：`pane memo add --stdin --tag 工作`（标题写在第一行）。
+
+$ pane memo list --limit 2
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"items":[{"id":"mPin00000000000000000A","title":"置顶清单","pinned":true,"tags":["生活"],"created_at":"2026-12-16T09:00:00+08:00","modified_at":"2026-12-16T09:30:00+08:00","from":null,"chars":12,"has_sensitive":false},{"id":"mMtg00000000000000000Q","title":"周会结论","pinned":false,"tags":["工作","待办"],"created_at":"2026-12-17T10:00:00+08:00","modified_at":"2026-12-17T10:20:00+08:00","from":"书房台式机","chars":17,"has_sensitive":false}],"next_cursor":"MHwyMDI2LTEyLTE3VDAyOjIwOjAwLjAwMDAwMDArMDA6MDB8bU10ZzAwMDAwMDAwMDAwMDAwMDAwUQ"}}
+
+$ pane memo list --limit 3 --cursor MHwyMDI2LTEyLTE3VDAyOjIwOjAwLjAwMDAwMDArMDA6MDB8bU10ZzAwMDAwMDAwMDAwMDAwMDAwUQ
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"items":[{"id":"mKey00000000000000000g","title":"接口凭据","pinned":false,"tags":["工作"],"created_at":"2026-12-17T10:10:00+08:00","modified_at":"2026-12-17T10:15:00+08:00","from":null,"chars":69,"has_sensitive":true},{"id":"mEnv00000000000000000w","title":"环境配置","pinned":false,"tags":["开发"],"created_at":"2026-12-17T10:05:00+08:00","modified_at":"2026-12-17T10:10:00+08:00","from":null,"chars":203,"has_sensitive":true}],"next_cursor":null}}
+
+$ pane memo list --pinned
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"items":[{"id":"mPin00000000000000000A","title":"置顶清单","pinned":true,"tags":["生活"],"created_at":"2026-12-16T09:00:00+08:00","modified_at":"2026-12-16T09:30:00+08:00","from":null,"chars":12,"has_sensitive":false}],"next_cursor":null}}
+
+$ pane memo list --tag 工作
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"items":[{"id":"mMtg00000000000000000Q","title":"周会结论","pinned":false,"tags":["工作","待办"],"created_at":"2026-12-17T10:00:00+08:00","modified_at":"2026-12-17T10:20:00+08:00","from":"书房台式机","chars":17,"has_sensitive":false},{"id":"mKey00000000000000000g","title":"接口凭据","pinned":false,"tags":["工作"],"created_at":"2026-12-17T10:10:00+08:00","modified_at":"2026-12-17T10:15:00+08:00","from":null,"chars":69,"has_sensitive":true}],"next_cursor":null}}
+
+$ pane memo search zhjl
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"items":[{"id":"mMtg00000000000000000Q","title":"周会结论","pinned":false,"tags":["工作","待办"],"created_at":"2026-12-17T10:00:00+08:00","modified_at":"2026-12-17T10:20:00+08:00","from":"书房台式机","chars":17,"has_sensitive":false,"snippet":"# 周会结论\n周五前完成备忘录接口"}]}}
+
+$ pane memo search #工作
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"items":[{"id":"mMtg00000000000000000Q","title":"周会结论","pinned":false,"tags":["工作","待办"],"created_at":"2026-12-17T10:00:00+08:00","modified_at":"2026-12-17T10:20:00+08:00","from":"书房台式机","chars":17,"has_sensitive":false,"snippet":"# 周会结论\n周五前完成备忘录接口"},{"id":"mKey00000000000000000g","title":"接口凭据","pinned":false,"tags":["工作"],"created_at":"2026-12-17T10:10:00+08:00","modified_at":"2026-12-17T10:15:00+08:00","from":null,"chars":69,"has_sensitive":true,"snippet":"接口凭据\n主服务 key：[sensitive:1 openai sk-p…QQDG]"}]}}
+
+$ pane memo search 主服务
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"items":[{"id":"mKey00000000000000000g","title":"接口凭据","pinned":false,"tags":["工作"],"created_at":"2026-12-17T10:10:00+08:00","modified_at":"2026-12-17T10:15:00+08:00","from":null,"chars":69,"has_sensitive":true,"snippet":"接口凭据\n主服务 key：[sensitive:1 openai sk-p…QQDG]"}]}}
+
+$ pane memo search sk-proj
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"items":[]}}
+
+$ pane memo read mMtg00000000000000000Q
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"id":"mMtg00000000000000000Q","title":"周会结论","pinned":false,"tags":["工作","待办"],"created_at":"2026-12-17T10:00:00+08:00","modified_at":"2026-12-17T10:20:00+08:00","from":"书房台式机","chars":17,"has_sensitive":false,"text":"# 周会结论\n周五前完成备忘录接口","parts":[]}}
+
+$ pane memo read mEnv00000000000000000w
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"id":"mEnv00000000000000000w","title":"环境配置","pinned":false,"tags":["开发"],"created_at":"2026-12-17T10:05:00+08:00","modified_at":"2026-12-17T10:10:00+08:00","from":null,"chars":203,"has_sensitive":true,"text":"环境配置\nOPENAI_API_KEY=[sensitive:1 openai sk-p…7vd4]\nGITHUB_TOKEN=[sensitive:2 github ghp_…d6ih]\nANTHROPIC_API_KEY=[sensitive:3 anthropic sk-a…1ZMv]\n","parts":[{"part":1,"kind":"openai","hint":"sk-p…7vd4","label":"OPENAI_API_KEY"},{"part":2,"kind":"github","hint":"ghp_…d6ih","label":"GITHUB_TOKEN"},{"part":3,"kind":"anthropic","hint":"sk-a…1ZMv","label":"ANTHROPIC_API_KEY"}]}}
+
+$ pane memo add --text 待办事项
+整理发布说明 --tag 工作
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"id":"memoFixture00000000001","title":"待办事项","pinned":false,"tags":["工作"],"created_at":"2026-12-17T10:35:00+08:00","modified_at":"2026-12-17T10:35:00+08:00","from":null,"chars":11,"has_sensitive":false,"sync":"on"}}
+
+$ pane memo add --stdin
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"id":"memoFixture00000000002","title":"标准输入备忘","pinned":false,"tags":[],"created_at":"2026-12-17T10:35:00+08:00","modified_at":"2026-12-17T10:35:00+08:00","from":null,"chars":14,"has_sensitive":false,"sync":"off"}}
+
+$ pane memo append mMtg00000000000000000Q --text 补充：已通过单元测试
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"id":"mMtg00000000000000000Q","title":"周会结论","pinned":false,"tags":["工作","待办"],"created_at":"2026-12-17T10:00:00+08:00","modified_at":"2026-12-17T10:35:00+08:00","from":"书房台式机","chars":29,"has_sensitive":false,"sync":"on"}}
+
+$ pane memo read mMtg00000000000000000Q
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"id":"mMtg00000000000000000Q","title":"周会结论","pinned":false,"tags":["工作","待办"],"created_at":"2026-12-17T10:00:00+08:00","modified_at":"2026-12-17T10:35:00+08:00","from":"书房台式机","chars":29,"has_sensitive":false,"text":"# 周会结论\n周五前完成备忘录接口\n\n补充：已通过单元测试","parts":[]}}
+
+$ pane secret add MEMO_OPENAI_KEY --from-memo mKey00000000000000000g --service OpenAI --tag ai
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"name":"MEMO_OPENAI_KEY","id":"sec_memo0001","type":"api_key","hint":"sk-p…QQDG","clip_removed":false}}
+
+$ pane secret add MEMO_MULTI_KEY --from-memo mEnv00000000000000000w
+exit=2 result=part_required
+[stdout]
+{"ok":false,"error":{"code":"part_required","message":"该条目含 3 个敏感片段，必须指定 --part","hint":"按 details.parts 中的 kind、label 和 hint 选择片段","details":{"count":3,"parts":[{"part":1,"kind":"openai","hint":"sk-p…7vd4","label":"OPENAI_API_KEY"},{"part":2,"kind":"github","hint":"ghp_…d6ih","label":"GITHUB_TOKEN"},{"part":3,"kind":"anthropic","hint":"sk-a…1ZMv","label":"ANTHROPIC_API_KEY"}]}}}
+
+$ pane secret add MEMO_MULTI_KEY --from-memo mEnv00000000000000000w --part 9
+exit=3 result=part_not_found
+[stdout]
+{"ok":false,"error":{"code":"part_not_found","message":"片段 9 不存在","hint":"按 details.parts 中的编号重新指定","details":{"part":9,"parts":[{"part":1,"kind":"openai","hint":"sk-p…7vd4","label":"OPENAI_API_KEY"},{"part":2,"kind":"github","hint":"ghp_…d6ih","label":"GITHUB_TOKEN"},{"part":3,"kind":"anthropic","hint":"sk-a…1ZMv","label":"ANTHROPIC_API_KEY"}]}}}
+
+$ pane secret add MEMO_MULTI_KEY --from-memo mEnv00000000000000000w --part 2
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"name":"MEMO_MULTI_KEY","id":"sec_memo0002","type":"token","hint":"ghp_…d6ih","clip_removed":false}}
+
+$ pane secret add MEMO_MISSING --from-memo missing-memo-id
+exit=3 result=memo_not_found
+[stdout]
+{"ok":false,"error":{"code":"memo_not_found","message":"未找到备忘录 missing-memo-id","hint":"运行 pane memo list 或 pane memo search 获取备忘录 id","details":{"id":"missing-memo-id"}}}
+
+$ pane secret add MEMO_CONFLICT --from-memo mKey00000000000000000g --keep-clip
+exit=2 result=conflicting_arguments
+[stdout]
+{"ok":false,"error":{"code":"conflicting_arguments","message":"参数 --from-memo 与 --keep-clip 不能同时使用","hint":"只保留其中一个","details":{"arguments":["--from-memo","--keep-clip"]}}}
+
+$ pane memo append mMtg00000000000000000Q --text 编辑冲突
+exit=4 result=memo_busy
+[stdout]
+{"ok":false,"error":{"code":"memo_busy","message":"该备忘录正在编辑","hint":"稍后重试，或用 pane memo add 新建一条","details":{"id":"mMtg00000000000000000Q"}}}
+
+$ pane memo read missing-memo-id
+exit=3 result=memo_not_found
+[stdout]
+{"ok":false,"error":{"code":"memo_not_found","message":"未找到备忘录 missing-memo-id","hint":"运行 pane memo list 或 pane memo search 获取备忘录 id","details":{"id":"missing-memo-id"}}}
+
+$ pane memo append missing-memo-id --text 不存在
+exit=3 result=memo_not_found
+[stdout]
+{"ok":false,"error":{"code":"memo_not_found","message":"未找到备忘录 missing-memo-id","hint":"运行 pane memo list 或 pane memo search 获取备忘录 id","details":{"id":"missing-memo-id"}}}
+
+$ pane memo add
+exit=2 result=missing_argument
+[stdout]
+{"ok":false,"error":{"code":"missing_argument","message":"缺少参数：--text","hint":"按 pane guide 中该命令的用法补齐参数","details":{"argument":"--text"}}}
+
+$ pane memo add --text 冲突 --stdin
+exit=2 result=conflicting_arguments
+[stdout]
+{"ok":false,"error":{"code":"conflicting_arguments","message":"参数 --text 与 --stdin 不能同时使用","hint":"只保留其中一个","details":{"a":"--text","b":"--stdin"}}}
+
+$ pane memo add --stdin
+exit=2 result=stdin_unavailable
+[stdout]
+{"ok":false,"error":{"code":"stdin_unavailable","message":"未从标准输入读到内容","hint":"通过管道传入内容，或改用 --text"}}
+
+$ pane memo add --text    
+exit=2 result=invalid_argument
+[stdout]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --text 的值无效：不能为空","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--text"}}}
+
+$ pane memo add --text 标签超长 --tag 标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标标
+exit=2 result=invalid_argument
+[stdout]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --tag 的值无效：须为 1 至 30 个字符","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--tag"}}}
+
+$ pane memo list --limit 0
+exit=2 result=invalid_argument
+[stdout]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --limit 的值无效：须为 1 至 200 的整数","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--limit"}}}
+
+$ pane memo list --cursor bad-cursor
+exit=2 result=invalid_argument
+[stdout]
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 --cursor 的值无效：游标格式无效","hint":"按 pane guide 中的格式重新填写","details":{"argument":"--cursor"}}}
+
+$ pane memo search
+exit=2 result=missing_argument
+[stdout]
+{"ok":false,"error":{"code":"missing_argument","message":"缺少参数：query","hint":"按 pane guide 中该命令的用法补齐参数","details":{"argument":"query"}}}
+
+$ pane memo add --stdin (1000001 chars)
+exit=4 result=memo_too_long
+[stdout]
+{"ok":false,"error":{"code":"memo_too_long","message":"备忘录超出长度上限","hint":"拆成多条，或精简内容"}}
+
+$ pane memo add --text 写入失败测试
+exit=7 result=storage_failed
+[stdout]
+{"ok":false,"error":{"code":"storage_failed","message":"保存失败：磁盘只读","hint":"稍后重试；仍失败请用户查看 Pane 的数据目录是否可写"}}
+
+## 备忘录：能力停用与未就绪
+
+$ pane capabilities
+exit=0 result=ok
+[stdout]
+{"ok":true,"result":{"api":1,"enabled":true,"features":{"clipboard_read":{"available":false,"reason":"not_available"},"memo_read":{"available":false,"reason":"module_disabled"},"memo_write":{"available":false,"reason":"module_disabled"},"secrets":{"available":true},"secret_test":{"available":false,"reason":"not_available"},"confirm":{"available":false,"reason":"not_available"}},"commands":["guide","capabilities","version","secret_add","secret_list","secret_remove"]}}
+
+$ pane memo list
+exit=4 result=module_disabled
+[stdout]
+{"ok":false,"error":{"code":"module_disabled","message":"备忘录未启用","hint":"请用户在 Pane 设置 →「能力」中启用「备忘录」","details":{"module":"memo"}}}
+
+$ pane secret add DISABLED_KEY --from-memo mKey00000000000000000g
+exit=4 result=module_disabled
+[stdout]
+{"ok":false,"error":{"code":"module_disabled","message":"备忘录未启用","hint":"请用户在 Pane 设置 →「能力」中启用「备忘录」","details":{"module":"memo"}}}
+
+$ pane memo list
+exit=7 result=storage_failed
+[stdout]
+{"ok":false,"error":{"code":"storage_failed","message":"保存失败：备忘录尚未加载完成","hint":"稍后重试；仍失败请用户查看 Pane 的数据目录是否可写"}}
+
+$ pane secret add UNREADY_KEY --from-memo mKey00000000000000000g
+exit=7 result=storage_failed
+[stdout]
+{"ok":false,"error":{"code":"storage_failed","message":"保存失败：备忘录尚未加载完成","hint":"稍后重试；仍失败请用户查看 Pane 的数据目录是否可写"}}
+
+## 错误码（Pane 一侧，简体）
+
+missing_command exit=2
+{"ok":false,"error":{"code":"missing_command","message":"缺少命令","hint":"运行 pane guide 查看全部命令"}}
+unknown_command exit=2
+{"ok":false,"error":{"code":"unknown_command","message":"未知命令：{a}","hint":"运行 pane guide 查看全部命令"}}
+missing_argument exit=2
+{"ok":false,"error":{"code":"missing_argument","message":"缺少参数：{a}","hint":"按 pane guide 中该命令的用法补齐参数"}}
+unknown_option exit=2
+{"ok":false,"error":{"code":"unknown_option","message":"未知参数：{a}","hint":"运行 pane guide 查看该命令支持的参数"}}
+invalid_argument exit=2
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 {a} 的值无效：{b}","hint":"按 pane guide 中的格式重新填写"}}
+conflicting_arguments exit=2
+{"ok":false,"error":{"code":"conflicting_arguments","message":"参数 {a} 与 {b} 不能同时使用","hint":"只保留其中一个"}}
+stdin_unavailable exit=2
+{"ok":false,"error":{"code":"stdin_unavailable","message":"未从标准输入读到内容","hint":"通过管道传入内容，或改用 --text"}}
+command_missing exit=2
+{"ok":false,"error":{"code":"command_missing","message":"缺少要运行的程序","hint":"在 -- 之后写要运行的程序和参数"}}
+part_required exit=2
+{"ok":false,"error":{"code":"part_required","message":"该条目含 {a} 个敏感片段，必须指定 --part","hint":"按 details.parts 中的 kind、label 和 hint 选择片段"}}
+clip_not_found exit=3
+{"ok":false,"error":{"code":"clip_not_found","message":"未找到剪贴板条目 {a}","hint":"运行 pane clip list 或 pane clip search 获取条目 id"}}
+memo_not_found exit=3
+{"ok":false,"error":{"code":"memo_not_found","message":"未找到备忘录 {a}","hint":"运行 pane memo list 或 pane memo search 获取备忘录 id"}}
+secret_not_found exit=3
+{"ok":false,"error":{"code":"secret_not_found","message":"未找到名为 {a} 的密钥","hint":"运行 pane secret list 查看已有密钥"}}
+part_not_found exit=3
+{"ok":false,"error":{"code":"part_not_found","message":"片段 {a} 不存在","hint":"按 details.parts 中的编号重新指定"}}
+capability_disabled exit=4
+{"ok":false,"error":{"code":"capability_disabled","message":"Agent 接口未启用","hint":"请用户在 Pane 设置 →「能力」中启用「Agent 接口」"}}
+module_disabled exit=4
+{"ok":false,"error":{"code":"module_disabled","message":"{a}未启用","hint":"请用户在 Pane 设置 →「能力」中启用「{a}」"}}
+not_available exit=4
+{"ok":false,"error":{"code":"not_available","message":"当前版本暂不支持此命令","hint":"运行 pane capabilities 查看可用的功能"}}
+history_unavailable exit=4
+{"ok":false,"error":{"code":"history_unavailable","message":"剪贴板历史尚未加载完成","hint":"稍后重试"}}
+clip_not_text exit=4
+{"ok":false,"error":{"code":"clip_not_text","message":"该条目不是文字，无法作为密钥","hint":"选择文字类条目"}}
+image_not_local exit=4
+{"ok":false,"error":{"code":"image_not_local","message":"原图不在本机","hint":"加 --fetch 从 Pane 云下载原图，或加 --thumbnail 读取缩略图"}}
+out_exists exit=4
+{"ok":false,"error":{"code":"out_exists","message":"目标文件已存在","hint":"换一个路径，或加 --overwrite"}}
+secret_exists exit=4
+{"ok":false,"error":{"code":"secret_exists","message":"已有名为 {a} 的密钥","hint":"换一个名字，或加 --replace 覆盖"}}
+value_too_short exit=4
+{"ok":false,"error":{"code":"value_too_short","message":"值少于 8 个字符，无法作为密钥","hint":"确认选中了完整的 API Key"}}
+value_too_long exit=4
+{"ok":false,"error":{"code":"value_too_long","message":"值超过 16384 个字符，无法作为密钥","hint":"确认选中的是单个凭据"}}
+permission_unsupported exit=4
+{"ok":false,"error":{"code":"permission_unsupported","message":"该密钥需要用前确认，当前版本暂不支持","hint":"请用户在 Pane 中把它改为「直接用」"}}
+memo_busy exit=4
+{"ok":false,"error":{"code":"memo_busy","message":"该备忘录正在编辑","hint":"稍后重试，或用 pane memo add 新建一条"}}
+memo_too_long exit=4
+{"ok":false,"error":{"code":"memo_too_long","message":"备忘录超出长度上限","hint":"拆成多条，或精简内容"}}
+response_too_large exit=4
+{"ok":false,"error":{"code":"response_too_large","message":"结果超过 16 MB，无法返回","hint":"减小 --limit 或 --max-chars 后重试"}}
+test_unsupported exit=4
+{"ok":false,"error":{"code":"test_unsupported","message":"无法测试此类密钥","hint":"为密钥填写 endpoint 后重试，或请用户在 Pane 中检查"}}
+confirm_denied exit=5
+{"ok":false,"error":{"code":"confirm_denied","message":"用户拒绝了此次使用","hint":"不要重复请求；向用户说明用途后由用户决定"}}
+confirm_canceled exit=5
+{"ok":false,"error":{"code":"confirm_canceled","message":"用户取消了确认","hint":"向用户说明用途后再试"}}
+confirm_timeout exit=5
+{"ok":false,"error":{"code":"confirm_timeout","message":"等待确认超时","hint":"提醒用户留意 Pane 的确认窗口后再试"}}
+version_mismatch exit=6
+{"ok":false,"error":{"code":"version_mismatch","message":"pane 命令与正在运行的 Pane 版本不一致","hint":"请用户重启 Pane"}}
+secret_unreadable exit=7
+{"ok":false,"error":{"code":"secret_unreadable","message":"无法读取该密钥","hint":"请用户在 Pane 中重新录入这个密钥"}}
+storage_failed exit=7
+{"ok":false,"error":{"code":"storage_failed","message":"保存失败：{a}","hint":"稍后重试；仍失败请用户查看 Pane 的数据目录是否可写"}}
+fetch_failed exit=7
+{"ok":false,"error":{"code":"fetch_failed","message":"原图下载失败：{a}","hint":"改用 --thumbnail，或稍后重试"}}
+network_error exit=7
+{"ok":false,"error":{"code":"network_error","message":"无法连接 {a}：{b}","hint":"检查网络和 Pane 的代理设置"}}
+internal_error exit=7
+{"ok":false,"error":{"code":"internal_error","message":"Pane 内部错误（{a}）","hint":"稍后重试；仍失败请用户反馈"}}
+secret_rejected exit=1
+{"ok":false,"error":{"code":"secret_rejected","message":"服务拒绝了这个密钥（HTTP {a}）","hint":"密钥可能已失效，请用户在服务商后台核对"}}
+
+## 错误码（入口一侧，简体）
+
+pane_start_failed exit=6
+{"ok":false,"error":{"code":"pane_start_failed","message":"无法启动 Pane","hint":"请用户确认 Pane 已安装且能正常打开"}}
+pane_start_timeout exit=6
+{"ok":false,"error":{"code":"pane_start_timeout","message":"Pane 启动超时","hint":"稍后重试；仍失败请用户手动打开 Pane，或设置环境变量 PANE_AGENT_START_TIMEOUT 放宽等待"}}
+pane_unreachable exit=6
+{"ok":false,"error":{"code":"pane_unreachable","message":"无法连接 Pane","hint":"稍后重试；仍失败请用户重启 Pane"}}
+pane_elevated exit=6
+{"ok":false,"error":{"code":"pane_elevated","message":"Pane 与命令行的管理员权限不一致，无法连接","hint":"请用户以相同权限运行 Pane 和终端（通常都用普通权限）"}}
+pane_no_response exit=6
+{"ok":false,"error":{"code":"pane_no_response","message":"Pane 未在 {a} 秒内返回结果","hint":"稍后重试；仍失败请用户重启 Pane"}}
+stdin_unavailable exit=2
+{"ok":false,"error":{"code":"stdin_unavailable","message":"未从标准输入读到内容","hint":"通过管道传入内容，或改用 --text"}}
+invalid_argument exit=2
+{"ok":false,"error":{"code":"invalid_argument","message":"参数 {a} 的值无效：{b}","hint":"按 pane guide 中的格式重新填写"}}
+interrupted exit=130
+{"ok":false,"error":{"code":"interrupted","message":"已中断"}}
+internal_error exit=7
+{"ok":false,"error":{"code":"internal_error","message":"Pane 内部错误（{a}）","hint":"稍后重试；仍失败请用户反馈"}}
+command_not_executable exit=126
+{"ok":false,"error":{"code":"command_not_executable","message":"无法运行程序：{a}","hint":"确认程序存在且可以执行"}}
+command_not_found exit=127
+{"ok":false,"error":{"code":"command_not_found","message":"找不到程序：{a}","hint":"写完整路径，或确认程序在 PATH 中"}}
+
+## 繁体
+
+$ pane guide
+exit=0 result=ok
+[stdout]
+# pane：Pane 的 Agent 介面（api 1）
+
+pane 讓你讀取使用者在這臺 Windows 電腦上的剪貼簿歷史（含截圖）和備忘錄，並使用使用者放進 Pane 金鑰庫的 API Key。所有資料由正在執行的 Pane 提供；Pane 沒執行時 pane 會在背景啟動它，最多等 15 秒。
+
+## 基本規則
+
+- 輸出是單行 JSON：成功 `{"ok":true,"result":{…}}`，失敗 `{"ok":false,"error":{"code","message","hint"}}`。按 `error.code` 判斷，按 `error.hint` 決定下一步。不要解析標準錯誤，那裡只有給人看的等待提示。
+- 例外：`pane secret get` 的標準輸出只有值本身；`pane secret run` 的輸出屬於子程式。這兩條命令的錯誤寫在標準錯誤，結束碼非 0。
+- pane 從不提問。缺參數會直接報 `missing_argument`，補齊後重試即可。
+- 結束碼：0 成功；2 用法錯誤；3 找不到；4 目前不允許；5 使用者未允許；6 連不上 Pane；7 儲存或網路錯誤；`secret run` 另有 125（pane 自己出錯）、126、127，其餘是子程式的結束碼。
+- 不認識的欄位和 kind 值忽略即可。
+- 先執行 `pane capabilities` 看哪些功能可用。`capability_disabled` 表示使用者還沒啟用 Agent 介面，請告訴使用者在 Pane 設定 →「能力」中啟用，不要反覆重試。
+
+## 敏感內容與金鑰
+
+- Pane 會辨識剪貼簿裡的 API Key、Token、私鑰、帶密碼的連線串等。這類條目帶 `"sensitive":true`，只給 `kind`（推斷的類型）、`hint`（如 `sk-p…ab12`）、複製時間、來源應用和視窗標題，**任何命令都不會給出明文**；搜尋也不會匹配它們的正文。
+- 使用者讓你儲存剛複製的 key 時：用 `pane clip list --limit 10` 找到這條（看 kind、hint、來源和時間），然後 `pane secret add 名字 --from-clip <id>`，並根據對話填寫 `--service`、`--description`、`--endpoint`、`--tag`。值只在 Pane 內部流轉，你不會看到它。存入後這條預設從剪貼簿歷史刪除。一條裡有多個 key 時會報 `part_required`，按 `details.parts` 的 label 和 hint 選 `--part`。
+- 名字要能當環境變數名，建議寫成 `OPENAI_API_KEY` 這種樣子。
+- 使用金鑰首選 `pane secret run 名字 -- 程式 參數…`：金鑰作為同名環境變數注入子程式，子程式輸出裡出現的金鑰會被換成 `[secret:名字]`。要換變數名寫 `名字:變數名`（輸出裡仍換成 `[secret:名字]`）。可以一次寫多個。程式按 PATH 尋找，`.cmd`、`.bat` 經 cmd 執行；子程式繼承目前終端機的工作目錄、環境變數和標準輸入，結束碼就是子程式的結束碼。pane 自己出錯時結束碼是 125，錯誤寫在標準錯誤。
+- 不想存、只用一次剪貼簿裡的 key：`pane secret run --from-clip <id> --as 變數名 -- 程式 …`，輸出裡換成 `[secret:變數名]`。這樣用不經使用者確認，key 不會存進金鑰庫，這條也不會從剪貼簿歷史刪除。一條裡有多個 key 時同樣用 `--part` 選擇；可以寫多組，按順序配對。遮罩擋不住子程式有意變形後的輸出；需要更嚴的控制時，請使用者把 key 存進金鑰庫並設為「用前確認」。
+- `pane secret get 名字` 只在必須把值放進命令替換時用，例如 `curl -H "Authorization: Bearer $(pane secret get OPENAI_API_KEY)" …`。標準輸出只有值本身，不帶換行。不要直接執行它把值印出來，那會把金鑰留在對話裡。
+- 遮罩不是安全邊界，只防止金鑰意外出現在輸出裡：它只換掉值原樣出現的地方（含網址編碼和目前代碼頁的形式），子程式把值變形後輸出（如倒序、Base64）是遮不住的；子程式輸出值的開頭後停頓超過 0.5 秒時，這一截會先原樣寫出，其餘部分仍會遮住。不要讓子程式以任何形式輸出金鑰。子程式的輸出經 pane 轉寫、不再直接連著終端機，彩色輸出可能消失。
+- 某些金鑰設為「用前確認」時，`get`、`run`、`test`、`remove` 和 `add --replace` 會先等使用者在 Pane 中點允許：標準錯誤有一行等待提示，預設最多等 90 秒，可用 `--timeout 秒` 調整（5～600；`secret test` 固定等 90 秒，它的 `--timeout` 是請求逾時）。一次 `run` 用到的這類金鑰只確認一次。使用者拒絕報 `confirm_denied`，關掉確認視窗報 `confirm_canceled`，逾時報 `confirm_timeout`，結束碼都是 5。`confirm_denied` 不要重複請求，向使用者說明用途後由使用者決定。
+- 想知道金鑰還能不能用：`pane secret test 名字`。Pane 向對應服務發一個唯讀請求（如 OpenAI 相容服務的 `/models`），不傳送任何使用者內容。`status` 為 `valid` 表示有效，為 `unknown` 表示服務傳回了其他狀態碼、無法判斷；服務拒絕報 `secret_rejected`（結束碼 1），連不上報 `network_error`，認不出服務又沒有 endpoint 時報 `test_unsupported`。網路請求預設 15 秒逾時，可用 `--timeout 秒` 調整。
+- 從密碼管理器複製的內容通常不會進入剪貼簿歷史；這類 key 請使用者在 Pane 的金鑰庫裡手動新增。
+
+## 剪貼簿
+
+- 截圖複製後就是一條圖片條目。`pane clip read <id>` 讀圖片時返回一個臨時 PNG 的路徑（24 小時後刪除）；要長期保留用 `--out 路徑`。
+- 歷史不限條數和時間，用 `--cursor` 翻頁即可讀完。
+
+## 備忘錄
+
+- 可讀取備忘錄清單、按關鍵字或 `#標籤` 搜尋（支援標題拼音）並讀取全文；`memo list` 按固定優先、修改時間由新到舊排列，支援 `--tag`、`--pinned` 與 `--cursor` 翻頁。
+- 寫入僅支援新建（`pane memo add`，第一行為標題）與末尾追加（`pane memo append`，與原文之間自動空一行），不能改寫或刪除已有內容；正文可透過 `--text` 或管道 `--stdin` 傳入。開啟同步時寫入會隨備忘錄同步到其他裝置，結果中帶 `"sync":"on"` 或 `"off"`。若備忘錄視窗正開啟該條且有未儲存修改，`append` 會報 `memo_busy`。
+- 正文中辨識出的 API Key、Token 等敏感片段在 `memo read` 和 `memo search` 中會被替換為 `[sensitive:編號 kind hint]`，且搜尋不會僅憑金鑰內容命中。需要存入金鑰庫時，執行 `pane secret add 名字 --from-memo <id> [--part N]` 按引用存入；備忘錄原文不會被修改。
+
+## 命令一覽
+
+### pane capabilities
+
+`pane capabilities`
+
+查詢 Agent 能力啟用狀態、各功能可用性及目前可用命令清單
+
+- 範例：`pane capabilities`
+
+### pane --version
+
+`pane --version`
+
+查詢正在執行的 Pane 版本、入口版本及契約版本
+
+- 範例：`pane --version`
+
+## 常見流程
+
+1. 使用者說「把我剛複製的 DeepSeek key 存起來」：
+   `pane clip list --limit 5` → 找到 `sensitive:true`、kind 為 `sk` 的最新一條 →
+   `pane secret add DEEPSEEK_API_KEY --from-clip <id> --service DeepSeek --endpoint https://api.deepseek.com --tag ai`
+2. 用它跑腳本：`pane secret run DEEPSEEK_API_KEY:OPENAI_API_KEY -- python app.py`
+3. 使用者說「看看我剛才的截圖」：`pane clip list --type image --limit 1` → `pane clip read <id>` → 開啟返回的 path。
+4. 使用者說「把這次會議結論記到備忘錄」：`pane memo add --stdin --tag 工作`（標題寫在第一行）。
+
+{"ok":false,"error":{"code":"missing_command","message":"缺少命令","hint":"執行 pane guide 檢視全部命令"}}
+{"ok":false,"error":{"code":"unknown_command","message":"未知命令：{a}","hint":"執行 pane guide 檢視全部命令"}}
+{"ok":false,"error":{"code":"missing_argument","message":"缺少參數：{a}","hint":"按 pane guide 中該命令的用法補齊參數"}}
+{"ok":false,"error":{"code":"unknown_option","message":"未知參數：{a}","hint":"執行 pane guide 檢視該命令支援的參數"}}
+{"ok":false,"error":{"code":"invalid_argument","message":"參數 {a} 的值無效：{b}","hint":"按 pane guide 中的格式重新填寫"}}
+{"ok":false,"error":{"code":"conflicting_arguments","message":"參數 {a} 與 {b} 不能同時使用","hint":"只保留其中一個"}}
+{"ok":false,"error":{"code":"stdin_unavailable","message":"未從標準輸入讀到內容","hint":"透過管道傳入內容，或改用 --text"}}
+{"ok":false,"error":{"code":"command_missing","message":"缺少要執行的程式","hint":"在 -- 之後寫要執行的程式和參數"}}
+{"ok":false,"error":{"code":"part_required","message":"該條目含 {a} 個敏感片段，必須指定 --part","hint":"按 details.parts 中的 kind、label 和 hint 選擇片段"}}
+{"ok":false,"error":{"code":"clip_not_found","message":"未找到剪貼簿條目 {a}","hint":"執行 pane clip list 或 pane clip search 獲取條目 id"}}
+{"ok":false,"error":{"code":"memo_not_found","message":"未找到備忘錄 {a}","hint":"執行 pane memo list 或 pane memo search 獲取備忘錄 id"}}
+{"ok":false,"error":{"code":"secret_not_found","message":"未找到名為 {a} 的金鑰","hint":"執行 pane secret list 檢視已有金鑰"}}
+{"ok":false,"error":{"code":"part_not_found","message":"片段 {a} 不存在","hint":"按 details.parts 中的編號重新指定"}}
+{"ok":false,"error":{"code":"capability_disabled","message":"Agent 介面未啟用","hint":"請使用者在 Pane 設定 →「能力」中啟用「Agent 介面」"}}
+{"ok":false,"error":{"code":"module_disabled","message":"{a}未啟用","hint":"請使用者在 Pane 設定 →「能力」中啟用「{a}」"}}
+{"ok":false,"error":{"code":"not_available","message":"目前版本暫不支援此命令","hint":"執行 pane capabilities 檢視可用的功能"}}
+{"ok":false,"error":{"code":"history_unavailable","message":"剪貼簿歷史尚未載入完成","hint":"稍後重試"}}
+{"ok":false,"error":{"code":"clip_not_text","message":"該條目不是文字，無法作為金鑰","hint":"選擇文字類條目"}}
+{"ok":false,"error":{"code":"image_not_local","message":"原圖不在本機","hint":"加 --fetch 從 Pane 雲下載原圖，或加 --thumbnail 讀取縮圖"}}
+{"ok":false,"error":{"code":"out_exists","message":"目標檔案已存在","hint":"換一個路徑，或加 --overwrite"}}
+{"ok":false,"error":{"code":"secret_exists","message":"已有名為 {a} 的金鑰","hint":"換一個名字，或加 --replace 覆蓋"}}
+{"ok":false,"error":{"code":"value_too_short","message":"值少於 8 個字元，無法作為金鑰","hint":"確認選取了完整的 API Key"}}
+{"ok":false,"error":{"code":"value_too_long","message":"值超過 16384 個字元，無法作為金鑰","hint":"確認選取的是單個憑證"}}
+{"ok":false,"error":{"code":"permission_unsupported","message":"該金鑰需要用前確認，目前版本暫不支援","hint":"請使用者在 Pane 中把它改為「直接用」"}}
+{"ok":false,"error":{"code":"memo_busy","message":"該備忘錄正在編輯","hint":"稍後重試，或用 pane memo add 新建一條"}}
+{"ok":false,"error":{"code":"memo_too_long","message":"備忘錄超出長度上限","hint":"拆成多條，或精簡內容"}}
+{"ok":false,"error":{"code":"response_too_large","message":"結果超過 16 MB，無法返回","hint":"減小 --limit 或 --max-chars 後重試"}}
+{"ok":false,"error":{"code":"test_unsupported","message":"無法測試此類金鑰","hint":"為金鑰填寫 endpoint 後重試，或請使用者在 Pane 中檢查"}}
+{"ok":false,"error":{"code":"confirm_denied","message":"使用者拒絕了此次使用","hint":"不要重複請求；向使用者說明用途後由使用者決定"}}
+{"ok":false,"error":{"code":"confirm_canceled","message":"使用者取消了確認","hint":"向使用者說明用途後再試"}}
+{"ok":false,"error":{"code":"confirm_timeout","message":"等待確認逾時","hint":"提醒使用者留意 Pane 的確認視窗後再試"}}
+{"ok":false,"error":{"code":"version_mismatch","message":"pane 命令與正在執行的 Pane 版本不一致","hint":"請使用者重新啟動 Pane"}}
+{"ok":false,"error":{"code":"secret_unreadable","message":"無法讀取該金鑰","hint":"請使用者在 Pane 中重新錄入這個金鑰"}}
+{"ok":false,"error":{"code":"storage_failed","message":"儲存失敗：{a}","hint":"稍後重試；仍失敗請使用者檢視 Pane 的資料目錄是否可寫"}}
+{"ok":false,"error":{"code":"fetch_failed","message":"原圖下載失敗：{a}","hint":"改用 --thumbnail，或稍後重試"}}
+{"ok":false,"error":{"code":"network_error","message":"無法連線 {a}：{b}","hint":"檢查網路和 Pane 的代理設定"}}
+{"ok":false,"error":{"code":"internal_error","message":"Pane 內部錯誤（{a}）","hint":"稍後重試；仍失敗請使用者回報問題"}}
+{"ok":false,"error":{"code":"secret_rejected","message":"服務拒絕了這個金鑰（HTTP {a}）","hint":"金鑰可能已失效，請使用者在服務商後台核對"}}
+{"ok":false,"error":{"code":"pane_start_failed","message":"無法啟動 Pane","hint":"請使用者確認 Pane 已安裝且能正常開啟"}}
+{"ok":false,"error":{"code":"pane_start_timeout","message":"Pane 啟動超時","hint":"稍後重試；仍失敗請使用者手動開啟 Pane，或設定環境變數 PANE_AGENT_START_TIMEOUT 放寬等待"}}
+{"ok":false,"error":{"code":"pane_unreachable","message":"無法連線 Pane","hint":"稍後重試；仍失敗請使用者重啟 Pane"}}
+{"ok":false,"error":{"code":"pane_elevated","message":"Pane 與命令列的管理員權限不一致，無法連線","hint":"請使用者以相同權限執行 Pane 和終端機（通常都用普通權限）"}}
+{"ok":false,"error":{"code":"pane_no_response","message":"Pane 未在 {a} 秒內返回結果","hint":"稍後重試；仍失敗請使用者重啟 Pane"}}
+{"ok":false,"error":{"code":"stdin_unavailable","message":"未從標準輸入讀到內容","hint":"透過管道傳入內容，或改用 --text"}}
+{"ok":false,"error":{"code":"invalid_argument","message":"參數 {a} 的值無效：{b}","hint":"按 pane guide 中的格式重新填寫"}}
+{"ok":false,"error":{"code":"interrupted","message":"已中斷"}}
+{"ok":false,"error":{"code":"internal_error","message":"Pane 內部錯誤（{a}）","hint":"稍後重試；仍失敗請使用者回報問題"}}
+{"ok":false,"error":{"code":"command_not_executable","message":"無法執行程式：{a}","hint":"確認程式存在且可以執行"}}
+{"ok":false,"error":{"code":"command_not_found","message":"找不到程式：{a}","hint":"寫完整路徑，或確認程式在 PATH 中"}}
+
+## 退出码
+
+secret_rejected=1
+command_missing=2
+conflicting_arguments=2
+invalid_argument=2
+missing_argument=2
+missing_command=2
+part_required=2
+stdin_unavailable=2
+unknown_command=2
+unknown_option=2
+clip_not_found=3
+memo_not_found=3
+part_not_found=3
+secret_not_found=3
+capability_disabled=4
+clip_not_text=4
+history_unavailable=4
+image_not_local=4
+memo_busy=4
+memo_too_long=4
+module_disabled=4
+not_available=4
+out_exists=4
+permission_unsupported=4
+response_too_large=4
+secret_exists=4
+test_unsupported=4
+value_too_long=4
+value_too_short=4
+confirm_canceled=5
+confirm_denied=5
+confirm_timeout=5
+pane_elevated=6
+pane_no_response=6
+pane_start_failed=6
+pane_start_timeout=6
+pane_unreachable=6
+version_mismatch=6
+fetch_failed=7
+internal_error=7
+network_error=7
+secret_unreadable=7
+storage_failed=7
+command_not_executable=126
+command_not_found=127
+interrupted=130

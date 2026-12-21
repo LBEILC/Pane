@@ -91,6 +91,8 @@ public sealed partial class ClipboardView
 
     static string Summary(ClipEntry e)
     {
+        // 敏感条目（PANE-98）：标题也只写种类 + 首尾几位，不露正文
+        if (ClipRow.IsSensitive(e)) return string.Format(Strings.Clipboard_SensitiveSummary, ClipRow.SensitiveKindName(e.Sensitivity!.Kind), e.Sensitivity.Hint);
         if (e.Kind == ClipKind.Files && e.FileItems is { Count: > 0 } items && e.Files is not { Count: > 0 })
             return items.Count > 1 ? string.Format(Strings.Clipboard_FilesSummary, items[0].Name, items.Count) : items[0].Name;
         if (e.Kind == ClipKind.Files && e.Files is { Count: > 0 } f)
@@ -115,6 +117,7 @@ public sealed partial class ClipboardView
         ClipOp Op(string id, string title, string glyph, string keys = "", bool danger = false) => new(id, title, glyph, keys, ++n, danger);
         // 只复制、不粘贴（PANE-55）：紧跟在 Enter / Shift+Enter 两种粘贴后面
         ClipOp CopyOp() => Op("copy", Strings.Common_Copy, "copy", KeyText(ClipKeyActions.Copy));
+        bool masked = ClipRow.IsSensitive(e);   // 敏感条目（PANE-98）：不出编辑、分词、识图、交给启动器这些会把正文显示出来的操作
         if (e.Kind == ClipKind.Files)
         {
             // 别的电脑来的（187）：在途给「取消获取」，还有能获取的给「立即获取 / 重试」，排在最前
@@ -149,12 +152,21 @@ public sealed partial class ClipboardView
             list.Add(CopyOp());
             if (e.Kind == ClipKind.Link) list.Add(Op("open-link", Strings.Clipboard_OpenLink, "external"));
             if (e.Kind == ClipKind.Color) { list.Add(Op("paste-hex", Strings.Clipboard_PasteHex, "hash")); list.Add(Op("paste-rgb", Strings.Clipboard_PasteRgb, "palette")); }
-            list.Add(Op("edit", Strings.Common_Edit, "pencil", KeyText(ClipKeyActions.Edit)));
+            if (!masked) list.Add(Op("edit", Strings.Common_Edit, "pencil", KeyText(ClipKeyActions.Edit)));
             if (row.CanSplit) list.Add(Op("words", Strings.Words_Open, "words", KeyText(ClipKeyActions.Words)));
             if (ModuleGate.On(ModuleIds.Memo) && !string.IsNullOrWhiteSpace(e.Text)) list.Add(Op("memo", Strings.Memo_SaveAs, "note"));   // 备忘录（123）
+            // 存入密钥库（PANE-99，任务 200 7.1）：Agent 接口启用时才有，文字类条目；打开设置里的存入表单，存入后默认从历史删除
+            if (ModuleGate.On(ModuleIds.Agent) && !string.IsNullOrWhiteSpace(e.Text)) list.Add(Op("vault", Strings.Clipboard_SaveToVault, "lock"));
+        }
+        // 手动标记（PANE-98，任务 200 6.1 规则 4，所有类型都可以）：Agent 接口启用时才有。
+        // 没标敏感 →「标为敏感」；是敏感 →「取消敏感」（之后不再自动标回）；手动改过的再多一项「恢复自动识别」
+        if (ModuleGate.On(ModuleIds.Agent))
+        {
+            list.Add(masked ? Op("unmark", Strings.Clipboard_UnmarkSensitive, "eye") : Op("mark", Strings.Clipboard_MarkSensitive, "eye-off"));
+            if (e.Sensitivity?.Manual != null) list.Add(Op("auto-sensitive", Strings.Clipboard_AutoSensitive, "undo"));
         }
         if (row.CanRecognize) list.Add(Op("image", Strings.Image_Title, "image", KeyText(ClipKeyActions.Words)));   // 识别图片（162）
-        if (ModuleGate.On(ModuleIds.Launcher)) list.Add(Op("send", Strings.Clipboard_SendToLauncher, "R", KeyText(ClipKeyActions.Send)));
+        if (ModuleGate.On(ModuleIds.Launcher) && !masked) list.Add(Op("send", Strings.Clipboard_SendToLauncher, "R", KeyText(ClipKeyActions.Send)));
         list.Add(Op("tags", Strings.Clipboard_TagsAction, "tag", KeyText(ClipKeyActions.Tags)));
         list.Add(Op("pin", e.Pinned ? Strings.Clipboard_Unpin : Strings.Clipboard_Pin, e.Pinned ? "pin-off" : "pin", KeyText(ClipKeyActions.Pin)));
         list.Add(Op("delete", Strings.Common_Delete, "trash", KeyText(ClipKeyActions.Delete), danger: true));
@@ -216,6 +228,10 @@ public sealed partial class ClipboardView
             case "words": LeaveMode(); OpenWords?.Invoke(this, e); break;
             case "image": LeaveMode(); OpenImage?.Invoke(this, e); break;
             case "memo": LeaveMode(); SaveMemo?.Invoke(this, e); break;
+            case "vault": LeaveMode(); SaveToVault?.Invoke(this, e); break;   // 同「存为备忘录」：设置窗口打开后剪贴板失焦自己收起
+            case "mark": LeaveMode(); history.SetSensitive(e.Id, true); break;   // 手动标记（PANE-98）：改完 Changed 重建列表
+            case "unmark": LeaveMode(); history.SetSensitive(e.Id, false); break;
+            case "auto-sensitive": LeaveMode(); history.SetSensitive(e.Id, null); break;
             case "pin-screen": LeaveMode(); PinEntry(e); break;
             case "target-open" or "target-reveal" when menuTarget is { } target:
                 LeaveQuiet(); AfterUse(); _ = OpenMenuTarget(target, op.Id == "target-reveal", op.Title); break;

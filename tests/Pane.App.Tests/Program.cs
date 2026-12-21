@@ -24,7 +24,7 @@ static class Program
    if(args[0]=="--157"){try{await SetupTests.Registration157(fixture);}catch(Exception e){Console.Error.WriteLine(e);Environment.ExitCode=1;}return;}
    if(args[0]=="--portable-only"){await PortableTests.Run(fixture);return;}
    if(args[0]=="--single-instance-only"){SingleInstanceTests.Run();Autostart099Tests.Run(fixture);return;}
-   try {int total=SetupLaunchTests.Run();total+=await SetupTests.Run(fixture);total+=UninstallTests.Run();total+=await UpdateTests.Run();total+=await MirrorUpdateTests.Run();total+=await SetupFailureTests.Run(fixture);total+=await SetupLinkTests.Run(fixture);
+   try {int total=SetupLaunchTests.Run();total+=await SetupTests.Run(fixture);total+=UninstallTests.Run();total+=await UpdateTests.Run();total+=await MirrorUpdateTests.Run();total+=await SetupFailureTests.Run(fixture);total+=await SetupLinkTests.Run(fixture);total+=await AgentSetupTests.Run(fixture);
    Console.WriteLine($"PASS setup suites assertions={total}");}catch(Exception error){Console.WriteLine(error);Environment.ExitCode=1;}return;
   }
   checks+=FontTests.CheckFallback();
@@ -138,6 +138,7 @@ static class Program
   checks+=SingleInstanceTests.Run();
   checks+=SetupLaunchTests.Run();
   checks+=await SetupTests.Run(settings);
+  checks+=await AgentSetupTests.Run(settings);
   checks+=UninstallTests.Run();
   checks+=await UpdateTests.Run();
   checks+=await MirrorUpdateTests.Run();

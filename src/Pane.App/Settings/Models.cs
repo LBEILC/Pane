@@ -19,6 +19,7 @@ public sealed record PaneSettings(int Version, GeneralSettings General, Launcher
     // 截图（设计加，2026-11-27，任务 165，docs/design.md「截图第一期」）
     ScreenshotSettings screenshot=new(); public ScreenshotSettings Screenshot { get=>screenshot; init=>screenshot=value??new(); }
     StorageSettings storage=new(); public StorageSettings Storage { get=>storage; init=>storage=value??new(); }
+    AgentSettings agent=new(); public AgentSettings Agent { get=>agent; init=>agent=value??new(); }
     // 能力模块的启用状态（设计加，2026-11-04，055）：键是 Pane.Contracts.ModuleIds，没写的用 ModuleInfo.DefaultEnabled。
     // 旧设置文件没有这项时，按旧的总开关迁移（Clipboard / SuperPanel / FolderJump 的 Enabled），见 docs/design.md「能力模块」
     Dictionary<string,bool>? modules; public Dictionary<string,bool>? Modules { get=>modules; init=>modules=value; } }
@@ -425,6 +426,9 @@ public sealed record LauncherPosition(string MonitorId, double X, double Y);
 // 任务 198（设计加，2026-12-10）：备忘录单独选位置。MemoDirectory = 备忘录文件夹（null = 默认 <数据目录>\备忘录，备忘录直接放在这个文件夹里）；
 // MemoSeparate = false 表示老配置（备忘录还跟着大文件位置走），工程在启动时迁移一次：大文件位置是自定义的就写 <大文件位置>\备忘录，然后置 true
 public sealed record StorageSettings(string? LargeFilesDirectory=null, string? MemoDirectory=null, bool MemoSeparate=false);
+// Agent 接口（设计加，2026-12-17，任务 200）：EntropyDetection = 敏感识别里的「高熵长串识别」（默认开）。
+// 整项本机专属：LocalSettingsFields 排除，不同步、不导出；旧设置文件没有这项时用默认值
+public sealed record AgentSettings(bool EntropyDetection = true);
 public enum ClipDedupeScope { Consecutive, History }
 public enum ClipKeyHints { Button, Always, Off }
 public sealed record ClipboardSettings(Hotkey Hotkey,

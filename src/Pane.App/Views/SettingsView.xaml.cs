@@ -55,6 +55,8 @@ public sealed partial class SettingsView : UserControl, IPanelView
             // 翻译（2026-12-09 从 AI 拆出，任务 196）：跟着「翻译」能力，停用 AI 也在
             new("translate", Strings.Common_Translate, "translate", Strings.Settings_Translate_Description, RenderTranslate, ModuleIds.Translation, "input"),
             new("ai", "AI", "ai", Strings.Settings_Ai_Description, RenderAi, ModuleIds.Ai, "input"),
+            // Agent 接口（PANE-99，任务 200 第九节）：能力启用时才出现
+            new("agent", Strings.Module_Agent_Name, "terminal", Strings.Settings_Agent_Description, RenderAgent, ModuleIds.Agent, "input"),
             new("gesture", Strings.Settings_Gestures, "gesture", Strings.Settings_Gestures_Description, RenderGesture, ModuleIds.Gestures, "mouse"),
             new("superpanel", Strings.Settings_SuperPanel, "pointer", Strings.Settings_SuperPanel_Description, RenderSuper, ModuleIds.SuperPanel, "mouse"),
             new("dialog", Strings.Settings_FolderJump, "folder", Strings.Settings_FolderJump_Description, RenderFolderJump, ModuleIds.FolderJump, "mouse"),
@@ -147,6 +149,7 @@ public sealed partial class SettingsView : UserControl, IPanelView
             Loaded += Play;
         }
         DesignSwapPreview();   // 设计预览（只在演示模式）：PANE_DESIGN_SWAP 内容切换录帧（SettingsView.SwapPreview.cs）
+        DesignModulesPreview();   // 设计预览（只在演示模式）：PANE_DESIGN_MODULES_PLAY 能力开关回放录帧（SettingsView.ModulesPreview.cs）
         // 设计预览（只在演示模式）：PANE_DESIGN_WINV_CONFIRM=1 直接展开「用 Pane 替换 Win+V」的确认
         winvConfirm = Environment.GetEnvironmentVariable("PANE_DEMO") == "1" && Environment.GetEnvironmentVariable("PANE_DESIGN_WINV_CONFIRM") == "1";
         // 设计预览（只在演示模式）：ai-chatgpt = AI 分区切到「ChatGPT 账号」
@@ -200,6 +203,7 @@ public sealed partial class SettingsView : UserControl, IPanelView
         if (AppAliases is { } aa) aa.Changed += OnFileSearchChanged;   // 别名改了（启动器里设的）：重建启动器分区
         if (app.AppHotkeys is { } ah) ah.Changed += OnAppHotkeysChanged;   // 应用快捷键（122）注册结果变了：重建快捷键页
         app.Modules.Changed += OnModulesChanged;
+        HookVault();   // 密钥库（PANE-99）：Agent 增删时刷新列表
         Unloaded += OnUnloaded;
         Show(current);
     }
@@ -223,6 +227,7 @@ public sealed partial class SettingsView : UserControl, IPanelView
         if (AppAliases is { } aa) aa.Changed -= OnFileSearchChanged;
         if (app.AppHotkeys is { } ah) ah.Changed -= OnAppHotkeysChanged;
         app.Modules.Changed -= OnModulesChanged;
+        UnhookVault();   // 同时清掉显示过的明文
         if (ocrWatched is { } ocr) { ocr.Changed -= OnOcrChanged; ocrWatched = null; }   // 离线文字识别（PANE-46）
         signIn?.Cancel();
         app.SetHotkeysSuspended(false);
@@ -230,6 +235,7 @@ public sealed partial class SettingsView : UserControl, IPanelView
         rerender.Tick -= OnRerender;
         navBuild.Stop();
         navBuild.Tick -= OnNavBuild;
+        if (modulesTimer is { } mt) { mt.Stop(); mt.Tick -= OnModulesTick; }
         navHighlight.Dispose(); navHover.Dispose();
         Body.Children.Clear();
         Nav.Children.Clear();
@@ -274,7 +280,10 @@ public sealed partial class SettingsView : UserControl, IPanelView
                     : new TextBlock { Text = label, Margin = new Thickness(10, 6, 10, 2), FontFamily = DescProto.FontFamily, FontSize = DescProto.FontSize, Foreground = DescProto.Foreground, CharacterSpacing = 20 });
             }
             last = s.Group;
-            Nav.Children.Add(NavItem(s));
+            // 建好马上按选中 / 未选中上色（PANE-110：原来要等下一次整页重建才上色，能力增减时导航有约 0.3 秒颜色不对）
+            var item = NavItem(s);
+            NavColors(item, false);
+            Nav.Children.Add(item);
         }
     }
 
@@ -350,7 +359,7 @@ public sealed partial class SettingsView : UserControl, IPanelView
     void Render(bool resetScroll)
     {
         rerender.Stop();
-        if (resetScroll) { actionRowOrder = null; CancelSwap(); }   // 换分区：动作行按显示顺序重新排；内容切换作废
+        if (resetScroll) { actionRowOrder = null; CancelSwap(); if (current.Id != "agent") ForgetVaultValues(); }   // 离开 Agent 接口：显示过的密钥明文不留   // 换分区：动作行按显示顺序重新排；内容切换作废
         // 刚拨的开关 / 分段还在播动画：推迟到播完再重建（换分区 resetScroll 不等，旧控件本来就不要了）
         // 设置页自己的展开 / 收起 / 新条目长出来、内容切换也一样（SettingsView.Layout.cs HoldRender、swapHold）。
         // 要做内容切换的这一次（BeginSwap）不等滑块、不等上一次切换：刚点的分段整个搬进新页面接着滑，上一次切换停在当前帧接着交接

@@ -136,7 +136,21 @@ internal sealed partial class DataStorage
             }
             if(exists){
                 var prior=result[duplicate];
-                result[duplicate]=prior with{FormatId=prior.FormatId??formatId,Entry=prior.Entry with{Rich=prior.Entry.Rich||formatId!=null,Tags=prior.Entry.Tags.Union(entry.Tags,StringComparer.OrdinalIgnoreCase).ToArray()}};
+                var mergedSensitivity=prior.Entry.Sensitivity==null
+                    ? entry.Sensitivity
+                    : prior.Entry.Sensitivity.Manual==null && entry.Sensitivity?.Manual!=null
+                        ? entry.Sensitivity
+                        : prior.Entry.Sensitivity;
+                result[duplicate]=prior with{
+                    FormatId=prior.FormatId??formatId,
+                    Markers=prior.Markers|c.Markers,
+                    Entry=prior.Entry with{
+                        Rich=prior.Entry.Rich||formatId!=null,
+                        Tags=prior.Entry.Tags.Union(entry.Tags,StringComparer.OrdinalIgnoreCase).ToArray(),
+                        WindowTitle=prior.Entry.WindowTitle??entry.WindowTitle,
+                        Sensitivity=mergedSensitivity
+                    }
+                };
                 continue;
             }
             keys.TryAdd(key,result.Count);
@@ -147,7 +161,7 @@ internal sealed partial class DataStorage
                 entry=entry with{ContentPath=full,Thumbnail=thumb==null?null:new(thumb)};
             }else entry=entry with{ContentPath=null,Thumbnail=null,Files=null};
             string fingerprint=entry.Kind==ClipKind.Image?key:"t:"+Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(entry.Text??"")));
-            result.Add(new(entry with{Id=id},fingerprint,formatId));
+            result.Add(new(entry with{Id=id},fingerprint,formatId){Markers=c.Markers});
         }
         int limit=finalSettings?["Clipboard"]?["Limit"]?.GetValue<int>()??500;
         var remove=result.Where(c=>!c.Entry.Pinned&&c.Entry.Tags.Count==0).OrderByDescending(c=>c.Entry.CopiedAt).Skip(limit).ToHashSet();result.RemoveAll(remove.Contains);

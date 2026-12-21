@@ -5,11 +5,18 @@ using Pane.Services.Launcher;
 
 namespace Pane.Services.Memo;
 
+internal sealed class NoteTooLongException(int length, int max)
+    : ArgumentException($"备忘录超出长度上限（{length}/{max}）"); // 不翻译：内部异常
+
 internal sealed partial class NoteStore : INoteStore
 {
+    /// <summary>备忘录正文长度上限（任务 200 5.3：现有无上限，定为 1,000,000 个字符）。</summary>
+    internal const int MaxTextLength = 1_000_000;
+
     readonly Func<string> folder;
     readonly object storageGate, gate = new();
     readonly Action<string> recycle;
+    readonly INoteEditing? editing;
     readonly Dictionary<string,Note> notes = new();
     readonly Dictionary<string,long> pending = new();
     readonly Dictionary<string,NoteFile> files = new();
@@ -21,11 +28,12 @@ internal sealed partial class NoteStore : INoteStore
     Task tail = Task.CompletedTask;
     long revision;
 
-    internal NoteStore(Func<string> folder, object storageGate, Action<string>? recycle = null, Action<string>? log = null)
+    internal NoteStore(Func<string> folder, object storageGate, Action<string>? recycle = null, Action<string>? log = null, INoteEditing? editing = null)
     {
         this.log = log;
         this.folder = folder;
         this.storageGate = storageGate;
+        this.editing = editing;
         this.recycle = recycle ?? (p => FileSystem.DeleteFile(p, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin, UICancelOption.ThrowException));
         Refresh();
     }
@@ -86,9 +94,16 @@ internal sealed partial class NoteStore : INoteStore
 
     public Note Add(string text) => Add(text,[]);
 
-    public Note Add(string text,IReadOnlyList<string> tags,IReadOnlyDictionary<string,int?>? colors = null)
+    public Note Add(string text,IReadOnlyList<string> tags,IReadOnlyDictionary<string,int?>? colors = null) =>
+        AddCore(text, tags, colors, out _);
+
+    internal Note AddAndTrack(string text, IReadOnlyList<string> tags, out Task persisted) =>
+        AddCore(text, tags, null, out persisted);
+
+    Note AddCore(string text, IReadOnlyList<string> tags, IReadOnlyDictionary<string, int?>? colors, out Task persisted)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        if (text.Length > MaxTextLength) throw new NoteTooLongException(text.Length, MaxTextLength);
         var now = DateTimeOffset.UtcNow;
         Note note;
         lock (gate)
@@ -96,9 +111,52 @@ internal sealed partial class NoteStore : INoteStore
             var names = ResolveTags(tags,colors,out var definitions);
             note = new Note(NoteDisk.NewId(),text,false,now,now) { Tags = names };
             Change(note.Id,note,definitions);
+            persisted = tail;
         }
         Changed?.Invoke(this,EventArgs.Empty);
         return note;
+    }
+
+    public Note? Append(string id, string text) => AppendCore(id, text, out _);
+
+    internal Note? AppendAndTrack(string id, string text, out Task persisted) => AppendCore(id, text, out persisted);
+
+    Note? AppendCore(string id, string text, out Task persisted)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        string normalized = NormalizeLineEndings(text);
+        Note changed;
+        lock (gate)
+        {
+            persisted = tail;
+            if (!notes.TryGetValue(id, out var note)) return null;
+            if (editing?.HasUnsavedEdits(id) == true) throw new NoteBusyException(id);
+            string combined = CombineForAppend(note.Text, normalized);
+            if (combined.Length > MaxTextLength) throw new NoteTooLongException(combined.Length, MaxTextLength);
+            changed = note with { Text = combined, Modified = DateTimeOffset.UtcNow };
+            Change(id, changed);
+            persisted = tail;
+        }
+        Changed?.Invoke(this, EventArgs.Empty);
+        return changed;
+    }
+
+    internal static string NormalizeLineEndings(string text) =>
+        text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+
+    /// <summary>
+    /// 在末尾追加并和原文之间空一行（原文末尾已有空行就不再加，任务 200 5.3）。
+    /// </summary>
+    internal static string CombineForAppend(string existing, string addition)
+    {
+        if (existing.Length == 0) return addition;
+        if (existing.EndsWith("\n\n", StringComparison.Ordinal) ||
+            existing.EndsWith("\r\n\r\n", StringComparison.Ordinal) ||
+            existing.EndsWith("\r\r", StringComparison.Ordinal))
+            return existing + addition;
+        if (existing.EndsWith('\n') || existing.EndsWith('\r'))
+            return existing + "\n" + addition;
+        return existing + "\n\n" + addition;
     }
     public Note? Update(string id, string text)
     {

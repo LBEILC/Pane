@@ -9,7 +9,7 @@ internal static class LocalSettingsFields
         [nameof(PaneSettings.LauncherSwitchesRestored)],[nameof(PaneSettings.LauncherSwitchesRestoredAt)],
         ["Storage"],["General","StartWithWindows"],["Launcher","Position"],["Launcher","StartTarget"],["Clipboard","PanelHeight"],["Clipboard","PanelWidth"],
         ["Clipboard","FileCacheMegabytes"],["Clipboard","FileCacheDays"],
-        ["Screenshot","Ocr"],["Ai","Translation"]];
+        ["Screenshot","Ocr"],["Ai","Translation"],["Agent"]];
     internal static void Apply(JsonObject target,JsonObject? local)
     {
         foreach(var path in Paths){

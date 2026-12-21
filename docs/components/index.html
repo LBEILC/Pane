@@ -150,10 +150,11 @@
       </div>
     </div>
     <div class="comp">
-      <div class="meta"><div class="n">文字按钮</div><div class="when">设置页这类成行排列的地方：一行末尾的操作（inline）、列表下的「添加…」、对话框的按钮。对话框确认用 primary（中性深色），危险的文字用 danger。</div><code>&lt;pane-button variant="text" icon="refresh" danger strong fill&gt;</code><div class="winui">WinUI：<code>PaneTextButton</code>（圆角 = 控件圆角）</div></div>
+      <div class="meta"><div class="n">文字按钮</div><div class="when">设置页这类成行排列的地方：一行末尾的操作（inline）、列表下的「添加…」、对话框的按钮。对话框确认用 primary（中性深色），危险的文字用 danger。</div><code>&lt;pane-button variant="text" icon="refresh" danger strong fill disabled&gt;</code><div class="winui">WinUI：<code>PaneTextButton</code>（圆角 = 控件圆角）</div></div>
       <div class="demo">
         <pane-button variant="text" icon="refresh">重新检测</pane-button>
         <pane-button variant="text" icon="trash" danger>清空</pane-button>
+        <pane-button variant="text" disabled>测试</pane-button>
         <div class="btn-row" style="width:240px"><pane-button variant="text" fill label-key="Common_Cancel"></pane-button><pane-button variant="text" fill strong>确定</pane-button></div>
       </div>
     </div>
@@ -295,6 +296,10 @@
     <div class="comp">
       <div class="meta"><div class="n">轻提示</div><div class="when">操作完成的一句话（已复制、已重命名 12 个），1.8 秒后淡出。</div><code>玻璃胶囊，页面自己定位</code><div class="winui">WinUI：App.Notify 的屏幕中间提示</div></div>
       <div class="demo"><div class="stage"><div class="toast-demo glass" style="position:relative">已重命名 12 个</div></div></div>
+    </div>
+    <div class="comp">
+      <div class="meta"><div class="n">确认面板</div><div class="when">Pane 唯一要用户先点允许的面板（任务 200 7.7）：Agent 通过 pane 用到设为「用前确认」的密钥时，在工作区右下角弹出，不抢焦点（同定时关机的到点前提醒）。一次只弹一个，后到的排队；底部是剩余秒数和排队数。按钮不进 Tab 顺序，点过以后 Esc = 取消。</div><code>&lt;pane-confirm&gt;：el.request = { command, caller, chain, program, secrets: [{ name, service, hint }], deadline }、el.waiting；事件 choose（once / always / deny / cancel / timeout）</code><div class="winui">WinUI：<code>Views/AgentConfirmView</code>（宿主 App.AgentConfirm.cs）</div></div>
+      <div class="demo"><div class="stage"><div class="glass" style="position:relative"><pane-confirm id="demo-confirm"></pane-confirm></div></div></div>
     </div>
   </section>
 
@@ -479,6 +484,16 @@
   document.querySelectorAll(".demo-notice").forEach((n) => (n.notice = n.dataset.kind === "ready"
     ? { kind: "ready", version: "0.1.380", detail: "新增 3 项、修复 2 项" }
     : { kind: "updated", version: "0.1.380", detail: "设置 → 关于里能看到每个版本的更新内容" }));
+
+  // 确认面板：演示数据（假 key 掩码）；选了以后一秒后重新出现
+  const confirmDemo = $("#demo-confirm");
+  const askAgain = () => {
+    confirmDemo.request = { command: "secret run", caller: "claude.exe", chain: ["bash.exe", "node.exe", "claude.exe"], program: "python.exe", deadline: Date.now() + 90000,
+      secrets: [{ name: "OPENAI_API_KEY", service: "OpenAI", hint: "sk-p…ab12" }, { name: "GITHUB_TOKEN", service: "GitHub", hint: "ghp_…9xQz" }] };
+    confirmDemo.waiting = 1;
+  };
+  askAgain();
+  confirmDemo.addEventListener("choose", () => setTimeout(askAgain, 1000));
 
   // 主题
   const root = document.documentElement;

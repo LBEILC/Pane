@@ -71,6 +71,10 @@ public sealed class ClipboardSample : IClipboardHistory
         //（可局域网直传 / 多文件组逐项进度 / 超过 20 MB 且局域网没有源设备 / 经 Pane 云中转 / 云端暂存过期）。点「立即获取」由 FileTransferSample 模拟进度
         if (Environment.GetEnvironmentVariable("PANE_DESIGN_SYNC") is { Length: > 0 } and not "off")
             entries.InsertRange(7, FileSamples(now, ref id));
+        // 截图核对用（PANE-99 密钥库）：设了 PANE_DESIGN_AGENT 时，最上面多两条带敏感识别结果的条目（一段 .env 含 3 个假 key、一个单独的假 key），
+        // 剪贴板操作列表里出现「存入密钥库」，设置页的存入表单从这里取片段
+        if (Environment.GetEnvironmentVariable("PANE_DESIGN_AGENT") is { Length: > 0 })
+            entries.InsertRange(7, AgentSamples(now, ref id));
         // 截图核对用：PANE_DESIGN_CLIP_PINS=N 只保留前 N 条固定（看没有固定、固定很少时的已固定区；默认 7 条）
         if (int.TryParse(Environment.GetEnvironmentVariable("PANE_DESIGN_CLIP_PINS"), out var keepPins))
             for (var i = 0; i < entries.Count; i++)
@@ -135,7 +139,53 @@ public sealed class ClipboardSample : IClipboardHistory
         if (notify) Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    // 假 key 和识别结果（任务 200 第六节的样子）：片段的位置按正文现算，hint 照 6.5 写好
+    static ClipEntry[] AgentSamples(DateTimeOffset now, ref int id)
+    {
+        const string env = "OPENAI_API_KEY=sk-proj-DEMO1111fakeKEYforPaneUIonly1111cd34\nANTHROPIC_API_KEY=sk-ant-api03-DEMO2222fakeKEYforPaneUI2222ef56\nDATABASE_URL=postgres://demo:demo-pass@db.example.com:5432/app";
+        SensitivePart Part(int index, string kind, string hint, string label, string value) => new(index, kind, hint, label, env.IndexOf(value, StringComparison.Ordinal), value.Length);
+        var parts = new[]
+        {
+            Part(1, "openai", "sk-p…cd34", "OPENAI_API_KEY", "sk-proj-DEMO1111fakeKEYforPaneUIonly1111cd34"),
+            Part(2, "anthropic", "sk-a…ef56", "ANTHROPIC_API_KEY", "sk-ant-api03-DEMO2222fakeKEYforPaneUI2222ef56"),
+            Part(3, "connection_string", "postgres://db.example.com/…/app", "DATABASE_URL", "postgres://demo:demo-pass@db.example.com:5432/app"),
+        };
+        const string single = "sk-proj-DEMO3333fakeKEYforPaneUIonly3333gh78";
+        var one = new SensitivePart(1, "openai", "sk-p…gh78", null, 0, single.Length);
+        return
+        [
+            // PANE-98：用户手动标为敏感的一条（没有片段，hint 是 ••••）；操作列表里有「取消敏感」「恢复自动识别」
+            new((id++).ToString(), ClipKind.Text, "测试环境 VPN 口令 demo-vpn-0000-fake", null, null, null, null, "微信", Sources["微信"], now.AddMinutes(-9), false)
+            { Sensitivity = new(true, "manual", "••••", [SensitiveReason.Manual], [], true, 1) },
+            new((id++).ToString(), ClipKind.Code, env, null, null, null, null, "Visual Studio Code", Sources["Visual Studio Code"], now.AddMinutes(-4), false)
+            { Sensitivity = new(true, "openai", "sk-p…cd34", [SensitiveReason.KnownPrefix], parts, null, 1) },
+            new((id++).ToString(), ClipKind.Text, single, null, null, null, null, "Edge", Sources["Edge"], now.AddMinutes(-1), false)
+            { Sensitivity = new(true, "openai", "sk-p…gh78", [SensitiveReason.KnownPrefix], [one], null, 1) },
+        ];
+    }
+
     internal ClipEntry? Find(string clipId) => entries.Find(e => e.Id == clipId);
+
+    // 手动标记（PANE-98）：演示里不跑识别，只按任务 200 6.1 改结论——true 标为敏感，false 取消（之后不再自动标回），null 恢复到原来的识别结果
+    readonly Dictionary<string, ClipSensitivity?> autoSensitivity = [];
+    public void SetSensitive(string id, bool? sensitive)
+    {
+        int i = entries.FindIndex(e => e.Id == id);
+        if (i < 0) return;
+        var e = entries[i];
+        if (!autoSensitivity.ContainsKey(id)) autoSensitivity[id] = e.Sensitivity is { Manual: null } auto ? auto : null;
+        var was = autoSensitivity[id];
+        entries[i] = e with
+        {
+            Sensitivity = sensitive switch
+            {
+                true => (was ?? new(true, "manual", "••••", [], [], null, 1)) with { Sensitive = true, Manual = true, Reasons = [.. was?.Reasons ?? [], SensitiveReason.Manual] },
+                false => (was ?? new(false, "manual", "••••", [], [], null, 1)) with { Sensitive = false, Manual = false },
+                null => was,
+            },
+        };
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
 
     public IReadOnlyList<ClipEntry> Snapshot() =>
         entries.OrderByDescending(e => e.Pinned).ThenByDescending(e => e.CopiedAt).ToList();

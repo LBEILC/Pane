@@ -95,4 +95,22 @@ public interface INoteStore
 
     /// <summary>重新扫描文件夹（打开窗口时调）：外部改过、新加、删掉的文件对上之后发 Changed。在后台做，不阻塞。</summary>
     void Refresh();
+
+    /// <summary>
+    /// 在末尾追加一段（任务 200，Agent 的 memo append）：和原文之间空一行，更新 Modified、写盘、触发 Changed，返回最新的。
+    /// 这条不在了返回 null。备忘录窗口正在编辑这条且有未保存的修改时抛 <see cref="NoteBusyException"/>。超出长度上限抛 ArgumentException。
+    /// </summary>
+    Note? Append(string id, string text) => throw new NotSupportedException();
+}
+
+/// <summary>备忘录窗口正在编辑这条（有未保存的修改），追加会被覆盖（任务 200）。</summary>
+public sealed class NoteBusyException(string id) : Exception(id) { public string NoteId { get; } = id; }
+
+/// <summary>
+/// 备忘录窗口告诉存储哪条正有未保存的修改（任务 200）。界面实现：打开某条且有改动未写盘时登记，写盘或切走时撤销。
+/// 存储在 Append 前查询。
+/// </summary>
+public interface INoteEditing
+{
+    bool HasUnsavedEdits(string id);
 }

@@ -75,7 +75,16 @@ internal sealed partial class ClipboardHistory
             if(clip.Entry.Kind is ClipKind.Files or ClipKind.Image)throw new NotSupportedException();
             if(string.IsNullOrEmpty(text))return;
             string hash=Hash(Encoding.UTF8.GetBytes(text));
-            entries[i]=new(clip.Entry with{Text=text,Kind=ClipboardClassifier.Classify(text),Rich=false},"t:"+hash,null,clip.Replica?.Edited(),hash);
+            var nextKind=ClipboardClassifier.Classify(text);
+            var prevSens=clip.EffectiveSensitivity;
+            ClipSensitivity? nextSens=prevSens?.Manual switch
+            {
+                false => new ClipSensitivity(false, "", "", [], [], false, SensitiveDetector.CurrentVersion),
+                true => SensitiveDetector.Evaluate(nextKind, text, clip.Markers, true, settings.Current.Agent.EntropyDetection),
+                _ => null
+            };
+            entries[i]=new(clip.Entry with{Text=text,Kind=nextKind,Rich=false,Sensitivity=nextSens},"t:"+hash,null,clip.Replica?.Edited(),hash){Markers=clip.Markers};
+            if(nextSens==null)EnqueuePendingSensitive(id);
             Schedule();
         }
         NotifyChanged();

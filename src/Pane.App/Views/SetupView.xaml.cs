@@ -71,6 +71,8 @@ public sealed partial class SetupView : UserControl, IPanelView
             await setup.InstallAsync(new(start.IsOn, desktop.IsOn, installPath), progress);
             DoneTitle.Text = update ? Strings.Setup_UpdateComplete : Strings.Setup_InstalledHeading;
             AutostartBlockedText.Visibility = setup.AutostartBlocked ? Visibility.Visible : Visibility.Collapsed;
+            PathBlockedText.Text = string.Format(Strings.Setup_PathBlocked, Path.Combine(installPath, "bin"));
+            PathBlockedText.Visibility = setup.PathBlocked ? Visibility.Visible : Visibility.Collapsed;
             SetupArt.Show(this, Done);
             if (setup.AutoUpdate && update)
             {

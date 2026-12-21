@@ -12,7 +12,7 @@ internal static class SingleInstance
     public static bool Enter(LaunchCommand command) {
         mutex=new Mutex(true,"Local\\"+key,out bool first);
         if(first){if(command==LaunchCommand.Exit){Release();return false;}return true;}
-        if(command==LaunchCommand.Autostart){mutex.Dispose();mutex=null;return false;}
+        if(command is LaunchCommand.Autostart or LaunchCommand.Background){mutex.Dispose();mutex=null;return false;}
         try {
             Environment.ExitCode = ContactExisting(command, Handshake,
                 () => MessageBoxW(0, Strings.Startup_ElevatedInstance, "Pane", 0x40),

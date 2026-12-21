@@ -29,6 +29,15 @@ public sealed partial class ClipRow : INotifyPropertyChanged
         Index = index;
         Number = number;
         this.actions = actions;
+        // 敏感条目（PANE-98，任务 200 第六节）：Agent 接口启用时只显示种类 + 首尾几位，不显示正文、缩略图、文件名
+        IsMasked = IsSensitive(entry);
+        if (IsMasked)
+        {
+            var s = entry.Sensitivity!;
+            MaskKind = SensitiveKindName(s.Kind);
+            MaskHint = s.Hint;
+            MaskMore = s.Parts.Count > 1 ? string.Format(Strings.Clipboard_SensitiveMore, s.Parts.Count) : "";
+        }
         Body = new ClipText(entry.Text ?? string.Empty, query);
         if (entry.Kind == ClipKind.Image && entry.SourceDevice is not null && entry.Thumbnail is null) actions.EnsureThumbnail(entry.Id);
         // 文件：本机复制的每行一个文件名；别的电脑来的（187）每行再带状态（大小 / 进度 / 已收到），下面一行写整组的状态
@@ -102,7 +111,7 @@ public sealed partial class ClipRow : INotifyPropertyChanged
     public Brush? Thumb { get; }
     /// <summary>缩略图位图（服务生成好的本机 PNG）。</summary>
     public ImageSource? ThumbPicture { get; }
-    public bool HasThumb => Entry.Thumbnail is not null;
+    public bool HasThumb => !IsMasked && Entry.Thumbnail is not null;
     public Brush? Swatch { get; }
     public Brush? SourceBrush { get; }
     /// <summary>来源程序的真实小图标（服务缓存的 PNG）。有它就不画渐变图块。</summary>
@@ -114,7 +123,7 @@ public sealed partial class ClipRow : INotifyPropertyChanged
     public double ThumbDim => Entry.Original is ClipOriginal.Expired or ClipOriginal.NotSynced ? 0.72 : 1;
     static string SizeText(long b) => b >= 1 << 20 ? $"{b / 1048576.0:0.#} MB" : $"{Math.Max(1, b >> 10)} KB";
 
-    public string TypeGlyph => Entry.Kind switch
+    public string TypeGlyph => IsMasked ? "lock" : Entry.Kind switch
     {
         ClipKind.Code => "code",
         ClipKind.Link => "link",
@@ -128,9 +137,46 @@ public sealed partial class ClipRow : INotifyPropertyChanged
     public string Hotkey => Number > 0 ? $"Alt {Number}" : "";
 
     static Visibility V(bool b) => b ? Visibility.Visible : Visibility.Collapsed;
-    public bool IsText => Entry.Kind is ClipKind.Text or ClipKind.Link;
-    public bool IsCode => Entry.Kind == ClipKind.Code;
-    public bool IsColor => Entry.Kind == ClipKind.Color;
+    public bool IsText => !IsMasked && Entry.Kind is ClipKind.Text or ClipKind.Link;
+    public bool IsCode => !IsMasked && Entry.Kind == ClipKind.Code;
+    public bool IsColor => !IsMasked && Entry.Kind == ClipKind.Color;
+
+    // ---- 敏感条目的掩码样式（PANE-98） ----
+    /// <summary>按敏感样式显示：Agent 接口启用、条目识别为敏感（含手动标记）。停用时识别结果保留，但照普通条目显示。</summary>
+    public bool IsMasked { get; }
+    /// <summary>种类：已知服务写服务名（OpenAI、GitHub…），其余写「私钥」「连接字符串」「疑似密钥」「敏感内容」。</summary>
+    public string MaskKind { get; } = "";
+    /// <summary>首尾几位（任务 200 6.5 的 hint），等宽。</summary>
+    public string MaskHint { get; } = "";
+    /// <summary>一条里有多个密钥时「等 3 个」，否则空。</summary>
+    public string MaskMore { get; } = "";
+    public Visibility MaskMoreVisibility => V(MaskMore.Length > 0);
+
+    /// <summary>Agent 接口启用且条目识别为敏感（任务 200 6.1）。界面上的掩码样式、操作列表的「取消敏感」都按它。</summary>
+    public static bool IsSensitive(ClipEntry e) => e.Sensitivity is { Sensitive: true } && ModuleGate.On(Contracts.ModuleIds.Agent);
+
+    /// <summary>kind（任务 200 6.2，可扩展字符串）→ 给人看的种类名。不认识的 kind 按「敏感内容」。</summary>
+    public static string SensitiveKindName(string kind) => kind switch
+    {
+        "anthropic" => "Anthropic",
+        "openai" => "OpenAI",
+        "pane" => "Pane",
+        "sk" or "high_entropy" => Strings.Clipboard_SensitiveKey,
+        "github" => "GitHub",
+        "gitlab" => "GitLab",
+        "aws" => "AWS",
+        "google_api" => "Google API",
+        "slack" => "Slack",
+        "stripe" => "Stripe",
+        "huggingface" => "Hugging Face",
+        "npm" => "npm",
+        "jwt" => "JWT",
+        "webhook" => "Webhook",
+        "private_key" => Strings.Clipboard_SensitivePrivateKey,
+        "connection_string" => Strings.Settings_Agent_TypeConnection,
+        "url_token" => Strings.Clipboard_SensitiveUrlToken,
+        _ => Strings.Clipboard_SensitiveContent,   // marked、manual 和以后新加的
+    };
 
     // 缩略图框：按原图比例。行内容宽随面板宽度（标准 372 时约 290）；宽图铺满一行（高按比例，最矮 56，太扁的裁两边），
     // 不够宽的图限高 ThumbMaxHeight、宽按比例靠左。面板再宽，铺满一行的图也不高过 ThumbMaxHeight
@@ -141,19 +187,19 @@ public sealed partial class ClipRow : INotifyPropertyChanged
     public double ThumbHeight => ThumbFillsRow ? Math.Max(ThumbMinHeight, Math.Round(ThumbRowWidth / Ratio)) : ThumbMaxHeight;
     public double ThumbWidth => ThumbFillsRow ? double.NaN : Math.Max(ThumbMinHeight, Math.Round(ThumbMaxHeight * Ratio));
     public HorizontalAlignment ThumbAlign => ThumbFillsRow ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
-    public bool IsFiles => Entry.Kind == ClipKind.Files;
-    public bool HasFileItems => Entry.FileItems is { Count: > 0 };
+    public bool IsFiles => !IsMasked && Entry.Kind == ClipKind.Files;
+    public bool HasFileItems => !IsMasked && Entry.FileItems is { Count: > 0 };
     public Visibility PinVisibility => V(Entry.Pinned);
     public Visibility SourceVisibility => V(SourceBrush is not null);
     public Visibility SourcePictureVisibility => V(SourcePicture is not null);
     public Visibility HotkeyVisibility => V(Number > 0);
-    public Visibility SendVisibility => V(ModuleGate.On(Contracts.ModuleIds.Launcher));   // 启动器停用时没有「交给启动器」（055）
+    public Visibility SendVisibility => V(ModuleGate.On(Contracts.ModuleIds.Launcher) && !IsMasked);   // 启动器停用时没有「交给启动器」（055）；敏感条目不交出去（PANE-98）
     public Visibility WordsVisibility => V(CanSplit || CanRecognize);   // 分词（093）：只给普通文字条目，分词能力开着时；图片条目同一个位置是「识别图片」（162）
     /// <summary>识别图片（162）：图片条目、复制的文件里有图片的条目，AI 能力开着时。和分词共用行尾按钮、操作列表和 Ctrl+B。</summary>
-    public bool CanRecognize => Entry.Kind is ClipKind.Image or ClipKind.Files && ModuleGate.On(Contracts.ModuleIds.Ai) && ChatView.ImagePathOf(Entry) is not null;
+    public bool CanRecognize => !IsMasked && Entry.Kind is ClipKind.Image or ClipKind.Files && ModuleGate.On(Contracts.ModuleIds.Ai) && ChatView.ImagePathOf(Entry) is not null;
     public string WordsGlyph => CanRecognize ? "image" : "words";
     public string WordsTip => CanRecognize ? Strings.Image_OpenHint : Strings.Words_OpenHint;
-    public bool CanSplit => Entry.Kind == ClipKind.Text && !string.IsNullOrWhiteSpace(Entry.Text) && ModuleGate.On(Contracts.ModuleIds.Words);
+    public bool CanSplit => !IsMasked && Entry.Kind == ClipKind.Text && !string.IsNullOrWhiteSpace(Entry.Text) && ModuleGate.On(Contracts.ModuleIds.Words);
     public bool Pinned => Entry.Pinned;
     public string PinTip => Entry.Pinned ? Strings.Clipboard_UnpinHint : Strings.Clipboard_PinHint;
 

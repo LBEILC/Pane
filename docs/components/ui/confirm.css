@@ -1,0 +1,24 @@
+/* Agent 确认面板（<pane-confirm>）。照 WinUI 的 Views/AgentConfirmView：
+ *   360 宽，内边距 14 / 14 / 14 / 16；头 24（盾牌 16 text-1、标题 sm 半粗 text-1、× 24 图形 14）；
+ *   命令行 18 高、等宽 xs text-2、左缩进 24（和标题对齐）；列表上 10，行 40、行间 4、最多露 4 行，更多时再露半行；
+ *   锁图块 28（fill-control + stroke 描边、圆角 8、锁 14 text-2），名称 sm text-1 / 服务名 · hint xs text-2（hint 等宽）；
+ *   底部说明上 10、18 高、xs text-3；按钮行上 10、28 高：拒绝（文字按钮，左）| 总是允许（文字按钮）、允许一次（主按钮小号）。
+ * 玻璃外框由页面给（.glass.panel），面板放在工作区右下角，离边 16。 */
+pane-confirm { display: block; width: 360px; padding: 14px 14px 14px 16px; box-sizing: border-box; font-family: var(--font-ui); outline: 0; }
+pane-confirm .cf-head { display: flex; align-items: center; gap: 8px; height: 24px; }
+pane-confirm .cf-head > svg { width: 16px; height: 16px; flex: none; color: var(--text-1); }
+pane-confirm .cf-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-sm); font-weight: 600; color: var(--text-1); }
+pane-confirm .cf-cmd { height: 18px; margin: 0 2px 0 24px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 18px; color: var(--text-2); }
+pane-confirm .cf-list { display: flex; flex-direction: column; gap: 4px; margin: 10px 2px 0 0; max-height: var(--cf-list, 40px); overflow-y: auto; }
+pane-confirm .cf-row { display: flex; align-items: center; gap: 10px; height: 40px; flex: none; }
+pane-confirm .cf-tile { display: grid; place-items: center; width: 28px; height: 28px; flex: none; box-sizing: border-box; border-radius: 8px;
+  background: var(--fill-control); box-shadow: inset 0 0 0 1px var(--stroke); color: var(--text-2); }
+pane-confirm .cf-tile svg { width: 14px; height: 14px; }
+pane-confirm .cf-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+pane-confirm .cf-text b, pane-confirm .cf-text > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+pane-confirm .cf-text b { font-size: var(--text-sm); font-weight: 400; color: var(--text-1); }
+pane-confirm .cf-text > span { font-size: var(--text-xs); color: var(--text-2); }
+pane-confirm .cf-text code { font-family: var(--font-mono); font-size: inherit; }
+pane-confirm .cf-foot { height: 18px; margin: 10px 2px 0 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-xs); line-height: 18px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+pane-confirm .cf-btns { display: flex; align-items: center; gap: 8px; height: var(--control-sm); margin: 10px 2px 0 0; }
+pane-confirm .cf-gap { flex: 1; }

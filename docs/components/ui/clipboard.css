@@ -79,6 +79,11 @@ pane-clipboard { display: flex; flex-direction: column; overflow: hidden; }
   word-break: break-all;
 }
 .clip-text.mono { font-family: var(--font-mono); font-size: 12.5px; }
+/* 敏感条目（Agent 接口启用时；WinUI ClipboardView.xaml MaskBody）：种类 + 首尾几位（等宽），不显示正文 */
+.clip-mask { display: flex; align-items: center; gap: 8px; min-height: 20px; min-width: 0; }
+.clip-mask .mask-kind { flex: none; font-size: var(--text-md); color: var(--text-2); }
+.clip-mask .mask-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 12.5px; color: var(--text-1); }
+.clip-mask .mask-more { flex: none; font-size: var(--text-xs); color: var(--text-3); }
 .clip-text mark { background: color-mix(in srgb, var(--text-1) 14%, transparent); color: inherit; font-weight: 600; border-radius: 3px; }
 /* Pane 云（2026-11-24）：别的电脑来的条目，说明行里电脑名前一个小显示器图标；设备筛选标签带同一个图标；
    图片原图不在本机时，缩略图底部一条半透明状态（已过期 / 没同步的缩略图稍微压暗，表示不能粘贴原图） */

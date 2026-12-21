@@ -23,6 +23,10 @@ static partial class Program
         if(args is ["--136"]){await MemoFolder136Tests();TestResults.Pass();return;}
         if(args is ["--083"]){await Transfer083Tests();TestResults.Pass();return;}
         if(args is ["--082"]){await Storage082Tests();TestResults.Pass();return;}
+        if(args is ["--200"]){await Sensitive200Tests(false);TestResults.Pass();return;}
+        if(args is ["--200-bench"]){await Sensitive200Tests(true);TestResults.Pass();return;}
+        if(args is ["--102"]){await SensitiveLifecycle102Tests();TestResults.Pass();return;}
+        if(args is ["--vault"]){await Vault106Tests();await Vault98Tests();TestResults.Pass();return;}
         if(args is ["--hidden-paste",var output]){HiddenPasteTests(output);return;}
         // 无参数时使用同一工作树的 JIT 构建所生成的原生库。
         string native = args.Length == 0 || args is ["--copy-only"]
@@ -123,6 +127,9 @@ static partial class Program
         await Capture080Tests();
         await CopyFiles179Tests();
         await FilePaste187();
+        await Sensitive200Tests(false);
+        await SensitiveLifecycle102Tests();
+        await Vault106Tests();
         Console.WriteLine($"PASS clipboard assertions={checks};systemClipboardRead=0;systemClipboardWrite=0;listenerStopped=1");
         TestResults.Pass();
     }

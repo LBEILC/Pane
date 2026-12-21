@@ -250,6 +250,26 @@ internal static partial class Program
         await Wait(()=>hb.Snapshot().Any(c=>c.Text=="rich"),"大块富文本");
         Check(hb.Formats(hb.Lookup(Find(hb,"rich").Id)!)!.Html.SequenceEqual(rich),"富文本按字节还原");
         ha.SetTags(Find(ha,"rich").Id,["keep"]);await Wait(()=>Find(hb,"rich").Tags.Count==1,"标签保留");
+        // 推送一直失败期间，已上传的块超过一天没被引用、被服务端清理：服务端逐条回 blob_missing，客户端从本机重传后照常到达。
+        int unlinked()=>int.Parse(sql("SELECT COUNT(*) FROM pane_blobs WHERE uid='clips' AND linked=0",true));
+        int orphanBase=unlinked(),rejectedBase=faults.Rejected;faults.FailSync=true;
+        var orphanHtml=RandomNumberGenerator.GetBytes(100000);
+        fa.Copy(new(Png:[..NoiseBitmap(side),(byte)250],Source:"orphan"));fa.Copy(new(Text:"orphan rich",Formats:new(orphanHtml,[])));
+        await Until(()=>Task.FromResult(unlinked()>=orphanBase+3),"推送失败前块已上传（缩略图、原图、富文本块）",seconds:60);
+        sql("DELETE FROM pane_blobs WHERE uid='clips' AND linked=0",false);
+        faults.FailSync=false;
+        await Until(()=>Task.FromResult(hb.Snapshot().Any(c=>c.Source=="orphan") && hb.Snapshot().Any(c=>c.Text=="orphan rich")),"缺块记录重传后到达",seconds:90);
+        Check(faults.Rejected>rejectedBase,"服务端逐条拒绝缺块记录");
+        var orphan=hb.Snapshot().Single(c=>c.Source=="orphan");
+        sb.EnsureThumbnail(orphan.Id);await Wait(()=>File.Exists(hb.Lookup(orphan.Id)?.Entry.Thumbnail?.Path),"重传的缩略图可下载");
+        Check((await sb.FetchOriginalAsync(orphan.Id,default)).Ok,"重传的原图可下载");
+        Check(hb.Formats(hb.Lookup(Find(hb,"orphan rich").Id)!)!.Html.SequenceEqual(orphanHtml),"重传的富文本按字节还原");
+        // 块上传被限流（429）：原地等一下再传同一个块，不整轮重来、不换新 id 重复上传。
+        int blobs()=>int.Parse(sql("SELECT COUNT(*) FROM pane_blobs WHERE uid='clips'",true));
+        int blobsBefore=blobs();faults.ThrottleBlobAfter=1;
+        fa.Copy(new(Png:[..NoiseBitmap(side),(byte)251],Source:"throttled"));
+        await Until(()=>Task.FromResult(hb.Snapshot().Any(c=>c.Source=="throttled")),"限流后图片到达",seconds:30);
+        Check(faults.ThrottleBlobAfter<0 && blobs()==blobsBefore+2,"限流时原地重试，不重复上传："+(blobs()-blobsBefore));
         string tombs=sql("SELECT seq FROM pane_sync_state WHERE uid='clips'",true);hb.ClearUnpinned();
         await Wait(()=>!ha.Snapshot().Any(c=>!c.Pinned && c.Tags.Count==0),"清除本机含未上传条目");
         Check(Find(ha,"rich").Tags.Count==1 && ha.Lookup(pic.A.Id)!.Entry.Pinned && Count("c='clip' AND deleted=1 AND seq>"+tombs)=="0","保留固定和标签、无新墓碑");

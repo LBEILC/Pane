@@ -8,7 +8,9 @@
 //   clip.devices = ["笔记本", …]   ← 同一账号的其他电脑（Pane 云，2026-11-24）。有的时候筛选条多一组「本机 + 各电脑」，搜索支持 @电脑名
 //   clip.tags = [{ name: "工作", color: 1~6 或 null }, …]   ← 标签定义（顺序即筛选条上的顺序）；条目的 tags 只存名字
 //   clip.sourceIcon = (来源名) => ({ icon: "chat", color: ["#3ddc84", "#13a85a"] }) 或 null   ← 来源程序的小图标（可选）
-//   clip.features = { send: true, words: true }   ← 对应的能力开着：「交给启动器」「分词」的按钮和底栏提示才出现
+//   clip.features = { send: true, words: true, vault: false }   ← 对应的能力开着：「交给启动器」「分词」的按钮和底栏提示、「存入密钥库」菜单项才出现
+//     vault 即 Agent 接口启用：条目的 sensitive = { on, kind, hint, parts（片段数）, manual: true|false|null } 识别为敏感时只显示种类和首尾几位（掩码），
+//     操作列表多「标为敏感 / 取消敏感」，手动改过的再多「恢复自动识别」；停用时不显示掩码、不出这几项（识别结果保留，重新启用后照旧）
 //   clip.hintsMode = "button" | "always" | "off"   ← 按键提示（2026-11-23）：默认收起为搜索框右边的键盘按钮，悬停浮出全部快捷键；always 是原来的底栏；off 不显示
 //   clip.pinned = true | false   ← 钉住面板（2026-11-25）：搜索框右边的图钉 / Ctrl+Shift+P；钉住时粘贴后、点别处都不收起（收不收起由页面决定），reset() 取消钉住
 // 事件（event.detail.item 是条目）：paste（detail.plain：Shift+Enter 粘贴为纯文本）、send（交给启动器）、words（分词）、
@@ -93,6 +95,13 @@
     const note = fileNote(c);
     return `<div class="clip-files remote">${lines}</div>` + (note ? `<div class="file-note${note[2] ? " warn" : ""}">${Pane.icon(note[1])}<span>${Pane.esc(note[0])}</span></div>` : "");
   }
+  // 敏感条目（同 WinUI ClipRow.SensitiveKindName）：kind → 给人看的种类名；品牌名直写，不认识的按「敏感内容」
+  const BRAND = { anthropic: "Anthropic", openai: "OpenAI", pane: "Pane", github: "GitHub", gitlab: "GitLab", aws: "AWS", google_api: "Google API", slack: "Slack",
+    stripe: "Stripe", huggingface: "Hugging Face", npm: "npm", jwt: "JWT", webhook: "Webhook" };
+  const kindName = (kind) => BRAND[kind] ?? Pane.t({ sk: "Clipboard_SensitiveKey", high_entropy: "Clipboard_SensitiveKey", private_key: "Clipboard_SensitivePrivateKey",
+    connection_string: "Settings_Agent_TypeConnection", url_token: "Clipboard_SensitiveUrlToken" }[kind] ?? "Clipboard_SensitiveContent");
+  const maskBody = (s) => `<div class="clip-mask"><span class="mask-kind">${Pane.esc(kindName(s.kind))}</span><span class="mask-hint">${Pane.esc(s.hint)}</span>` +
+    (s.parts > 1 ? `<span class="mask-more">${Pane.esc(Pane.t("Clipboard_SensitiveMore", s.parts))}</span>` : "") + `</div>`;
   const summary = (c) => c.type === "files" && c.items && !c.files?.length ? (c.items.length > 1 ? Pane.t("Clipboard_FilesSummary", c.items[0].name, c.items.length) : c.items[0].name)
     : c.type === "files" ? (c.files.length > 1 ? Pane.t("Clipboard_FilesSummary", baseName(c.files[0]), c.files.length) : baseName(c.files[0]))
     : (c.text ?? "").replace(/\s+/g, " ").slice(0, 40);
@@ -236,8 +245,16 @@
       if (!this.mode) this.render();
     }
 
-    canSplit(c) { return this.features.words && c && c !== MORE && c.type === "text" && !!c.text?.trim(); }
-    canEdit(c) { return c && c !== MORE && TEXTY.has(c.type); }
+    canSplit(c) { return this.features.words && c && c !== MORE && c.type === "text" && !!c.text?.trim() && !this.masked(c); }
+    // 敏感条目只在 Agent 接口启用时打码（同 WinUI ClipRow.IsSensitive）
+    masked(c) { return !!(this.features.vault && c && c !== MORE && c.sensitive?.on); }
+    // 标记（同 WinUI ClipboardSample.SetSensitive / 任务 200 6.1）：true 标为敏感、false 取消、null 恢复自动识别的结果
+    setSensitive(c, on) {
+      if (!("autoSensitive" in c)) c.autoSensitive = c.sensitive && c.sensitive.manual == null ? c.sensitive : null;
+      const was = c.autoSensitive;
+      c.sensitive = on === null ? was : { ...(was ?? { kind: "manual", hint: "••••", parts: 0 }), on, manual: on };
+    }
+    canEdit(c) { return c && c !== MORE && TEXTY.has(c.type) && !this.masked(c); }
     tagDef(name) { return this.tags.find((t) => t.name === name); }
 
     // ---------------- 筛选条：类型 + 分隔 + 各个标签（多了横向滚动） ----------------
@@ -328,7 +345,7 @@
       const hot = n && !editing ? Pane.keysHtml("Alt+" + n).replace('class="kcombo"', 'class="kcombo hot"') : "";
       const actions = editing ? "" :
         (c.items && (fileActive(c) || fileCanFetch(c)) ? `<button type="button" class="icon-btn" data-a="fetch" title="${Pane.esc(Pane.t(fileActive(c) ? "Clipboard_FileCancel" : fileRetry(c) ? "Common_Retry" : "Clipboard_FileFetch"))}">${Pane.icon(fileActive(c) ? "stop" : fileRetry(c) ? "refresh" : "download")}</button>` : "") +
-        (this.features.send ? `<button type="button" class="icon-btn" data-a="send" title="${Pane.esc(Pane.t("Clipboard_SendToLauncherHint"))}">${Pane.icon("R")}</button>` : "") +
+        (this.features.send && !this.masked(c) ? `<button type="button" class="icon-btn" data-a="send" title="${Pane.esc(Pane.t("Clipboard_SendToLauncherHint"))}">${Pane.icon("R")}</button>` : "") +
         (this.canSplit(c) ? `<button type="button" class="icon-btn" data-a="words" title="${Pane.esc(Pane.t("Words_OpenHint"))}">${Pane.icon("words")}</button>` : "") +
         `<button type="button" class="icon-btn${c.pinned ? " on" : ""}" data-a="pin" title="${Pane.esc(Pane.t(c.pinned ? "Clipboard_UnpinHint" : "Clipboard_PinHint"))}">${Pane.icon("pin")}</button>` +
         `<button type="button" class="icon-btn" data-a="del" title="${Pane.esc(Pane.t("Common_Delete"))}">${Pane.icon("close")}</button>`;
@@ -339,8 +356,9 @@
         return `<span class="clip-tag">${d?.color ? `<i class="tag-dot" style="--tag:var(--tag-${d.color})"></i>` : ""}${Pane.esc(name)}</span>`;
       }).join("") + (tags.length > TAG_SHOW ? `<span class="clip-tag more">+${tags.length - TAG_SHOW}</span>` : "");
       const rich = c.rich ? `<span class="clip-tag rich" title="${Pane.esc(Pane.t("Clipboard_RichHint"))}">${Pane.esc(Pane.t("Clipboard_RichMark"))}</span>` : "";
-      const content = editing ? this.editorHtml(c) : body(c, q);
-      return `<div class="clip-item${editing ? " is-editing" : ""}" data-idx="${idx}"><div class="clip-type">${Pane.icon(TYPE_ICON[c.type] ?? "text")}</div><div class="clip-body">${content}` +
+      const masked = this.masked(c);
+      const content = editing ? this.editorHtml(c) : masked ? maskBody(c.sensitive) : body(c, q);
+      return `<div class="clip-item${editing ? " is-editing" : ""}${masked ? " is-masked" : ""}" data-idx="${idx}"><div class="clip-type">${Pane.icon(masked ? "lock" : TYPE_ICON[c.type] ?? "text")}</div><div class="clip-body">${content}` +
         (editing ? "" : `<div class="clip-meta">${c.pinned ? `<span class="pin">${Pane.icon("pin")}</span>` : ""}${src}<span class="meta-text">${Pane.esc(c.source)} · ${c.device ? `<span class="meta-dev">${Pane.icon("monitor")}${Pane.esc(c.device)}</span> · ` : ""}${c.type === "image" ? Pane.esc(c.text) + " · " : ""}${ago(c.ago)}</span>${rich}${tagHtml}` +
         `<div class="clip-end">${hot}<div class="clip-actions">${actions}</div></div></div>`) + `</div></div>`;
     }
@@ -526,10 +544,16 @@
         out.push(copy);
         if (c.type === "link") out.push(a("open-link", "Clipboard_OpenLink", "external"));
         if (c.type === "color") out.push(a("paste-hex", "Clipboard_PasteHex", "hash"), a("paste-rgb", "Clipboard_PasteRgb", "palette"));
-        out.push(a("edit", "Common_Edit", "pencil", "Ctrl+E"));
+        if (!this.masked(c)) out.push(a("edit", "Common_Edit", "pencil", "Ctrl+E"));   // 打码的条目不展开正文
         if (this.canSplit(c)) out.push(a("words", "Words_Open", "words", "Ctrl+B"));
+        if (this.features.vault && c.text?.trim()) out.push(a("vault", "Clipboard_SaveToVault", "lock"));   // Agent 接口启用时才有：打开设置「Agent 接口」，在添加表单里选片段、存入
       }
-      if (this.features.send) out.push(a("send", "Clipboard_SendToLauncher", "R", "Tab"));
+      // 标为敏感 / 取消敏感 / 恢复自动识别（Agent 接口启用时）
+      if (this.features.vault) {
+        out.push(this.masked(c) ? a("unmark", "Clipboard_UnmarkSensitive", "eye") : a("mark", "Clipboard_MarkSensitive", "eye-off"));
+        if (c.sensitive?.manual != null) out.push(a("auto-sensitive", "Clipboard_AutoSensitive", "undo"));
+      }
+      if (this.features.send && !this.masked(c)) out.push(a("send", "Clipboard_SendToLauncher", "R", "Tab"));
       out.push(a("tags", "Clipboard_TagsAction", "tag", "Ctrl+T"), a("pin", c.pinned ? "Clipboard_Unpin" : "Clipboard_Pin", c.pinned ? "pin-off" : "pin", "Ctrl+P"), a("delete", "Common_Delete", "trash"));
       return out;
     }
@@ -538,7 +562,7 @@
       if (!c || c === MORE || this.mode) return;
       const rows = this.menuFor(c);
       this.enterMode("menu", c, rows);
-      this.drawRows(summary(c), rows.map((r, i) =>
+      this.drawRows(this.masked(c) ? Pane.t("Clipboard_SensitiveSummary", kindName(c.sensitive.kind), c.sensitive.hint) : summary(c), rows.map((r, i) =>
         `<div class="clip-op${r.id === "delete" ? " danger" : ""}" data-idx="${i}"><span class="clip-op-ic">${Pane.icon(r.icon)}</span><span class="clip-op-t">${Pane.esc(r.title)}</span>` +
         `<span class="clip-op-k">${r.keys ? `<span class="key-text">${Pane.esc(r.keys)}</span>` : ""}${i < 9 ? Pane.keysHtml(String(i + 1)) : ""}</span></div>`));
       this.select(0);
@@ -554,6 +578,7 @@
         case "tags": this.openTags(c); return;
         case "words": this.emit("words", c); this.leaveMode(); return;
         case "send": this.mode = null; this.emit("send", c); return;
+        case "mark": case "unmark": case "auto-sensitive": this.setSensitive(c, r.id === "auto-sensitive" ? null : r.id === "mark"); this.leaveMode(); return;
         case "pin": c.pinned = !c.pinned; this.emit("pin", c); this.leaveMode(); return;
         case "delete": this.mode = null; this.items = this.items.filter((x) => x !== c); this.render(); this.emit("delete", c); return;
         default: this.emit("action", c, { action: r.id }); this.leaveMode();
@@ -830,7 +855,7 @@
         const hit = this.numbered[+key - 1];
         if (hit) { this.select(this.view.indexOf(hit)); this.paste(hit, false); }
       }
-      else if (key === "Tab") { if (this.features.send && c && c !== MORE) this.emit("send", c); }
+      else if (key === "Tab") { if (this.features.send && c && c !== MORE && !this.masked(c)) this.emit("send", c); }
       else if (key === "Escape") {
         if (this.input.value) { this.input.value = ""; this.render(); } else this.dispatchEvent(new CustomEvent("close", { bubbles: true }));
       } else return false;

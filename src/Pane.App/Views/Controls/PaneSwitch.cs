@@ -51,6 +51,9 @@ public sealed partial class PaneSwitch : UserControl
     public bool IsOn { get => isOn; set { if (isOn != value) { isOn = value; Animate(); } } }
     public event EventHandler<bool>? Toggled;
 
+    /// <summary>等于用户点了一下（演示回放用，设置页 PANE_DESIGN_MODULES_PLAY）。</summary>
+    internal void Click() { if (IsEnabled) Toggle(); }
+
     void Toggle()
     {
         isOn = !isOn; Animate();

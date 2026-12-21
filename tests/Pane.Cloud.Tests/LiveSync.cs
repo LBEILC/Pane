@@ -214,6 +214,18 @@ internal static partial class Program
             await Until(()=>Task.FromResult(sa.State==SyncState.Error),"断网状态");
             timer.Restart();handler.Fail=false;await retry.WaitAsync(TimeSpan.FromSeconds(12));
             Check(timer.Elapsed.TotalSeconds>4 && sa.State==SyncState.Idle,"退避恢复");
+            // 压缩加密后仍超过单条上限的设置留在本机；服务端对整批回 413 too_large，不能让它拖住同一批的其他记录。
+            string layoutId=SyncCrypto.Id(aa.DataKey,"settings","AppLibrary.Layout");
+            var noise=Enumerable.Range(0,5000).Select(_=>Convert.ToBase64String(RandomNumberGenerator.GetBytes(18))).ToArray();
+            a.Update(s=>s with{AppLibrary=s.AppLibrary with{Layout=new([],[],noise,[])},General=s.General with{PanelRadius=31}});
+            await sa.SyncNowAsync(default).WaitAsync(TimeSpan.FromSeconds(15));
+            string layoutData=Sql($"SELECT coalesce(data,'') FROM pane_records WHERE uid='first' AND id='{layoutId}'",true);
+            Check(layoutData=="" || JsonNode.Parse(SyncCrypto.Decrypt(aa.DataKey,"settings",layoutId,layoutData))!["val"] is not JsonObject,"超限设置留在本机");
+            Check(sa.State==SyncState.Idle,"超限设置不让同步报错："+sa.State+" "+sa.ErrorCode);
+            await Until(()=>Task.FromResult(b.Current.General.PanelRadius==31 && b.Current.AppLibrary.Layout==null),"同批其他设置照常同步");
+            a.Update(s=>s with{AppLibrary=s.AppLibrary with{Layout=null}});
+            await sa.SyncNowAsync(default).WaitAsync(TimeSpan.FromSeconds(15));
+            Check(sa.State==SyncState.Idle,"超限设置撤回后同步正常");
             await sa.ApplyAsync(new(),default); await sb.ApplyAsync(new(),default);
 
             foreach(var mode in Enum.GetValues<SyncMergeChoice>())
@@ -308,13 +320,20 @@ internal static partial class Program
     }
     sealed class Faults : DelegatingHandler
     {
-        internal volatile bool Fail,Holding;
-        internal int Conflicts,Initial;
+        internal volatile bool Fail,Holding,FailSync;
+        internal int Conflicts,Initial,Rejected;
+        // 大于等于 0 时：再放过这么多次块上传，下一次回 429（只回一次）。
+        internal int ThrottleBlobAfter=-1;
         internal TaskCompletionSource? Block;
         internal Faults() : base(new HttpClientHandler{UseProxy=false}) {}
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken ct)
         {
             if(Fail)throw new HttpRequestException("模拟断网");
+            // 只让推送失败，块照常上传：模拟推送一直失败期间块被服务端当作未引用清理。
+            if(FailSync && req.Method==HttpMethod.Post && req.RequestUri!.AbsolutePath.EndsWith("/sync",StringComparison.Ordinal))
+                throw new HttpRequestException("模拟推送失败");
+            if(req.Method==HttpMethod.Put && req.RequestUri!.AbsolutePath.Contains("/blobs/",StringComparison.Ordinal) && ThrottleBlobAfter>=0 && Interlocked.Decrement(ref ThrottleBlobAfter)<0)
+                return new HttpResponseMessage((HttpStatusCode)429){Content=new StringContent("""{"error":"rate_limited","retry_after":1}""",Encoding.UTF8,"application/json")};
             if(req.Method==HttpMethod.Post && req.Content!=null)
             {
                 var body=JsonNode.Parse(await req.Content.ReadAsStringAsync(ct))!;
@@ -323,7 +342,11 @@ internal static partial class Program
             }
             var r=await base.SendAsync(req,ct);
             if(req.Method==HttpMethod.Post && r.IsSuccessStatusCode)
-                Interlocked.Add(ref Conflicts,JsonNode.Parse(await r.Content.ReadAsStringAsync(ct))?["conflicts"]?.AsArray().Count??0);
+            {
+                var reply=JsonNode.Parse(await r.Content.ReadAsStringAsync(ct));
+                Interlocked.Add(ref Conflicts,reply?["conflicts"]?.AsArray().Count??0);
+                Interlocked.Add(ref Rejected,reply?["rejected"]?.AsArray().Count??0);
+            }
             return r;
         }
     }

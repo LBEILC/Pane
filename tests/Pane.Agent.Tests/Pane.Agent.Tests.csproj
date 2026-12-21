@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- PANE-102 / 104 / 106 / 108：pane 命令行契约快照、剪贴板命令、密钥库、调用记录、管道与拉起测试。运行：tests/Pane.Agent.Tests/run.ps1 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFramework>net10.0-windows</TargetFramework><RootNamespace>Pane</RootNamespace>
+    <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Pane.App/Services/Agent/*.cs" Link="Agent/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Pane.App/Services/Agent/Secrets/*.cs" Link="Agent/Secrets/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Pane.App/Services/Clipboard/ClipboardHistory.cs;../../src/Pane.App/Services/Clipboard/ClipboardHistory.Actions.cs;../../src/Pane.App/Services/Clipboard/ClipboardHistory.Agent.cs;../../src/Pane.App/Services/Clipboard/ClipboardHistory.Cloud.cs;../../src/Pane.App/Services/Clipboard/ClipboardHistory.Files.cs;../../src/Pane.App/Services/Clipboard/ClipboardHistory.Sensitive.cs;../../src/Pane.App/Services/Clipboard/ClipboardHistory.SourceIcon.cs;../../src/Pane.App/Services/Clipboard/ClipboardHistory.Storage.cs;../../src/Pane.App/Services/Clipboard/ClipboardStorage.cs;../../src/Pane.App/Services/Clipboard/ClipboardFileCache.cs;../../src/Pane.App/Services/Clipboard/ClipboardImageFile.cs;../../src/Pane.App/Services/Clipboard/ClipboardPixels.cs;../../src/Pane.App/Services/Clipboard/ClipFilePaths.cs;../../src/Pane.App/Services/Clipboard/ClipboardSensitiveScanner.cs;../../src/Pane.App/Services/Clipboard/SensitiveDetector.cs;../../src/Pane.App/Services/Clipboard/SensitiveHint.cs;../../src/Pane.App/Services/Clipboard/SensitiveMatcher.cs;../../src/Pane.App/Services/Clipboard/SensitiveScanLifecycle.cs;../../src/Pane.App/Services/Clipboard/RichFormats.cs;../../src/Pane.App/Services/Clipboard/StorageLocation.cs" Link="Clipboard/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Pane.App/Services/Ai/SecretStore.cs;../../src/Pane.App/Services/SelectionLog.cs" Link="Services/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Pane.App/Services/Memo/*.cs" Link="Memo/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Pane.App/Services/Launcher/NameMatcher.cs" Link="Launcher/NameMatcher.cs" />
+    <Content Include="../../src/Pane.App/Services/Launcher/Data/pinyin.tsv" Link="LauncherData/pinyin.tsv" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../../src/Pane.App/Settings/*.cs" Link="Settings/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Pane.App/Contracts/*.cs" Link="Contracts/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Pane.App/Hosting/RuntimeMode.cs" Link="Hosting/RuntimeMode.cs" />
+    <Compile Include="../../src/Pane.Cli/EntryText.cs;../../src/Pane.Cli/PaneLauncher.cs;../../src/Pane.Cli/OutputMask.cs;../../src/Pane.Cli/ChildRunner.cs" Link="Cli/%(Filename)%(Extension)" />
+    <ProjectReference Include="../../src/Pane.Gestures/Pane.Gestures.csproj" />
+    <EmbeddedResource Include="../../src/Pane.App/Services/Agent/Guide.zh-Hans.md" LogicalName="Pane.Agent.Guide.zh-Hans.md" WithCulture="false" />
+    <EmbeddedResource Include="../../src/Pane.App/Services/Agent/Guide.zh-Hant.md" LogicalName="Pane.Agent.Guide.zh-Hant.md" WithCulture="false" />
+  </ItemGroup>
+  <Import Project="../Localization.targets" />
+</Project>

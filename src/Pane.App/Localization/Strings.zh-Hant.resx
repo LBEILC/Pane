@@ -2945,4 +2945,377 @@
   <data name="Settings_Tray_MenuDescription" xml:space="preserve"><value>「設定」「結束」和進行中的狀態（錄製、定時、貼圖）總會顯示</value></data>
   <data name="Settings_Tray_Position" xml:space="preserve"><value>第 {0} 項</value></data>
   <data name="Settings_Tray_Hidden" xml:space="preserve"><value>不顯示</value></data>
+  <data name="Module_Agent_Name" xml:space="preserve"><value>Agent 介面</value></data>
+  <data name="Agent_MissingCommand_Message" xml:space="preserve"><value>缺少命令</value></data>
+  <data name="Agent_MissingCommand_Hint" xml:space="preserve"><value>執行 pane guide 檢視全部命令</value></data>
+  <data name="Agent_UnknownCommand_Message" xml:space="preserve"><value>未知命令：{0}</value></data>
+  <data name="Agent_UnknownCommand_Hint" xml:space="preserve"><value>執行 pane guide 檢視全部命令</value></data>
+  <data name="Agent_MissingArgument_Message" xml:space="preserve"><value>缺少參數：{0}</value></data>
+  <data name="Agent_MissingArgument_Hint" xml:space="preserve"><value>按 pane guide 中該命令的用法補齊參數</value></data>
+  <data name="Agent_UnknownOption_Message" xml:space="preserve"><value>未知參數：{0}</value></data>
+  <data name="Agent_UnknownOption_Hint" xml:space="preserve"><value>執行 pane guide 檢視該命令支援的參數</value></data>
+  <data name="Agent_InvalidArgument_Message" xml:space="preserve"><value>參數 {0} 的值無效：{1}</value></data>
+  <data name="Agent_InvalidArgument_Hint" xml:space="preserve"><value>按 pane guide 中的格式重新填寫</value></data>
+  <data name="Agent_ConflictingArguments_Message" xml:space="preserve"><value>參數 {0} 與 {1} 不能同時使用</value></data>
+  <data name="Agent_ConflictingArguments_Hint" xml:space="preserve"><value>只保留其中一個</value></data>
+  <data name="Agent_StdinUnavailable_Message" xml:space="preserve"><value>未從標準輸入讀到內容</value></data>
+  <data name="Agent_StdinUnavailable_Hint" xml:space="preserve"><value>透過管道傳入內容，或改用 --text</value></data>
+  <data name="Agent_CommandMissing_Message" xml:space="preserve"><value>缺少要執行的程式</value></data>
+  <data name="Agent_CommandMissing_Hint" xml:space="preserve"><value>在 -- 之後寫要執行的程式和參數</value></data>
+  <data name="Agent_PartRequired_Message" xml:space="preserve"><value>該條目含 {0} 個敏感片段，必須指定 --part</value></data>
+  <data name="Agent_PartRequired_Hint" xml:space="preserve"><value>按 details.parts 中的 kind、label 和 hint 選擇片段</value></data>
+  <data name="Agent_ClipNotFound_Message" xml:space="preserve"><value>未找到剪貼簿條目 {0}</value></data>
+  <data name="Agent_ClipNotFound_Hint" xml:space="preserve"><value>執行 pane clip list 或 pane clip search 獲取條目 id</value></data>
+  <data name="Agent_MemoNotFound_Message" xml:space="preserve"><value>未找到備忘錄 {0}</value></data>
+  <data name="Agent_MemoNotFound_Hint" xml:space="preserve"><value>執行 pane memo list 或 pane memo search 獲取備忘錄 id</value></data>
+  <data name="Agent_SecretNotFound_Message" xml:space="preserve"><value>未找到名為 {0} 的金鑰</value></data>
+  <data name="Agent_SecretNotFound_Hint" xml:space="preserve"><value>執行 pane secret list 檢視已有金鑰</value></data>
+  <data name="Agent_PartNotFound_Message" xml:space="preserve"><value>片段 {0} 不存在</value></data>
+  <data name="Agent_PartNotFound_Hint" xml:space="preserve"><value>按 details.parts 中的編號重新指定</value></data>
+  <data name="Agent_CapabilityDisabled_Message" xml:space="preserve"><value>Agent 介面未啟用</value></data>
+  <data name="Agent_CapabilityDisabled_Hint" xml:space="preserve"><value>請使用者在 Pane 設定 →「能力」中啟用「Agent 介面」</value></data>
+  <data name="Agent_ModuleDisabled_Message" xml:space="preserve"><value>{0}未啟用</value></data>
+  <data name="Agent_ModuleDisabled_Hint" xml:space="preserve"><value>請使用者在 Pane 設定 →「能力」中啟用「{0}」</value></data>
+  <data name="Agent_NotAvailable_Message" xml:space="preserve"><value>目前版本暫不支援此命令</value></data>
+  <data name="Agent_NotAvailable_Hint" xml:space="preserve"><value>執行 pane capabilities 檢視可用的功能</value></data>
+  <data name="Agent_HistoryUnavailable_Message" xml:space="preserve"><value>剪貼簿歷史尚未載入完成</value></data>
+  <data name="Agent_HistoryUnavailable_Hint" xml:space="preserve"><value>稍後重試</value></data>
+  <data name="Agent_ClipNotText_Message" xml:space="preserve"><value>該條目不是文字，無法作為金鑰</value></data>
+  <data name="Agent_ClipNotText_Hint" xml:space="preserve"><value>選擇文字類條目</value></data>
+  <data name="Agent_ImageNotLocal_Message" xml:space="preserve"><value>原圖不在本機</value></data>
+  <data name="Agent_ImageNotLocal_Hint" xml:space="preserve"><value>加 --fetch 從 Pane 雲下載原圖，或加 --thumbnail 讀取縮圖</value></data>
+  <data name="Agent_OutExists_Message" xml:space="preserve"><value>目標檔案已存在</value></data>
+  <data name="Agent_OutExists_Hint" xml:space="preserve"><value>換一個路徑，或加 --overwrite</value></data>
+  <data name="Agent_SecretExists_Message" xml:space="preserve"><value>已有名為 {0} 的金鑰</value></data>
+  <data name="Agent_SecretExists_Hint" xml:space="preserve"><value>換一個名字，或加 --replace 覆蓋</value></data>
+  <data name="Agent_ValueTooShort_Message" xml:space="preserve"><value>值少於 8 個字元，無法作為金鑰</value></data>
+  <data name="Agent_ValueTooShort_Hint" xml:space="preserve"><value>確認選取了完整的 API Key</value></data>
+  <data name="Agent_ValueTooLong_Message" xml:space="preserve"><value>值超過 16384 個字元，無法作為金鑰</value></data>
+  <data name="Agent_ValueTooLong_Hint" xml:space="preserve"><value>確認選取的是單個憑證</value></data>
+  <data name="Agent_PermissionUnsupported_Message" xml:space="preserve"><value>該金鑰需要用前確認，目前版本暫不支援</value></data>
+  <data name="Agent_PermissionUnsupported_Hint" xml:space="preserve"><value>請使用者在 Pane 中把它改為「直接用」</value></data>
+  <data name="Agent_MemoBusy_Message" xml:space="preserve"><value>該備忘錄正在編輯</value></data>
+  <data name="Agent_MemoBusy_Hint" xml:space="preserve"><value>稍後重試，或用 pane memo add 新建一條</value></data>
+  <data name="Agent_MemoTooLong_Message" xml:space="preserve"><value>備忘錄超出長度上限</value></data>
+  <data name="Agent_MemoTooLong_Hint" xml:space="preserve"><value>拆成多條，或精簡內容</value></data>
+  <data name="Agent_ResponseTooLarge_Message" xml:space="preserve"><value>結果超過 16 MB，無法返回</value></data>
+  <data name="Agent_ResponseTooLarge_Hint" xml:space="preserve"><value>減小 --limit 或 --max-chars 後重試</value></data>
+  <data name="Agent_TestUnsupported_Message" xml:space="preserve"><value>無法測試此類金鑰</value></data>
+  <data name="Agent_TestUnsupported_Hint" xml:space="preserve"><value>為金鑰填寫 endpoint 後重試，或請使用者在 Pane 中檢查</value></data>
+  <data name="Agent_ConfirmDenied_Message" xml:space="preserve"><value>使用者拒絕了此次使用</value></data>
+  <data name="Agent_ConfirmDenied_Hint" xml:space="preserve"><value>不要重複請求；向使用者說明用途後由使用者決定</value></data>
+  <data name="Agent_ConfirmCanceled_Message" xml:space="preserve"><value>使用者取消了確認</value></data>
+  <data name="Agent_ConfirmCanceled_Hint" xml:space="preserve"><value>向使用者說明用途後再試</value></data>
+  <data name="Agent_ConfirmTimeout_Message" xml:space="preserve"><value>等待確認逾時</value></data>
+  <data name="Agent_ConfirmTimeout_Hint" xml:space="preserve"><value>提醒使用者留意 Pane 的確認視窗後再試</value></data>
+  <data name="Agent_VersionMismatch_Message" xml:space="preserve"><value>pane 命令與正在執行的 Pane 版本不一致</value></data>
+  <data name="Agent_VersionMismatch_Hint" xml:space="preserve"><value>請使用者重新啟動 Pane</value></data>
+  <data name="Agent_SecretUnreadable_Message" xml:space="preserve"><value>無法讀取該金鑰</value></data>
+  <data name="Agent_SecretUnreadable_Hint" xml:space="preserve"><value>請使用者在 Pane 中重新錄入這個金鑰</value></data>
+  <data name="Agent_StorageFailed_Message" xml:space="preserve"><value>儲存失敗：{0}</value></data>
+  <data name="Agent_StorageFailed_Hint" xml:space="preserve"><value>稍後重試；仍失敗請使用者檢視 Pane 的資料目錄是否可寫</value></data>
+  <data name="Agent_FetchFailed_Message" xml:space="preserve"><value>原圖下載失敗：{0}</value></data>
+  <data name="Agent_FetchFailed_Hint" xml:space="preserve"><value>改用 --thumbnail，或稍後重試</value></data>
+  <data name="Agent_NetworkError_Message" xml:space="preserve"><value>無法連線 {0}：{1}</value></data>
+  <data name="Agent_NetworkError_Hint" xml:space="preserve"><value>檢查網路和 Pane 的代理設定</value></data>
+  <data name="Agent_InternalError_Message" xml:space="preserve"><value>Pane 內部錯誤（{0}）</value></data>
+  <data name="Agent_InternalError_Hint" xml:space="preserve"><value>稍後重試；仍失敗請使用者回報問題</value></data>
+  <data name="Agent_SecretRejected_Message" xml:space="preserve"><value>服務拒絕了這個金鑰（HTTP {0}）</value></data>
+  <data name="Agent_SecretRejected_Hint" xml:space="preserve"><value>金鑰可能已失效，請使用者在服務商後台核對</value></data>
+  <data name="Agent_Usage_ClipList" xml:space="preserve"><value>pane clip list [--type T] [--app A] [--since S] [--until U] [--pinned] [--tag T]… [--limit N] [--cursor C]</value></data>
+  <data name="Agent_Usage_ClipSearch" xml:space="preserve"><value>pane clip search &lt;query&gt; [同上篩選] [--limit N] [--cursor C]</value></data>
+  <data name="Agent_Usage_ClipRead" xml:space="preserve"><value>pane clip read &lt;id&gt; [--max-chars N] [--start N] [--out PATH] [--overwrite] [--fetch] [--thumbnail]</value></data>
+  <data name="Agent_Usage_MemoList" xml:space="preserve"><value>pane memo list [--tag T]… [--pinned] [--limit N] [--cursor C]</value></data>
+  <data name="Agent_Usage_MemoSearch" xml:space="preserve"><value>pane memo search &lt;query&gt; [--limit N]</value></data>
+  <data name="Agent_Usage_MemoRead" xml:space="preserve"><value>pane memo read &lt;id&gt;</value></data>
+  <data name="Agent_Usage_MemoAdd" xml:space="preserve"><value>pane memo add (--text T | --stdin) [--tag T]…</value></data>
+  <data name="Agent_Usage_MemoAppend" xml:space="preserve"><value>pane memo append &lt;id&gt; (--text T | --stdin)</value></data>
+  <data name="Agent_Usage_SecretAdd" xml:space="preserve"><value>pane secret add NAME (--from-clip ID | --from-memo ID) [--part N] [--type T] [--service S] [--description D] [--endpoint URL] [--tag T]… [--keep-clip|--remove-clip] [--replace] [--timeout S]</value></data>
+  <data name="Agent_Usage_SecretList" xml:space="preserve"><value>pane secret list [--query Q] [--tag T]… [--type T]</value></data>
+  <data name="Agent_Usage_SecretGet" xml:space="preserve"><value>pane secret get NAME [--timeout S]</value></data>
+  <data name="Agent_Usage_SecretRun" xml:space="preserve"><value>pane secret run [NAME|NAME:VAR]… [--from-clip ID [--part N] --as VAR]… [--timeout S] -- 程式 [參數…]</value></data>
+  <data name="Agent_Usage_SecretTest" xml:space="preserve"><value>pane secret test NAME [--timeout S]</value></data>
+  <data name="Agent_Usage_SecretRemove" xml:space="preserve"><value>pane secret remove NAME [--timeout S]</value></data>
+  <data name="Agent_Reason_Name" xml:space="preserve"><value>須以字母或底線開頭，只含字母、數字和底線，最多 64 個字元</value></data>
+  <data name="Agent_Reason_Endpoint" xml:space="preserve"><value>須為 http:// 或 https:// 位址</value></data>
+  <data name="Agent_Reason_Type" xml:space="preserve"><value>須為 api_key、token、webhook、connection_string 或 other</value></data>
+  <data name="Agent_Reason_Part" xml:space="preserve"><value>須為從 1 開始的片段編號</value></data>
+  <data name="Agent_Reason_Description" xml:space="preserve"><value>不能超過 200 個字元</value></data>
+  <data name="Agent_Reason_Timeout" xml:space="preserve"><value>須為 5～600 之間的整數</value></data>
+  <data name="Agent_Reason_ValueNul" xml:space="preserve"><value>值中含有 NUL 字元</value></data>
+  <data name="Agent_Reason_PartOnce" xml:space="preserve"><value>每組 --from-clip 只能指定一個 --part</value></data>
+  <data name="Agent_Reason_DuplicateVariable" xml:space="preserve"><value>變數名稱重複</value></data>
+  <data name="Agent_Usage_Guide" xml:space="preserve"><value>pane guide [--json]</value></data>
+  <data name="Agent_Usage_Capabilities" xml:space="preserve"><value>pane capabilities</value></data>
+  <data name="Agent_Usage_Version" xml:space="preserve"><value>pane --version</value></data>
+  <data name="Settings_Agent_Description" xml:space="preserve"><value>命令列入口、金鑰庫、敏感識別和呼叫紀錄</value></data>
+  <data name="Settings_Agent_Vault" xml:space="preserve"><value>金鑰庫</value></data>
+  <data name="Settings_Agent_VaultNote" xml:space="preserve"><value>放入金鑰庫即允許 Agent 透過 pane 命令使用。金鑰僅儲存在本機，按目前 Windows 使用者加密，不同步、不匯出</value></data>
+  <data name="Settings_Agent_Empty" xml:space="preserve"><value>尚未新增金鑰</value></data>
+  <data name="Settings_Agent_EmptyDescription" xml:space="preserve"><value>手動新增，或在剪貼簿中對含有 API Key 的條目選擇「存入金鑰庫」</value></data>
+  <data name="Settings_Agent_Add" xml:space="preserve"><value>新增金鑰</value></data>
+  <data name="Settings_Agent_Create" xml:space="preserve"><value>新增</value></data>
+  <data name="Settings_Agent_Added" xml:space="preserve"><value>已新增 {0}</value></data>
+  <data name="Settings_Agent_ShowValue" xml:space="preserve"><value>顯示金鑰</value></data>
+  <data name="Settings_Agent_HideValue" xml:space="preserve"><value>隱藏金鑰</value></data>
+  <data name="Settings_Agent_CopyValue" xml:space="preserve"><value>複製金鑰</value></data>
+  <data name="Settings_Agent_EditSecret" xml:space="preserve"><value>修改金鑰資訊</value></data>
+  <data name="Settings_Agent_Unreadable" xml:space="preserve"><value>無法讀取</value></data>
+  <data name="Settings_Agent_UnreadableMessage" xml:space="preserve"><value>無法讀取該金鑰，可能是在其他電腦或其他 Windows 使用者下儲存的，請取代值重新錄入</value></data>
+  <data name="Settings_Agent_Name" xml:space="preserve"><value>名稱</value></data>
+  <data name="Settings_Agent_NameDescription" xml:space="preserve"><value>Agent 按此名稱引用，也是注入時的環境變數名稱</value></data>
+  <data name="Settings_Agent_NameInvalid" xml:space="preserve"><value>名稱須以字母或底線開頭，只含字母、數字和底線，最多 64 個字元</value></data>
+  <data name="Settings_Agent_NameTaken" xml:space="preserve"><value>已有名為 {0} 的金鑰，請使用其他名稱</value></data>
+  <data name="Settings_Agent_Value" xml:space="preserve"><value>值</value></data>
+  <data name="Settings_Agent_ValueDescription" xml:space="preserve"><value>貼上 API Key、Token 等，儲存後只顯示首尾幾位</value></data>
+  <data name="Settings_Agent_ValuePlaceholder" xml:space="preserve"><value>貼上要儲存的值</value></data>
+  <data name="Settings_Agent_ValueRequired" xml:space="preserve"><value>請填寫值</value></data>
+  <data name="Settings_Agent_ValueTooShort" xml:space="preserve"><value>值少於 8 個字元，請確認是完整的金鑰</value></data>
+  <data name="Settings_Agent_ValueTooLong" xml:space="preserve"><value>值超過 16384 個字元，無法存為金鑰</value></data>
+  <data name="Settings_Agent_ValueInvalid" xml:space="preserve"><value>值中含有無法儲存的字元</value></data>
+  <data name="Settings_Agent_Type" xml:space="preserve"><value>類型</value></data>
+  <data name="Settings_Agent_TypeApiKey" xml:space="preserve"><value>API Key</value></data>
+  <data name="Settings_Agent_TypeToken" xml:space="preserve"><value>Token</value></data>
+  <data name="Settings_Agent_TypeWebhook" xml:space="preserve"><value>Webhook</value></data>
+  <data name="Settings_Agent_TypeConnection" xml:space="preserve"><value>連線字串</value></data>
+  <data name="Settings_Agent_TypeOther" xml:space="preserve"><value>其他</value></data>
+  <data name="Settings_Agent_Service" xml:space="preserve"><value>服務名稱</value></data>
+  <data name="Settings_Agent_ServiceDescription" xml:space="preserve"><value>選填，如 OpenAI、DeepSeek</value></data>
+  <data name="Settings_Agent_Endpoint" xml:space="preserve"><value>服務位址</value></data>
+  <data name="Settings_Agent_EndpointDescription" xml:space="preserve"><value>選填，以 http:// 或 https:// 開頭</value></data>
+  <data name="Settings_Agent_EndpointInvalid" xml:space="preserve"><value>服務位址須以 http:// 或 https:// 開頭</value></data>
+  <data name="Settings_Agent_Note" xml:space="preserve"><value>說明</value></data>
+  <data name="Settings_Agent_NoteDescription" xml:space="preserve"><value>選填，協助 Agent 區分用途，最多 200 個字</value></data>
+  <data name="Settings_Agent_NotePlaceholder" xml:space="preserve"><value>個人帳號</value></data>
+  <data name="Settings_Agent_Tags" xml:space="preserve"><value>標籤</value></data>
+  <data name="Settings_Agent_TagsDescription" xml:space="preserve"><value>選填，多個標籤用逗號分隔</value></data>
+  <data name="Settings_Agent_ReplaceValue" xml:space="preserve"><value>取代值</value></data>
+  <data name="Settings_Agent_ReplaceValueDescription" xml:space="preserve"><value>貼上新的值，原來的值會被覆蓋</value></data>
+  <data name="Settings_Agent_Replace" xml:space="preserve"><value>取代</value></data>
+  <data name="Settings_Agent_Replaced" xml:space="preserve"><value>已取代 {0} 的值</value></data>
+  <data name="Settings_Agent_TestUnavailable" xml:space="preserve"><value>暫不支援，將在後續版本提供</value></data>
+  <data name="Settings_Agent_Delete" xml:space="preserve"><value>刪除金鑰</value></data>
+  <data name="Settings_Agent_DeleteDescription" xml:space="preserve"><value>刪除後 Agent 無法再使用它，且無法復原</value></data>
+  <data name="Settings_Agent_Deleted" xml:space="preserve"><value>已刪除 {0}</value></data>
+  <data name="Settings_Agent_NotFound" xml:space="preserve"><value>該金鑰已不存在</value></data>
+  <data name="Settings_Agent_Disabled" xml:space="preserve"><value>Agent 介面已停用，無法修改金鑰庫</value></data>
+  <data name="Settings_Agent_FromClip" xml:space="preserve"><value>從剪貼簿存入</value></data>
+  <data name="Settings_Agent_FromClipDescription" xml:space="preserve"><value>{0} · {1}</value></data>
+  <data name="Settings_Agent_Part" xml:space="preserve"><value>片段</value></data>
+  <data name="Settings_Agent_PartDescription" xml:space="preserve"><value>該條目含 {0} 個金鑰，請選擇要存入的一個</value></data>
+  <data name="Settings_Agent_PartChip" xml:space="preserve"><value>{0} · {1}</value></data>
+  <data name="Settings_Agent_PartRequired" xml:space="preserve"><value>請選擇要存入的片段</value></data>
+  <data name="Settings_Agent_PartNotFound" xml:space="preserve"><value>所選片段已不存在，請重新選擇</value></data>
+  <data name="Settings_Agent_ClipNotFound" xml:space="preserve"><value>該剪貼簿條目已不存在</value></data>
+  <data name="Settings_Agent_ClipNotText" xml:space="preserve"><value>該條目不是文字，無法存為金鑰</value></data>
+  <data name="Settings_Agent_RemoveClip" xml:space="preserve"><value>存入後從剪貼簿歷史刪除</value></data>
+  <data name="Settings_Agent_RemoveClipDescription" xml:space="preserve"><value>系統剪貼簿目前的內容不受影響</value></data>
+  <data name="Settings_Agent_RemoveClipKeepDescription" xml:space="preserve"><value>條目中還有其他金鑰，預設保留；系統剪貼簿目前的內容不受影響</value></data>
+  <data name="Settings_Agent_Store" xml:space="preserve"><value>存入</value></data>
+  <data name="Settings_Agent_Stored" xml:space="preserve"><value>已存入 {0}</value></data>
+  <data name="Settings_Agent_StoredRemoved" xml:space="preserve"><value>已存入 {0}，並從剪貼簿歷史中刪除</value></data>
+  <data name="Clipboard_SaveToVault" xml:space="preserve"><value>存入金鑰庫</value></data>
+  <data name="Agent_ClipKind_Code" xml:space="preserve"><value>程式碼</value></data>
+  <data name="Agent_ClipKind_Link" xml:space="preserve"><value>連結</value></data>
+  <data name="Agent_ClipKind_Color" xml:space="preserve"><value>顏色</value></data>
+  <data name="Agent_Invalid_Empty" xml:space="preserve"><value>不能為空</value></data>
+  <data name="Agent_Invalid_ClipType" xml:space="preserve"><value>須為 text、code、link、color、image、files 或 text-like</value></data>
+  <data name="Agent_Invalid_Time" xml:space="preserve"><value>須為 ISO 8601 時間或相對時間（如 30m、2h、7d）</value></data>
+  <data name="Agent_Invalid_Limit" xml:space="preserve"><value>須為 1 至 200 的整數</value></data>
+  <data name="Agent_Invalid_Cursor" xml:space="preserve"><value>游標格式無效</value></data>
+  <data name="Agent_Invalid_PositiveInt" xml:space="preserve"><value>須為正整數</value></data>
+  <data name="Agent_Invalid_NonNegativeInt" xml:space="preserve"><value>須為非負整數</value></data>
+  <data name="Agent_Invalid_Path" xml:space="preserve"><value>路徑無效</value></data>
+  <data name="Agent_Invalid_ParentMissing" xml:space="preserve"><value>上層目錄不存在</value></data>
+  <data name="Agent_Invalid_ImageOnlyOption" xml:space="preserve"><value>僅適用於圖片條目</value></data>
+  <!-- PANE-109 / PANE-100：「用前确认」与 secret test -->
+  <data name="Agent_Waiting_Confirm" xml:space="preserve"><value>等待使用者在 Pane 中確認（最長 {0} 秒）</value></data>
+  <data name="Agent_NetReason_Timeout" xml:space="preserve"><value>連線逾時</value></data>
+  <data name="Agent_NetReason_ProxyRejected" xml:space="preserve"><value>代理拒絕連線</value></data>
+  <data name="Agent_NetReason_ProxyAuth" xml:space="preserve"><value>代理認證失敗</value></data>
+  <data name="Agent_NetReason_Dns" xml:space="preserve"><value>無法解析網域名稱</value></data>
+  <data name="Agent_NetReason_Failed" xml:space="preserve"><value>網路連線失敗</value></data>
+  <data name="Agent_NetReason_Interrupted" xml:space="preserve"><value>連線已中斷</value></data>
+  <data name="Agent_Test_Unknown" xml:space="preserve"><value>服務傳回 HTTP {0}，無法判斷金鑰是否有效</value></data>
+  <data name="AgentConfirm_Name" xml:space="preserve"><value>確認使用金鑰</value></data>
+  <data name="AgentConfirm_UseTitle" xml:space="preserve"><value>{0} 請求使用金鑰</value></data>
+  <data name="AgentConfirm_RemoveTitle" xml:space="preserve"><value>{0} 請求刪除金鑰</value></data>
+  <data name="AgentConfirm_ReplaceTitle" xml:space="preserve"><value>{0} 請求覆寫金鑰</value></data>
+  <data name="AgentConfirm_TestTitle" xml:space="preserve"><value>{0} 請求測試金鑰</value></data>
+  <data name="AgentConfirm_AllowOnce" xml:space="preserve"><value>允許一次</value></data>
+  <data name="AgentConfirm_AlwaysAllow" xml:space="preserve"><value>總是允許</value></data>
+  <data name="AgentConfirm_AlwaysAllowTip" xml:space="preserve"><value>改為「直接用」，以後使用時不再確認</value></data>
+  <data name="AgentConfirm_Deny" xml:space="preserve"><value>拒絕</value></data>
+  <data name="AgentConfirm_Total" xml:space="preserve"><value>共 {0} 個金鑰</value></data>
+  <data name="AgentConfirm_Left" xml:space="preserve"><value>剩餘 {0} 秒</value></data>
+  <data name="AgentConfirm_Queued" xml:space="preserve"><value>另有 {0} 個請求等待確認</value></data>
+  <data name="Settings_Agent_ScanFailedReason" xml:space="preserve"><value>識別時出錯（{0}）</value></data>
+  <data name="Settings_Agent_Cli" xml:space="preserve"><value>命令列入口</value></data>
+  <data name="Settings_Agent_CliNote" xml:space="preserve"><value>複製 skill 後放進 AI 工具的技能目錄，或直接貼到對話中；AI 工具會執行 pane guide 了解用法</value></data>
+  <data name="Settings_Agent_Entry" xml:space="preserve"><value>pane.exe 位置</value></data>
+  <data name="Settings_Agent_EntryDescription" xml:space="preserve"><value>AI 工具透過它呼叫 Pane；已加入 PATH 時可直接執行 pane</value></data>
+  <data name="Settings_Agent_PathCopied" xml:space="preserve"><value>已複製路徑</value></data>
+  <data name="Settings_Agent_Pipe" xml:space="preserve"><value>命令服務</value></data>
+  <data name="Settings_Agent_PipeListening" xml:space="preserve"><value>執行中</value></data>
+  <data name="Settings_Agent_PipeStopped" xml:space="preserve"><value>未執行</value></data>
+  <data name="Settings_Agent_PipeDescription" xml:space="preserve"><value>pane 命令透過它讀取剪貼簿、備忘錄和金鑰庫；Pane 結束後命令無法使用</value></data>
+  <data name="Settings_Agent_PipeProblem" xml:space="preserve"><value>無法啟動命令服務（{0}），請重新啟動 Pane 後再試</value></data>
+  <data name="Settings_Agent_PipeRestart" xml:space="preserve"><value>pane 命令暫時無法使用，請重新啟動 Pane 後再試</value></data>
+  <data name="Settings_Agent_Skill" xml:space="preserve"><value>Skill</value></data>
+  <data name="Settings_Agent_SkillDescription" xml:space="preserve"><value>寫給 AI 工具的使用說明，告訴它何時、如何呼叫 pane</value></data>
+  <data name="Settings_Agent_CopySkill" xml:space="preserve"><value>複製 skill</value></data>
+  <data name="Settings_Agent_SkillCopied" xml:space="preserve"><value>已複製 skill</value></data>
+  <data name="Settings_Agent_SkillMissing" xml:space="preserve"><value>找不到 skill 內容，請重新安裝 Pane</value></data>
+  <data name="Settings_Agent_Sensitive" xml:space="preserve"><value>敏感識別</value></data>
+  <data name="Settings_Agent_SensitiveNote" xml:space="preserve"><value>識別為敏感的剪貼簿條目，Agent 只能看到類型和首尾幾位，無法讀取正文</value></data>
+  <data name="Settings_Agent_Entropy" xml:space="preserve"><value>高熵長串識別</value></data>
+  <data name="Settings_Agent_EntropyDescription" xml:space="preserve"><value>將看起來隨機的長字串（如未知格式的金鑰）也視為敏感，可能誤判一般內容；變更後重新識別全部歷史</value></data>
+  <data name="Settings_Agent_Scan" xml:space="preserve"><value>識別剪貼簿歷史</value></data>
+  <data name="Settings_Agent_ScanUnavailable" xml:space="preserve"><value>剪貼簿未啟用，無需識別</value></data>
+  <data name="Settings_Agent_ScanRunning" xml:space="preserve"><value>正在識別 {0} / {1} 條，已發現 {2} 條敏感內容</value></data>
+  <data name="Settings_Agent_ScanUpToDate" xml:space="preserve"><value>暫無需要識別的條目</value></data>
+  <data name="Settings_Agent_ScanDoneDescription" xml:space="preserve"><value>已識別 {0} 條，發現 {1} 條敏感內容 · {2}</value></data>
+  <data name="Settings_Agent_ScanFailedDescription" xml:space="preserve"><value>識別到 {0} / {1} 條時中斷：{2}</value></data>
+  <data name="Settings_Agent_ScanFailed" xml:space="preserve"><value>識別失敗</value></data>
+  <data name="Settings_Agent_ScanIdle" xml:space="preserve"><value>等待開始</value></data>
+  <data name="Settings_Agent_ScanDone" xml:space="preserve"><value>已完成</value></data>
+  <data name="Settings_Agent_Manual" xml:space="preserve"><value>手動標記</value></data>
+  <data name="Settings_Agent_ManualDescription" xml:space="preserve"><value>在剪貼簿中對條目選擇「標為敏感」或「取消敏感」，手動標記優先於自動識別</value></data>
+  <data name="Settings_Agent_Calls" xml:space="preserve"><value>呼叫紀錄</value></data>
+  <data name="Settings_Agent_CallsNote" xml:space="preserve"><value>只記錄 Agent 用了什麼，不限制使用；不含金鑰值和正文，只存本機，保留 90 天</value></data>
+  <data name="Settings_Agent_CallsEmpty" xml:space="preserve"><value>暫無呼叫紀錄</value></data>
+  <data name="Settings_Agent_CallsEmptyDescription" xml:space="preserve"><value>AI 工具執行 pane 命令後，會在這裡留下紀錄</value></data>
+  <data name="Settings_Agent_CallsMore" xml:space="preserve"><value>顯示更早的 {0} 條</value></data>
+  <data name="Settings_Agent_CallsClear" xml:space="preserve"><value>清空呼叫紀錄</value></data>
+  <data name="Settings_Agent_CallsClearDescription" xml:space="preserve"><value>共 {0} 條，清空後無法復原</value></data>
+  <data name="Settings_Agent_CallsCleared" xml:space="preserve"><value>已清空呼叫紀錄</value></data>
+  <data name="Settings_Agent_CallTargets" xml:space="preserve"><value>{0} 等 {1} 項</value></data>
+  <data name="Settings_Agent_CallProgram" xml:space="preserve"><value>執行 {0}</value></data>
+  <data name="Settings_Agent_CallCount" xml:space="preserve"><value>{0} 條</value></data>
+  <data name="Settings_Agent_CallQuery" xml:space="preserve"><value>搜尋「{0}」</value></data>
+  <data name="Settings_Agent_CallAborted" xml:space="preserve"><value>已中斷</value></data>
+  <data name="Settings_Agent_CallFailed" xml:space="preserve"><value>失敗（{0}）</value></data>
+  <data name="Settings_Agent_CallNoTarget" xml:space="preserve"><value>完成</value></data>
+  <data name="Settings_Agent_CallDateFormat" xml:space="preserve"><value>M月d日 HH:mm</value></data>
+  <data name="Settings_Agent_LoadFailed" xml:space="preserve"><value>無法讀取金鑰庫</value></data>
+  <data name="Settings_Agent_LoadFailedDescription" xml:space="preserve"><value>{0}，請稍後重試</value></data>
+  <data name="Settings_Agent_Permission" xml:space="preserve"><value>權限</value></data>
+  <data name="Settings_Agent_PermissionDescription" xml:space="preserve"><value>用前確認：Agent 每次使用前，Pane 都會跳出視窗詢問</value></data>
+  <data name="Settings_Agent_PermissionDirect" xml:space="preserve"><value>直接用</value></data>
+  <data name="Settings_Agent_PermissionConfirm" xml:space="preserve"><value>用前確認</value></data>
+  <data name="Settings_Agent_Multiline" xml:space="preserve"><value>多行輸入</value></data>
+  <data name="Settings_Agent_SingleLine" xml:space="preserve"><value>單行輸入</value></data>
+  <data name="Settings_Agent_MultilineDescription" xml:space="preserve"><value>適合私鑰、憑證等多行內容，換行原樣保存</value></data>
+  <data name="Settings_Agent_MultilinePlaceholder" xml:space="preserve"><value>貼上私鑰等多行內容</value></data>
+  <data name="Settings_Agent_NoteTooLong" xml:space="preserve"><value>說明最多 200 個字</value></data>
+  <data name="Settings_Agent_TestDescription" xml:space="preserve"><value>用該金鑰向服務發一次唯讀請求，檢查是否有效</value></data>
+  <data name="Settings_Agent_Testing" xml:space="preserve"><value>測試中…</value></data>
+  <data name="Settings_Agent_TestValid" xml:space="preserve"><value>有效 · HTTP {0} · {1} ms</value></data>
+  <data name="Settings_Agent_TestRejected" xml:space="preserve"><value>被拒絕 · HTTP {0}</value></data>
+  <data name="Settings_Agent_TestUnknown" xml:space="preserve"><value>無法判斷 · HTTP {0}</value></data>
+  <data name="Settings_Agent_TestUnreachable" xml:space="preserve"><value>無法連線：{0}</value></data>
+  <data name="Settings_Agent_TestUnreachableNoReason" xml:space="preserve"><value>無法連線</value></data>
+  <data name="Settings_Agent_TestUnsupported" xml:space="preserve"><value>無法測試</value></data>
+  <data name="Settings_Agent_TestUnsupportedHint" xml:space="preserve"><value>未知服務需要填寫服務位址才能測試</value></data>
+  <data name="Clipboard_SensitiveMore" xml:space="preserve"><value>共 {0} 處敏感內容</value></data>
+  <data name="Clipboard_SensitiveKey" xml:space="preserve"><value>金鑰</value></data>
+  <data name="Clipboard_SensitivePrivateKey" xml:space="preserve"><value>私鑰</value></data>
+  <data name="Clipboard_SensitiveUrlToken" xml:space="preserve"><value>帶 Token 的連結</value></data>
+  <data name="Clipboard_SensitiveContent" xml:space="preserve"><value>敏感內容</value></data>
+  <data name="Clipboard_SensitiveSummary" xml:space="preserve"><value>{0} · {1}</value></data>
+  <data name="Clipboard_MarkSensitive" xml:space="preserve"><value>標為敏感</value></data>
+  <data name="Clipboard_UnmarkSensitive" xml:space="preserve"><value>取消敏感</value></data>
+  <data name="Clipboard_AutoSensitive" xml:space="preserve"><value>恢復自動識別</value></data>
+  <data name="Module_Agent_Description" xml:space="preserve"><value>讓本機的 AI 工具讀取剪貼簿歷史和備忘錄、使用金鑰庫中的金鑰；敏感條目只給類型和首尾幾位，金鑰庫只存本機</value></data>
+  <data name="Module_Agent_WithClipboard" xml:space="preserve"><value>與剪貼簿搭配使用：AI 工具可查看和搜尋剪貼簿歷史</value></data>
+  <data name="Module_Agent_WithMemo" xml:space="preserve"><value>與備忘錄搭配使用：AI 工具可查看、搜尋、新增和追加備忘錄</value></data>
+  <data name="Setup_PathBlocked" xml:space="preserve"><value>未能將 pane 命令加入 PATH，可手動將 {0} 加入使用者環境變數 PATH</value></data>
+  <data name="Agent_Memo_Unavailable" xml:space="preserve"><value>備忘錄尚未載入完成</value></data>
+  <data name="Agent_Invalid_MemoTag" xml:space="preserve"><value>須為 1 至 30 個字元</value></data>
+  <data name="Agent_Guide_Param" xml:space="preserve"><value>- `{0}`：{1}</value></data>
+  <data name="Agent_Guide_Example" xml:space="preserve"><value>- 範例：`{0}`</value></data>
+  <data name="Agent_Summary_Guide" xml:space="preserve"><value>輸出目前可用命令的使用指南（Markdown）</value></data>
+  <data name="Agent_Summary_Capabilities" xml:space="preserve"><value>查詢 Agent 能力啟用狀態、各功能可用性及目前可用命令清單</value></data>
+  <data name="Agent_Summary_Version" xml:space="preserve"><value>查詢正在執行的 Pane 版本、入口版本及契約版本</value></data>
+  <data name="Agent_Summary_ClipList" xml:space="preserve"><value>列出剪貼簿歷史，按複製時間從新到舊排列</value></data>
+  <data name="Agent_Summary_ClipSearch" xml:space="preserve"><value>搜尋剪貼簿歷史，匹配文字正文、檔案名稱、來源應用程式和視窗標題（敏感條目不匹配正文）</value></data>
+  <data name="Agent_Summary_ClipRead" xml:space="preserve"><value>讀取指定剪貼簿條目的完整內容；敏感條目僅返回中繼資料，圖片返回暫存 PNG 路徑</value></data>
+  <data name="Agent_Summary_MemoList" xml:space="preserve"><value>列出備忘錄，固定條目在前，其餘按修改時間從新到舊排列</value></data>
+  <data name="Agent_Summary_MemoSearch" xml:space="preserve"><value>搜尋備忘錄標題、正文、拼音和標籤（敏感片段不參與匹配）</value></data>
+  <data name="Agent_Summary_MemoRead" xml:space="preserve"><value>讀取指定備忘錄的完整正文，辨識出的金鑰片段自動取代為遮罩並列出 parts</value></data>
+  <data name="Agent_Summary_MemoAdd" xml:space="preserve"><value>新建一條備忘錄，第一行作為標題；啟用同步後將同步至其他裝置</value></data>
+  <data name="Agent_Summary_MemoAppend" xml:space="preserve"><value>在指定備忘錄末尾追加內容，與原文之間自動空一行</value></data>
+  <data name="Agent_Summary_SecretAdd" xml:space="preserve"><value>按參照將剪貼簿或備忘錄中的金鑰存入金鑰庫，明文不經命令列傳入或回顯</value></data>
+  <data name="Agent_Summary_SecretList" xml:space="preserve"><value>列出金鑰庫中的金鑰中繼資料，按名稱排序，不返回金鑰值</value></data>
+  <data name="Agent_Summary_SecretGet" xml:space="preserve"><value>讀取指定金鑰的值；預設僅輸出值本身（不帶換行），加 --json 返回 JSON</value></data>
+  <data name="Agent_Summary_SecretRun" xml:space="preserve"><value>將金鑰注入子程式環境變數並執行指定程式，自動遮罩輸出中的金鑰值</value></data>
+  <data name="Agent_Summary_SecretTest" xml:space="preserve"><value>向對應服務傳送最小唯讀請求，驗證金鑰是否有效</value></data>
+  <data name="Agent_Summary_SecretRemove" xml:space="preserve"><value>從金鑰庫中刪除指定金鑰及其加密資料</value></data>
+  <data name="Agent_Example_Guide" xml:space="preserve"><value>pane guide</value></data>
+  <data name="Agent_Example_Capabilities" xml:space="preserve"><value>pane capabilities</value></data>
+  <data name="Agent_Example_Version" xml:space="preserve"><value>pane --version</value></data>
+  <data name="Agent_Example_ClipList" xml:space="preserve"><value>pane clip list --type image --limit 5</value></data>
+  <data name="Agent_Example_ClipSearch" xml:space="preserve"><value>pane clip search 會議 --type text --limit 10</value></data>
+  <data name="Agent_Example_ClipRead" xml:space="preserve"><value>pane clip read 77c2… --out D:\圖片\shot.png</value></data>
+  <data name="Agent_Example_MemoList" xml:space="preserve"><value>pane memo list --tag 工作 --limit 10</value></data>
+  <data name="Agent_Example_MemoSearch" xml:space="preserve"><value>pane memo search 週會 --limit 10</value></data>
+  <data name="Agent_Example_MemoRead" xml:space="preserve"><value>pane memo read mE3kQ9x2…</value></data>
+  <data name="Agent_Example_MemoAdd" xml:space="preserve"><value>pane memo add --text "週會結論" --tag 工作</value></data>
+  <data name="Agent_Example_MemoAppend" xml:space="preserve"><value>pane memo append mE3kQ9x2… --text "待辦：確認下週排程"</value></data>
+  <data name="Agent_Example_SecretAdd" xml:space="preserve"><value>pane secret add DEEPSEEK_API_KEY --from-clip 9a0e3c… --service DeepSeek --tag ai</value></data>
+  <data name="Agent_Example_SecretList" xml:space="preserve"><value>pane secret list --tag ai</value></data>
+  <data name="Agent_Example_SecretGet" xml:space="preserve"><value>pane secret get OPENAI_API_KEY</value></data>
+  <data name="Agent_Example_SecretRun" xml:space="preserve"><value>pane secret run DEEPSEEK_API_KEY:OPENAI_API_KEY -- python app.py</value></data>
+  <data name="Agent_Example_SecretTest" xml:space="preserve"><value>pane secret test OPENAI_API_KEY</value></data>
+  <data name="Agent_Example_SecretRemove" xml:space="preserve"><value>pane secret remove OPENAI_API_KEY</value></data>
+  <data name="Agent_Param_GuideJson" xml:space="preserve"><value>改以 JSON 格式包裝指南正文與 api 版本</value></data>
+  <data name="Agent_Param_ClipType" xml:space="preserve"><value>按類型篩選，可選 text、code、link、color、image、files 或 text-like</value></data>
+  <data name="Agent_Param_ClipApp" xml:space="preserve"><value>按來源應用程式名稱前綴篩選，不區分大小寫</value></data>
+  <data name="Agent_Param_ClipSince" xml:space="preserve"><value>起始複製時間，支援 ISO 8601 或相對時間（例如 30m、2h、7d）</value></data>
+  <data name="Agent_Param_ClipUntil" xml:space="preserve"><value>截止複製時間，格式同 --since</value></data>
+  <data name="Agent_Param_ClipPinned" xml:space="preserve"><value>僅返回已固定的條目</value></data>
+  <data name="Agent_Param_FilterTag" xml:space="preserve"><value>按標籤篩選，可重複指定多個，須同時滿足</value></data>
+  <data name="Agent_Param_Limit" xml:space="preserve"><value>每頁返回條數，預設 20，最大 200</value></data>
+  <data name="Agent_Param_Cursor" xml:space="preserve"><value>翻頁游標，傳入上一頁返回的 next_cursor</value></data>
+  <data name="Agent_Param_ClipQuery" xml:space="preserve"><value>搜尋詞，不區分大小寫，不能為空</value></data>
+  <data name="Agent_Param_ClipId" xml:space="preserve"><value>剪貼簿條目 ID，來自 clip list 或 clip search</value></data>
+  <data name="Agent_Param_ClipMaxChars" xml:space="preserve"><value>文字條目最多返回的字元數，預設 200000</value></data>
+  <data name="Agent_Param_ClipStart" xml:space="preserve"><value>文字條目的起始字元位置（從 0 開始），用於分段續讀</value></data>
+  <data name="Agent_Param_ClipOut" xml:space="preserve"><value>僅圖片條目：將圖片寫入指定路徑（相對路徑按目前工作目錄解析）</value></data>
+  <data name="Agent_Param_ClipOverwrite" xml:space="preserve"><value>僅圖片條目：與 --out 同用，目標檔案已存在時覆蓋</value></data>
+  <data name="Agent_Param_ClipFetch" xml:space="preserve"><value>僅圖片條目：原圖不在本機時從 Pane 雲下載原圖，不能與 --thumbnail 同用</value></data>
+  <data name="Agent_Param_ClipThumbnail" xml:space="preserve"><value>僅圖片條目：改為讀取縮圖，不能與 --fetch 同用</value></data>
+  <data name="Agent_Param_MemoPinned" xml:space="preserve"><value>僅返回已固定的備忘錄</value></data>
+  <data name="Agent_Param_MemoQuery" xml:space="preserve"><value>搜尋詞，不能為空</value></data>
+  <data name="Agent_Param_MemoSearchLimit" xml:space="preserve"><value>最多返回條數，預設 20，最大 200</value></data>
+  <data name="Agent_Param_MemoId" xml:space="preserve"><value>備忘錄 ID，來自 memo list 或 memo search</value></data>
+  <data name="Agent_Param_MemoAddText" xml:space="preserve"><value>備忘錄正文，不能與 --stdin 同用</value></data>
+  <data name="Agent_Param_MemoAddStdin" xml:space="preserve"><value>從管道標準輸入讀取 UTF-8 正文（上限 1 MB），不能與 --text 同用</value></data>
+  <data name="Agent_Param_MemoAppendText" xml:space="preserve"><value>待追加的文字，不能與 --stdin 同用</value></data>
+  <data name="Agent_Param_MemoAppendStdin" xml:space="preserve"><value>從管道標準輸入讀取待追加的 UTF-8 內容（上限 1 MB），不能與 --text 同用</value></data>
+  <data name="Agent_Param_AddTag" xml:space="preserve"><value>附加標籤，可重複指定多個</value></data>
+  <data name="Agent_Param_SecretAddName" xml:space="preserve"><value>金鑰名稱，須以字母或底線開頭，僅含字母、數字和底線，最多 64 個字元</value></data>
+  <data name="Agent_Param_SecretAddFromClip" xml:space="preserve"><value>來源剪貼簿條目 ID，存入後單金鑰條目預設從剪貼簿歷史刪除</value></data>
+  <data name="Agent_Param_SecretAddFromMemo" xml:space="preserve"><value>來源備忘錄 ID，不能與 --from-clip 同用；備忘錄原文不變</value></data>
+  <data name="Agent_Param_SecretAddPart" xml:space="preserve"><value>條目含多個敏感片段時指定片段編號（從 1 開始），按 details.parts 選擇</value></data>
+  <data name="Agent_Param_SecretAddType" xml:space="preserve"><value>金鑰類型，可選 api_key、token、webhook、connection_string 或 other，省略時自動推斷</value></data>
+  <data name="Agent_Param_SecretService" xml:space="preserve"><value>所屬服務名稱，例如 OpenAI、DeepSeek</value></data>
+  <data name="Agent_Param_SecretDescription" xml:space="preserve"><value>金鑰說明，不超過 200 個字元</value></data>
+  <data name="Agent_Param_SecretEndpoint" xml:space="preserve"><value>服務位址，須以 http:// 或 https:// 開頭</value></data>
+  <data name="Agent_Param_SecretKeepClip" xml:space="preserve"><value>存入後強制保留來源剪貼簿條目，不能與 --remove-clip 同用</value></data>
+  <data name="Agent_Param_SecretRemoveClip" xml:space="preserve"><value>存入後強制刪除來源剪貼簿條目，不能與 --keep-clip 同用</value></data>
+  <data name="Agent_Param_SecretReplace" xml:space="preserve"><value>同名金鑰已存在時覆蓋其值，並僅更新本次傳入的中繼資料</value></data>
+  <data name="Agent_Param_SecretListQuery" xml:space="preserve"><value>在名稱、服務名、說明和標籤中搜尋，不區分大小寫</value></data>
+  <data name="Agent_Param_SecretListType" xml:space="preserve"><value>按類型篩選，可選 api_key、token、webhook、connection_string 或 other</value></data>
+  <data name="Agent_Param_SecretGetName" xml:space="preserve"><value>金鑰名稱，僅支援金鑰庫中已儲存的金鑰</value></data>
+  <data name="Agent_Param_SecretRunNames" xml:space="preserve"><value>注入的金鑰名稱，寫成 NAME:VAR 可指定不同的環境變數名，可重複指定多個</value></data>
+  <data name="Agent_Param_SecretRunFromClip" xml:space="preserve"><value>直接取用剪貼簿條目的值而不存入金鑰庫，須與 --as 成組配對</value></data>
+  <data name="Agent_Param_SecretRunPart" xml:space="preserve"><value>跟在 --from-clip 後，條目含多個敏感片段時指定片段編號（從 1 開始）</value></data>
+  <data name="Agent_Param_SecretRunAs" xml:space="preserve"><value>為對應的 --from-clip 指定注入的環境變數名，須符合變數名格式</value></data>
+  <data name="Agent_Param_SecretRunCommandSyntax" xml:space="preserve"><value>-- 程式 [參數…]</value></data>
+  <data name="Agent_Param_SecretRunCommand" xml:space="preserve"><value>子程式及參數，位於 -- 之後，結束碼原樣透傳</value></data>
+  <data name="Agent_Param_SecretTestName" xml:space="preserve"><value>待驗證的金鑰名稱</value></data>
+  <data name="Agent_Param_Timeout" xml:space="preserve"><value>等待使用者確認的最長秒數，5～600，預設 90；僅用到設為「用前確認」的金鑰時生效</value></data>
+  <data name="Agent_Param_SecretTestTimeout" xml:space="preserve"><value>請求逾時秒數，預設 15</value></data>
+  <data name="Agent_Param_SecretRemoveName" xml:space="preserve"><value>待刪除的金鑰名稱</value></data>
 </root>

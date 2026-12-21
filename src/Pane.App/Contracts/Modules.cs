@@ -19,6 +19,7 @@ public static class ModuleIds
     public const string Cloud = "cloud";   // Pane 云：账号、云同步、会员下载（2026-11-24，docs/cloud.md「总体」，Contracts/Cloud.cs）
     public const string Screenshot = "screenshot";   // 截图（2026-11-27，165，Contracts/Screenshot.cs）
     public const string Translation = "translation";   // 翻译（2026-12-09 从「AI」拆出，PANE-47，任务 196，Contracts/Translation.cs）：翻译窗口、各处翻译入口、截图与贴图翻译
+    public const string Agent = "agent";   // Agent 接口与密钥库（2026-12-17，任务 200，Contracts/Agent.cs）。默认停用
 }
 
 /// <summary>「能力」页的分组。</summary>

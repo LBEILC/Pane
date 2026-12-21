@@ -34,4 +34,5 @@ internal sealed class ClipboardBridge : IClipboardHistory
     public void SetTags(string id, IReadOnlyList<string> tags) => target?.SetTags(id, tags);
     public void UpdateTag(string name, string newName, int? color) => target?.UpdateTag(name, newName, color);
     public void DeleteTag(string name) => target?.DeleteTag(name);
+    public void SetSensitive(string id, bool? sensitive) => target?.SetSensitive(id, sensitive);
 }

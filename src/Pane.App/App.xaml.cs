@@ -88,7 +88,7 @@ public sealed partial class App : Application
                 Exit();
                 return;
             }
-            ApplyUiLanguage();if(!demo)Fonts=new Pane.Services.FontCatalog();ApplyUiFont();/* 设计：界面字体 */
+            ApplyUiLanguage();StartAgent();/* 任务 200：Agent 专用管道早于各能力初始化 */if(!demo)Fonts=new Pane.Services.FontCatalog();ApplyUiFont();/* 设计：界面字体 */
             var autostart=new Pane.Services.AutostartService(IsProduction,Environment.ProcessPath!,Store,CreateStartupRegistry(),IsPortable);Autostart=autostart;autostart.Align();
             aiService=new Pane.Services.Ai.AiService(Store);AiSetup=aiService;Ai=demo?new Pane.DesignData.AiSample():aiService;aiService.SetModuleEnabled(false);
             Glass=new GlassParameters(Store.Current.General);
@@ -228,6 +228,7 @@ public sealed partial class App : Application
         // 某个服务清理失败也继续释放其余钩子、热键与窗口。
         void Clean(Action action){try{action();}catch(Exception error){Environment.ExitCode=1;ReportCrash(error);}}
         Clean(()=>(Updates as IDisposable)?.Dispose());
+        Clean(StopAgent);
         Clean(CloseScreenshot);
         foreach(var pin in pins.ToArray()) Clean(pin.Close);
         Clean(()=>screenshot?.Dispose());

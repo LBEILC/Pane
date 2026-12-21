@@ -88,7 +88,7 @@ internal static class SyncData
         "Ai.Disabled", "SuperPanel.Enabled", "FolderJump.Enabled", "Clipboard.Enabled"
     ];
     internal static bool IsLocal(string path) => Local.Contains(path) || path.StartsWith("Modules.", StringComparison.Ordinal)
-        || path.StartsWith("Ai.Translation.", StringComparison.Ordinal);
+        || path.StartsWith("Ai.Translation.", StringComparison.Ordinal) || path.StartsWith("Agent.", StringComparison.Ordinal);
     internal static JsonObject Leaves(PaneSettings settings)
     {
         var flat = new JsonObject();
@@ -165,6 +165,7 @@ internal static class SyncData
         var next = root.Deserialize(SettingsJson.Default.PaneSettings)!;
         SettingsStore.Validate(next);
         return next with { SyncOptions = current.SyncOptions,
+            Agent = current.Agent,
             Ai = next.Ai with { Translation = current.Ai.Translation },
             AppLibrary = patch.ContainsKey("AppLibrary.Layout") ? next.AppLibrary :
                 next.AppLibrary with { Layout = current.AppLibrary.Layout } };

@@ -13,6 +13,8 @@ internal interface ISetupIntegration
     void Restore(object snapshot);
     bool Apply(string version, long bytes, SetupOptions options);
     void Remove();
+    /// <summary>最近一次 Apply 想把 &lt;安装目录&gt;\bin 写进用户 PATH 但被拦了（任务 200 3.5）。</summary>
+    bool PathBlocked => false;
 }
 internal interface ISetupProcesses
 {
@@ -32,15 +34,17 @@ internal sealed class SetupService : ISetupService, IUninstallService
     readonly Func<string, Task>? restoreWinV;
     readonly Action<string, string>? move;
     readonly Action<int>? delay;
+    readonly Action<string, string>? moveEntry;
     string step = "开始操作", operationSource = ""; // 不翻译：日志
     string? operationTarget;
     bool uninstalling;
     public SetupService(SetupPaths paths, string source, string version, ISetupIntegration integration,
-        ISetupProcesses processes, Action<string, string>? copy = null, bool autoUpdate = false, Func<string, Task>? restoreWinV = null, Action<string, string>? move = null, Action<int>? delay = null)
+        ISetupProcesses processes, Action<string, string>? copy = null, bool autoUpdate = false, Func<string, Task>? restoreWinV = null, Action<string, string>? move = null, Action<int>? delay = null,
+        Action<string, string>? moveEntry = null)
     {
         this.paths = integration.InstallLocation is { Length: > 0 } location ? paths with { Root = SetupFiles.Full(location) } : paths;
         this.source = source; this.version = version; this.integration = integration; this.processes = processes; this.copy = copy;
-        this.restoreWinV = restoreWinV; this.move = move; this.delay = delay;
+        this.restoreWinV = restoreWinV; this.move = move; this.delay = delay; this.moveEntry = moveEntry;
         integration.SetPaths(this.paths); processes.SetPaths(this.paths);
         AutoUpdate = autoUpdate && (File.Exists(this.paths.Exe) || integration.InstalledVersion != null);
     }
@@ -53,6 +57,8 @@ internal sealed class SetupService : ISetupService, IUninstallService
     public void LaunchInstalled() => processes.Launch();
     internal Task Operation { get; private set; } = Task.CompletedTask;
     public bool AutostartBlocked { get; private set; }
+    // 安装完成页据此提示手动把 <安装目录>\bin 加进 PATH（PANE-98）。
+    public bool PathBlocked => integration.PathBlocked;
     public Task InstallAsync(SetupOptions options, IProgress<SetupProgress> progress)
     {
         AutostartBlocked = false;
@@ -78,6 +84,7 @@ internal sealed class SetupService : ISetupService, IUninstallService
         object? snapshot = null;
         byte[]? previousUninstaller = null;
         bool uninstallerChanged = false;
+        SetupEntryDeploy? entry = null;
         try
         {
             Track("备份卸载程序", paths.Uninstaller); SetupFiles.Check(paths.Uninstaller); // 不翻译：日志
@@ -97,6 +104,14 @@ internal sealed class SetupService : ISetupService, IUninstallService
             if (Directory.Exists(old)) { Move(old, previous); movedOld = true; }
             if (Directory.Exists(paths.App)) { Move(paths.App, old); movedCurrent = true; }
             Move(stage, paths.App); activated = true;
+            // 命令行入口（任务 200 3.5）：app\bin 留作增量更新的基线，复制一份到 <安装目录>\bin。
+            string entrySource = Path.Combine(paths.App, "bin");
+            if (SetupEntryDeploy.Available(entrySource))
+            {
+                Track("部署命令行入口", entrySource, paths.Bin); // 不翻译：日志
+                entry = new SetupEntryDeploy(entrySource, paths.Bin);
+                entry.Apply(moveEntry);
+            }
             progress.Report(new(.8, Strings.Setup_CreatingRegistration));
             Track("登记安装", paths.Root, paths.Data); // 不翻译：日志
             SetupFiles.Check(paths.Uninstaller);
@@ -112,6 +127,7 @@ internal sealed class SetupService : ISetupService, IUninstallService
             {
                 if (uninstallerChanged)
                 { SetupFiles.Check(paths.Uninstaller); if (previousUninstaller == null) File.Delete(paths.Uninstaller); else File.WriteAllBytes(paths.Uninstaller, previousUninstaller); }
+                if (entry != null) { Track("回滚命令行入口", paths.Bin); entry.Rollback(); } // 不翻译：日志
                 if (activated) Move(paths.App, stage);
                 if (movedCurrent) Move(old, paths.App);
                 if (movedOld) Move(previous, old);
@@ -132,6 +148,7 @@ internal sealed class SetupService : ISetupService, IUninstallService
         }
         // 提交点之后的历史副本清理不再触发回滚，以免已部分删除的 previous 覆盖完好的旧版。
         if (movedOld) { try { Track("清理历史副本", previous); SetupFiles.Delete(previous); } catch (IOException error) { Log(error); } catch (UnauthorizedAccessException error) { Log(error); } } // 不翻译：日志
+        if (entry != null) SetupEntryDeploy.CleanupOld(paths.Bin);
         progress.Report(new(1, Strings.Setup_InstallComplete));
     }
     public Task UninstallAsync(bool removeData, IProgress<SetupProgress> progress) => Operation = Task.Run(() =>
@@ -150,6 +167,7 @@ internal sealed class SetupService : ISetupService, IUninstallService
             progress.Report(new(.6, Strings.Setup_DeletingFiles));
             foreach (string name in new[] { "app", "app.old", "app.new", "app.previous" }) { Track("删除程序", Path.Combine(paths.Root, name)); SetupFiles.Delete(Path.Combine(paths.Root, name)); } // 不翻译：日志
             Track("删除卸载程序", paths.Uninstaller); SetupFiles.Check(paths.Uninstaller); File.Delete(paths.Uninstaller); // 不翻译：日志
+            Track("删除命令行入口", paths.Bin); DeleteEntry(); // 不翻译：日志
             if (removeData) { progress.Report(new(.85, Strings.Setup_DeletingData)); Track("删除数据", paths.Data); SetupFiles.Delete(paths.Data); } // 不翻译：日志
             operation.Dispose();
             if (Directory.Exists(paths.Root) && !Directory.EnumerateFileSystemEntries(paths.Root).Any())
@@ -158,6 +176,20 @@ internal sealed class SetupService : ISetupService, IUninstallService
         }
         catch (Exception error) { Log(error); throw Failure(error); }
     });
+    // 停掉 Pane 后，阻塞中的 pane.exe 会随连接断开很快退出；稍等再删。仍删不掉只记日志，不让卸载失败。
+    void DeleteEntry()
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try { SetupFiles.Delete(paths.Bin); return; }
+            // 只对占用、拒绝访问重试；链接检查失败照现有规矩直接失败。
+            catch (Exception error) when (error is UnauthorizedAccessException || (uint)error.HResult is 0x80070020 or 0x80070005 or 0x80070091)
+            {
+                if (attempt >= 10) { Log(error); return; }
+                (delay ?? Thread.Sleep)(200);
+            }
+        }
+    }
     IDisposable Lock()
     {
         try

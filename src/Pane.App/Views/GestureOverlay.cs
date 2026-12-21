@@ -19,7 +19,7 @@ public sealed class GestureOverlay : IDisposable
     readonly GestureTrail trail = new();
     internal readonly GlassPanel Panel;
     (int X, int Y)? anchor;
-    bool freshGesture;
+    bool freshGesture, released;
     long hideAt;
 
     public GestureOverlay(GlassParameters glass)
@@ -43,6 +43,7 @@ public sealed class GestureOverlay : IDisposable
     {
         anchor = (x, y);
         freshGesture = true;
+        released = false;
         if (!ShowTrail) return;
         trail.MotionSpeed = glass.Current.MotionSpeed;
         trail.Begin(x, y, color ?? Accent());
@@ -57,6 +58,7 @@ public sealed class GestureOverlay : IDisposable
 
     public void TrailEnd()
     {
+        released = true;
         trail.End(FadeTrail);
         // 松开后还停在「画的过程中」的提示（取消、超时、按点击补发等没有结果提示的路径）：兜底收起。
         // 有结果提示时它会带着自己的停留时间覆盖掉这个
@@ -91,7 +93,9 @@ public sealed class GestureOverlay : IDisposable
             GestureHintKind.Cancelled => 700,
             GestureHintKind.Failed => 2400,   // 带一句原因，留够读的时间
             GestureHintKind.Notice => 1200,
-            _ => 0,
+            // 「画的过程中」的进度可能晚于松开才排到界面线程（按住滚轮类命令在滚动时就执行，松开后不再有结果提示）：
+            // 已经松开就按兜底时间收起，否则会一直挂到下一笔手势
+            _ => released ? 600 : 0,
         };
         hideAt = delay == 0 ? 0 : Environment.TickCount64 + (long)(delay * glass.Current.MotionSpeed);
     }

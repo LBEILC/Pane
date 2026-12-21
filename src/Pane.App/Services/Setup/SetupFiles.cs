@@ -111,6 +111,8 @@ internal sealed record SetupPaths(string Root, string Data)
     public string App => Path.Combine(Root, "app");
     public string Uninstaller => Path.Combine(Root, "Uninstall Pane.exe");
     public string Exe => Path.Combine(App, "Pane.App.exe");
+    /// <summary>命令行入口目录（任务 200 3.5）：只放 pane.exe 和 skill\SKILL.md，放出后加进用户 PATH 的就是它。</summary>
+    public string Bin => Path.Combine(Root, "bin");
     public static SetupPaths Production => new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Pane"), Pane.Settings.SettingsStore.ProductionDirectory);
     public static SetupPaths Isolated(string root)
     {

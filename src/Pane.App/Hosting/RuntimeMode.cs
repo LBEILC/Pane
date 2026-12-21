@@ -37,10 +37,12 @@ internal sealed record RuntimeMode(bool IsProduction,string DataDirectory,bool I
             FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
     }
 }
-internal enum LaunchCommand { Show,Autostart,Exit,Invalid }
+// Background（任务 200 3.4）：pane 命令行在 Pane 没运行时拉起用。行为同 Autostart（不弹启动器、不抢前台；已有实例在运行时直接退出），
+// 但不写开机启动诊断日志 logs/autostart.log，免得把命令行拉起混进开机启动统计。
+internal enum LaunchCommand { Show,Autostart,Exit,Invalid,Background }
 internal static class LaunchArguments
 {
     public static LaunchCommand Parse(string[] args)=>args.Length==0?LaunchCommand.Show:args.Length!=1?LaunchCommand.Invalid:args[0] switch {
-        "--exit"=>LaunchCommand.Exit,"--autostart"=>LaunchCommand.Autostart,_=>LaunchCommand.Invalid
+        "--exit"=>LaunchCommand.Exit,"--autostart"=>LaunchCommand.Autostart,"--background"=>LaunchCommand.Background,_=>LaunchCommand.Invalid
     };
 }

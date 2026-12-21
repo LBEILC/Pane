@@ -27,10 +27,21 @@ public sealed partial class MemoView : UserControl, ISecondaryView, IDisposable
     readonly DispatcherTimer copiedTimer = new() { Interval = TimeSpan.FromMilliseconds(1200) };
     readonly List<(string Id, Border Row)> rows = [];
     string? selected;           // 选中的 id；DraftId = 新建的空白；null = 没有选中
+    string? unsavedId;          // 当前已向 INoteEditing 登记为有未保存修改的 id（任务 200 11.3）
     string draftText = "";
     bool preview, topmost, loading, loadingQuery;
     Note? deleted;
     MarkdownStyle? style;
+
+    /// <summary>向存储登记/撤销当前有未保存修改的备忘录 id（任务 200 11.3，由 App.Memo 接线）。</summary>
+    internal Action<string?>? UnsavedNoteChanged { get; set; }
+
+    void SetUnsaved(string? id)
+    {
+        if (unsavedId == id) return;
+        unsavedId = id;
+        UnsavedNoteChanged?.Invoke(id);
+    }
 
     public MemoView(INoteStore store, ISelectionActions output)
     {
@@ -64,6 +75,7 @@ public sealed partial class MemoView : UserControl, ISecondaryView, IDisposable
         Unloaded -= OnUnloaded;
         store.Changed -= OnStoreChanged;
         saveTimer.Stop(); undoTimer.Stop(); copiedTimer.Stop();
+        SetUnsaved(null);
     }
 
     // ---------------- 打开 ----------------
@@ -262,7 +274,7 @@ public sealed partial class MemoView : UserControl, ISecondaryView, IDisposable
     {
         if (loading) return;
         // 程序赋值后 TextChanged 隔一拍才来：内容和存储里的一样就不算修改
-        if (selected is { Length: > 0 } && Current?.Text == EditorText) return;
+        if (selected is { Length: > 0 } && Current?.Text == EditorText) { saveTimer.Stop(); SetUnsaved(null); return; }
         if (selected == DraftId)
         {
             draftText = EditorText;
@@ -277,6 +289,7 @@ public sealed partial class MemoView : UserControl, ISecondaryView, IDisposable
             return;
         }
         saveTimer.Stop(); saveTimer.Start();
+        SetUnsaved(selected);
         UpdateCurrentRow(EditorText);
     }
 
@@ -305,10 +318,11 @@ public sealed partial class MemoView : UserControl, ISecondaryView, IDisposable
     void SaveNow()
     {
         saveTimer.Stop();
-        if (selected is not { Length: > 0 } id || Editor.Visibility != Visibility.Visible && !preview) return;
+        if (selected is not { Length: > 0 } id || Editor.Visibility != Visibility.Visible && !preview) { SetUnsaved(null); return; }
         var note = store.All.FirstOrDefault(n => n.Id == id);
-        if (note == null || note.Text == EditorText) return;
-        try { store.Update(id, EditorText); }
+        if (note == null || note.Text == EditorText) { SetUnsaved(null); return; }
+        // 写盘后才撤销登记：先撤销的话，中间到达的 Agent 追加会被这次保存覆盖
+        try { store.Update(id, EditorText); SetUnsaved(null); }
         catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex); }
     }
 

@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- pane.exe：Agent 命令行转话入口（任务 200 第三节）。NativeAOT 单文件，只转话，不读 Pane 数据文件，不加依赖。 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier><PlatformTarget>x64</PlatformTarget>
+    <PublishAot>true</PublishAot><SelfContained>true</SelfContained>
+    <OptimizationPreference>Size</OptimizationPreference><InvariantGlobalization>true</InvariantGlobalization>
+    <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>pane</AssemblyName><RootNamespace>Pane.Cli</RootNamespace>
+    <Product>Pane</Product><AssemblyTitle>Pane 命令行</AssemblyTitle><Description>Pane 命令行</Description><Company>LBEILC</Company>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+  <!-- 未由构建脚本显式传入版本号时，从与 Pane 发版相同的来源（ReleaseNotes）取版本号，不手写。 -->
+  <Target Name="ResolvePaneVersion" BeforeTargets="GetAssemblyVersion;GenerateAssemblyInfo"
+          Condition="'$(FileVersion)' == '' and '$(Version)' == '1.0.0' and Exists('$(MSBuildProjectDirectory)/../../scripts/print-release-version.ps1') and Exists('$(MSBuildProjectDirectory)/../Pane.App/ReleaseNotes/next.json')">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File &quot;$(MSBuildProjectDirectory)/../../scripts/print-release-version.ps1&quot; -NotesDirectory &quot;$(MSBuildProjectDirectory)/../Pane.App/ReleaseNotes&quot;"
+          ConsoleToMSBuild="true" StandardOutputImportance="Low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_PaneReleaseVersion" />
+    </Exec>
+    <PropertyGroup Condition="'$(_PaneReleaseVersion)' != ''">
+      <Version>$(_PaneReleaseVersion)</Version>
+      <VersionPrefix>$(_PaneReleaseVersion)</VersionPrefix>
+      <AssemblyVersion>$(_PaneReleaseVersion).0</AssemblyVersion>
+      <FileVersion>$(_PaneReleaseVersion).0</FileVersion>
+      <InformationalVersion>$(_PaneReleaseVersion)</InformationalVersion>
+    </PropertyGroup>
+  </Target>
+  <ItemGroup>
+    <Compile Include="../Pane.App/Services/Agent/AgentWire.cs" Link="AgentWire.cs" />
+    <Compile Include="../Pane.App/Hosting/ProcessErrorMode.cs" Link="ProcessErrorMode.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="skill/SKILL.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="skill/SKILL.md" />
+  </ItemGroup>
+</Project>

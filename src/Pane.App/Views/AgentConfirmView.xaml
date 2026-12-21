@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Agent 确认面板（设计负责人，PANE-100，任务 200 7.7）。照原型 prototype/ui/confirm.js（<pane-confirm>）、prototype/agent-confirm.html。
+  360 宽，工作区右下角（同定时关机的到点前提醒）：不激活出现、可点、失焦和点外面不收起、置顶。
+  头：盾牌图标 +「claude.exe 请求使用密钥」+ 关闭；命令行（等宽 xs）；密钥列表（锁图块 28 + 名称 + 服务名 · hint）；
+  底：共 N 个密钥（超过 4 个时，列表再露半行）· 剩余秒数 · 另有 N 个请求等待确认；按钮 拒绝（左）| 总是允许、允许一次（主按钮，右）。
+  按钮都不进 Tab 顺序，面板自己拿键盘焦点：被点过之后 Esc = 取消，Enter / 空格不会误点「允许」。
+-->
+<UserControl
+    x:Class="Pane.Views.AgentConfirmView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:loc="using:Pane.Localization"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:c="using:Pane.Views.Controls"
+    xmlns:local="using:Pane.Views"
+    IsTabStop="True" UseSystemFocusVisuals="False">
+
+    <StackPanel Padding="16,14,14,14">
+        <Grid Height="24" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <c:PaneIcon Glyph="shield" Width="16" Height="16" VerticalAlignment="Center" Foreground="{ThemeResource PaneText1Brush}"/>
+            <TextBlock x:Name="TitleText" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"
+                       FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextSm}" FontWeight="SemiBold" Foreground="{ThemeResource PaneText1Brush}"/>
+            <Button x:Name="CloseButton" Grid.Column="2" Style="{StaticResource PaneIconButton}" Width="{StaticResource PaneControlXs}" Height="{StaticResource PaneControlXs}"
+                    CornerRadius="6" Click="OnClose">
+                <c:PaneIcon Glyph="close" Width="14" Height="14"/>
+            </Button>
+        </Grid>
+        <TextBlock x:Name="CommandText" Margin="24,0,2,0" Height="18" TextTrimming="CharacterEllipsis" MaxLines="1"
+                   FontFamily="{StaticResource PaneFontMono}" FontSize="{StaticResource PaneTextXs}" Foreground="{ThemeResource PaneText2Brush}"/>
+        <ScrollViewer x:Name="ListScroll" Margin="0,10,2,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsTabStop="False">
+            <!-- 一行：锁图块 28 + 名称（sm text-1）/ 服务名 · hint（xs text-2，hint 等宽）。颜色走 ThemeResource，跟随面板的深浅色 -->
+            <ItemsControl x:Name="SecretList" IsTabStop="False">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="4"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="local:AgentConfirmRow">
+                        <Grid Height="40" ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Width="28" Height="28" CornerRadius="8" BorderThickness="1" VerticalAlignment="Center"
+                                    Background="{ThemeResource PaneFillControlBrush}" BorderBrush="{ThemeResource PaneStrokeBrush}">
+                                <c:PaneIcon Glyph="lock" Width="14" Height="14" Foreground="{ThemeResource PaneText2Brush}"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" MaxLines="1"
+                                           FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextSm}" Foreground="{ThemeResource PaneText1Brush}"/>
+                                <TextBlock TextTrimming="CharacterEllipsis" MaxLines="1" FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}"
+                                           Foreground="{ThemeResource PaneText2Brush}"><Run Text="{x:Bind Service}"/><Run Text="{x:Bind Hint}" FontFamily="{StaticResource PaneFontMono}"/></TextBlock>
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+        <TextBlock x:Name="FootText" Margin="0,10,2,0" Height="18" TextTrimming="CharacterEllipsis" MaxLines="1"
+                   FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}" Foreground="{ThemeResource PaneText3Brush}"/>
+        <Grid Margin="0,10,2,0" Height="{StaticResource PaneControlSm}" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Button x:Name="DenyButton" Style="{StaticResource PaneTextButton}" Height="{StaticResource PaneControlSm}" VerticalAlignment="Center"
+                    Content="{x:Bind loc:Strings.AgentConfirm_Deny}" Click="OnDeny"/>
+            <Button x:Name="AlwaysButton" Grid.Column="2" Style="{StaticResource PaneTextButton}" Height="{StaticResource PaneControlSm}" VerticalAlignment="Center"
+                    Content="{x:Bind loc:Strings.AgentConfirm_AlwaysAllow}" ToolTipService.ToolTip="{x:Bind loc:Strings.AgentConfirm_AlwaysAllowTip}" Click="OnAlways"/>
+            <Button x:Name="OnceButton" Grid.Column="3" Style="{StaticResource PanePrimaryButton}" Height="{StaticResource PaneControlSm}" MinHeight="0" CornerRadius="14" Padding="16,0,16,0"
+                    FontSize="{StaticResource PaneTextSm}" IsTabStop="False" Background="{StaticResource PaneAccentBrush}"
+                    Content="{x:Bind loc:Strings.AgentConfirm_AllowOnce}" Click="OnOnce"/>
+        </Grid>
+    </StackPanel>
+</UserControl>
