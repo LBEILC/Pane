@@ -193,7 +193,7 @@ public sealed partial class SettingsView : UserControl, IPanelView
         app.Glass.Changed += OnGlassChanged;
         app.MouseStatusChanged += OnMouseStatus;
         app.HotkeyOccupied += OnHotkeyOccupied;
-        if (app.FileSearchStatus is { } fs) fs.Changed += OnFileSearchChanged;
+        if (app.FileSearchStatus is { } fs) fs.Changed += OnFileIndexChanged;
         app.AppIcons.Changed += OnIconsChanged;
         app.AiSetup.Changed += OnAiChanged;
         if (app.Updates is { } up) up.Changed += OnUpdateChanged;
@@ -217,7 +217,7 @@ public sealed partial class SettingsView : UserControl, IPanelView
         app.Glass.Changed -= OnGlassChanged;
         app.MouseStatusChanged -= OnMouseStatus;
         app.HotkeyOccupied -= OnHotkeyOccupied;
-        if (app.FileSearchStatus is { } fs) fs.Changed -= OnFileSearchChanged;
+        if (app.FileSearchStatus is { } fs) fs.Changed -= OnFileIndexChanged;
         app.AppIcons.Changed -= OnIconsChanged;
         app.AiSetup.Changed -= OnAiChanged;
         if (app.Updates is { } up) up.Changed -= OnUpdateChanged;

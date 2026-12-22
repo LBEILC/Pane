@@ -321,10 +321,11 @@ public sealed partial class SettingsView
         };
     }
 
+    static SolidColorBrush StatusBrush(bool ok) => new(ok ? Windows.UI.Color.FromArgb(255, 0x30, 0xa4, 0x6c) : Windows.UI.Color.FromArgb(255, 0xf5, 0xa5, 0x24));
     FrameworkElement Status(bool ok, string text)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        row.Children.Add(new PaneIcon { Glyph = ok ? "check" : "warn", Width = 15, Height = 15, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(ok ? Windows.UI.Color.FromArgb(255, 0x30, 0xa4, 0x6c) : Windows.UI.Color.FromArgb(255, 0xf5, 0xa5, 0x24)) });
+        row.Children.Add(new PaneIcon { Glyph = ok ? "check" : "warn", Width = 15, Height = 15, VerticalAlignment = VerticalAlignment.Center, Foreground = StatusBrush(ok) });
         row.Children.Add(Text(text, SmallProto));
         return row;
     }

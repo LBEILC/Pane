@@ -9,13 +9,15 @@ namespace Pane;
 public sealed partial class App
 {
     bool launcherUsesIndex, libraryUsesIndex;
-    EverythingSearch? sharedFiles;
+    LauncherFileSearch? sharedFiles;
+    NativeFileIndex? fileIndex;
+    NativeFileIndex FileIndex => fileIndex ??= new(System.IO.Path.Combine(Store.DirectoryPath, "file-index"));
     AppLibraryService? library;
     public IAppLibrary? AppLibrary => library;
 
     void EnsureSearch()
     {
-        sharedFiles ??= new(memory: () => launcherSearch?.SearchMemory);
+        sharedFiles ??= new(FileIndex, () => launcherSearch?.SearchMemory);
         if (demo || launcherSearch != null) return;
         launcherSearch = new(Store, new ProcessLauncherIndex(Store.DirectoryPath), sharedFiles,
             new WindowsLauncherExecutor(c => queue.TryEnqueue(() => Command(c))), openTargets: OpenTargets,

@@ -31,12 +31,10 @@ static partial class Program
         if(args.FirstOrDefault()=="--122-hidden"){await HiddenAppHotkeyTest(args[1]);return;}
 #endif
         if(args.Contains("--125")){await RankingTests125();return;}
-        if(args.Contains("--125-perf")){await RankingPerf125();return;}
         if(args.Contains("--173")){await Launcher173Tests();return;}
         if(args.Contains("--171")){await ScreenshotCommandTests();Console.WriteLine($"PASS 171 assertions={checks}");return;}
         if(args.Contains("--151")||args.Contains("--121")){await SearchLearning121Tests();return;}
         if(args.Contains("--120")){await FolderListing120Tests();return;}
-        if(args.Contains("--104-broad")){await BroadQuery(args.Contains("--files-only"));return;}
         if(args.Contains("--101-real")){await TerminalProbe101();return;}
         if(args.Contains("--098")){await DirectHidden098Tests();return;}
         if(args.Contains("--089")){await Web089Tests(args.Contains("--live"));return;}
@@ -134,8 +132,7 @@ static partial class Program
         var timer=Stopwatch.StartNew();var table=new PinyinTable();var index=new WindowsAppCatalog(Path.Combine(AppContext.BaseDirectory,"results","probe")).Build(table,default);var m=index.Metrics;
         Console.WriteLine($"catalog appsFolder={m.AppsFolder};shortcuts={m.Shortcuts};filtered={m.Filtered};duplicates={m.Duplicates};total={m.Total};acceptedShell={m.AcceptedAppsFolder};acceptedLinks={m.AcceptedShortcuts};icons={m.Icons};indexMs={m.Milliseconds:F2};withTableMs={timer.Elapsed.TotalMilliseconds:F2}");
         foreach(var (hr,count) in m.IconFailures)Console.WriteLine($"iconFailure={hr:X8};count={count}");
-        var files=new EverythingSearch();await files.RefreshAsync(default);Console.WriteLine($"everything state={files.State};version={files.Version}");timer.Restart();var rows=await files.SearchAsync("pane",8,default);Console.WriteLine($"everything count={rows.Count};queryMs={timer.Elapsed.TotalMilliseconds:F2};state={files.State}");
-        if(index.Apps.Length==0||files.State!=FileSearchState.Ready||rows.Count==0)Environment.ExitCode=1;
+        if(index.Apps.Length==0)Environment.ExitCode=1;
     }
     sealed class FakeExecutor:ILauncherExecutor
     {

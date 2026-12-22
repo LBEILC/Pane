@@ -83,7 +83,7 @@
   <img src="docs/images/feat-files-light.jpg" alt="文件窗口：左边按类型分类，中间结果，右边预览" width="100%">
 </picture></p>
 
-- **文件**：[Everything](https://www.voidtools.com/) 驱动的文件搜索，按相关度或修改时间排序，按类型分类、预览、拖出文件
+- **文件**：Pane 自带的全盘文件名搜索，不需要另装软件；每次按键立即出结果，多个词用空格隔开，支持 `*.pdf`、`ext:docx`、`!排除`、`项目\报告`；按相关度或修改时间排序，按类型分类、预览、拖出文件
 - **翻译**：边输入边翻译，中文自动译成英文，其余译成你设定的语言（服务见 [翻译](#翻译)）
 - **AI 对话**：多轮对话，可以切换模型；关闭窗口后不保留
 
@@ -275,7 +275,7 @@
 
 **可选的依赖**
 
-- 文件搜索需要 [Everything](https://www.voidtools.com/) 1.4 或更新的版本在运行
+- 文件搜索覆盖 NTFS 格式的固定磁盘。第一次运行在后台建立索引（约 1 分钟），索引保存在数据目录的 `file-index` 中，每 100 万个文件约占 340 MB 磁盘
 - 界面字体默认使用 [MiSans](https://hyperos.mi.com/font)：官方安装包和便携版已内置常用字，未安装 MiSans 的简体系统也能直接显示；已安装完整版 MiSans VF 时优先使用完整版，如需完整字库可从小米官网安装。也可以在 **设置 → 通用 → 字体** 中换成本机任意字体；从源码构建时使用本机字体
 - AI 功能需要 Pane 云会员、你自己的 API Key 或 ChatGPT 账号；在线翻译需要所选服务商的 Key
 
@@ -325,7 +325,7 @@ powershell -ExecutionPolicy Bypass -File src/Pane.App/scripts/build.ps1 -Mode ji
 powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 ```
 
-代码结构：`src/Pane.App`（WinUI 3 界面和服务，每项能力是一个模块）、`src/Pane.Gestures`（手势识别）、`src/Pane.Native`（C++ 鼠标钩子、选区读取、截图、Everything 查询）、`src/Pane.Setup`（安装程序外壳）、`tests/`。
+代码结构：`src/Pane.App`（WinUI 3 界面和服务，每项能力是一个模块）、`src/Pane.Gestures`（手势识别）、`src/Pane.Native`（C++ 鼠标钩子、选区读取、截图、文件名索引）、`src/Pane.Setup`（安装程序外壳）、`tests/`。
 
 想参与开发，先看这几份文档：
 

@@ -9,15 +9,12 @@ namespace Pane.Services.Launcher;
 internal static class LauncherNative
 {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl,CharSet=CharSet.Unicode)] internal delegate void AppRow([MarshalAs(UnmanagedType.LPWStr)]string name,[MarshalAs(UnmanagedType.LPWStr)]string id,[MarshalAs(UnmanagedType.LPWStr)]string target,[MarshalAs(UnmanagedType.LPWStr)]string args,[MarshalAs(UnmanagedType.LPWStr)]string parsing,int source);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl,CharSet=CharSet.Unicode)] internal delegate void FileRow([MarshalAs(UnmanagedType.LPWStr)]string name,[MarshalAs(UnmanagedType.LPWStr)]string folder,int isFolder);
     [DllImport("Pane.Native.dll",CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherEnumerate(AppRow callback);
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherResolveEntry(string parsing,StringBuilder target,StringBuilder args,StringBuilder icon,out int index,StringBuilder startLink);
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherResolve(string parsing,StringBuilder target,StringBuilder args,StringBuilder icon,out int index);
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherResourceIcon(string path,int index,string output,out int width,out int height);
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherIcon(string parsing,string output);
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherPackagePath(string id,StringBuilder path,int capacity);
-    [DllImport("Pane.Native.dll",CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneEverythingVersion([Out]int[] version);
-    [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneEverythingQuery(string query,int limit,FileRow callback);
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherOpen(string target,int packaged);
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherReveal(string path);
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherCopy(string text,int mode);
@@ -141,41 +138,24 @@ internal sealed class WindowsLauncherExecutor(Action<string> showPanel,Func<stri
 }
 internal sealed class LauncherFileRows(IReadOnlyList<LauncherItem> rows,int total):List<LauncherItem>(rows) { public int Total {get;}=total; }
 internal interface ILauncherFiles { Task<IReadOnlyList<LauncherItem>> SearchAsync(string query,int limit,CancellationToken token); }
-internal sealed class EverythingSearch(IEverythingIpc? ipc=null, Func<SearchMemory?>? memory=null):ILauncherFiles,IFileSearchStatus
+internal sealed class LauncherFileSearch(IFileIndex index, Func<SearchMemory?>? memory=null):ILauncherFiles,IFileSearchStatus
 {
-    readonly SemaphoreSlim gate=new(1);readonly object sync=new();
-    public FileSearchState State {get;private set;}=FileSearchState.NotRunning;
-    public string? Version {get;private set;}
+    readonly object sync=new();
+    FileIndexStatus last=new(FileSearchState.Building,0);
+    public FileSearchState State {get{lock(sync)return last.State;}}
+    public int Items {get{lock(sync)return last.Items;}}
     public event EventHandler? Changed;
-    void Set(FileSearchState state,string? version){bool changed;lock(sync){changed=State!=state||Version!=version;State=state;Version=version;}if(changed)Changed?.Invoke(this,EventArgs.Empty);}
-    public async Task RefreshAsync(CancellationToken cancellationToken)
-    {
-        if(!await gate.WaitAsync(0,cancellationToken))return;
-        try {await Task.Run(()=>{cancellationToken.ThrowIfCancellationRequested();var v=new int[4];int result=LauncherNative.PaneEverythingVersion(v);Set(result==1?FileSearchState.Ready:result==0?FileSearchState.NotRunning:FileSearchState.Unsupported,result==1?string.Join('.',v):null);},cancellationToken);}finally{gate.Release();}
-    }
+    void Update(){var status=index.Status;bool changed;lock(sync){changed=status!=last;last=status;}if(changed)Changed?.Invoke(this,EventArgs.Empty);}
+    public Task RefreshAsync(CancellationToken cancellationToken){cancellationToken.ThrowIfCancellationRequested();index.Warm();Update();return Task.CompletedTask;}
+    public Task RebuildAsync(CancellationToken cancellationToken){cancellationToken.ThrowIfCancellationRequested();index.Rebuild();Update();return Task.CompletedTask;}
     public async Task<IReadOnlyList<LauncherItem>> SearchAsync(string query,int limit,CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();if(query.Length<2||!await gate.WaitAsync(0,token))return [];
+        token.ThrowIfCancellationRequested();
+        query=query.Trim();if(query.Length<2)return [];
+        bool plain=FileRanking.Plain(query);
         try{
-            var endpoint = ipc ?? new EverythingIpc();
-            EverythingPage page;
-            bool rank = FileRanking.Plain(query) && !string.IsNullOrWhiteSpace(query);
-            if (rank)
-            {
-                using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
-                budget.CancelAfter(150);
-                try
-                {
-                    var head = await FileRanking.HeadAsync(endpoint,query.Trim(),q => q,memory?.Invoke()?.FileIds(query) ?? [],budget.Token,150,true,125).ConfigureAwait(false);
-                    token.ThrowIfCancellationRequested();
-                    page = new(head.Items.Take(limit).ToArray(),head.Total);
-                }
-                catch (OperationCanceledException) when (!token.IsCancellationRequested) { return []; }
-            }
-            else page = await endpoint.QueryAsync(query,0,limit,1,token,150).ConfigureAwait(false);
-            return new LauncherFileRows(page.Items.Select(hit=>FileSource.Item(hit,LauncherGroups.Files,rank ? hit.Highlights : FileSearch.Highlights(hit.Name,query))).ToArray(),page.Total);
-        }catch(TimeoutException){return [];}
-        catch(FileSearchUnavailableException){Set(FileSearchState.Unsupported,null);return [];}
-        finally{gate.Release();}
+            var (page,_)=await FileSearch.HeadAsync(index,new(query,FileCategory.All,FileSort.Relevance),plain?memory?.Invoke()?.FileIds(query)??[]:[],limit,token).ConfigureAwait(false);
+            return new LauncherFileRows(page.Items.Select(hit=>FileSource.Item(hit,LauncherGroups.Files,plain?FileRanking.Highlight(hit,query).Highlights:FileSearch.Highlights(hit.Name,query))).ToArray(),page.Total);
+        }catch(FileSearchUnavailableException){Update();return [];}
     }
 }

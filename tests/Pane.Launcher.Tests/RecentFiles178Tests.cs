@@ -48,7 +48,7 @@ static partial class Program
         string[] order = ["old", "folder", "second.pdf", "first.txt", "virtual", "missing.txt"];
         for (int i = 0; i < order.Length; i++)
             File.SetLastWriteTimeUtc(Path.Combine(links, order[i] + ".lnk"), opened.AddMinutes(i));
-        FileSearch Search(RecentFiles recent) => new(new EverythingIpc(), new FakeExecutor(), recentFiles: recent);
+        FileSearch Search(RecentFiles recent) => new(new FakeFileIndex([]), new FakeExecutor(), recentFiles: recent);
         var files = Search(new(() => links));
         var all = await files.RecentAsync(FileCategory.All, 100, default);
         Check(all.Items.Select(h => h.Name).SequenceEqual(["first.txt", "second.pdf", "folder"]), "排序、去重、排除失效和虚拟目标");

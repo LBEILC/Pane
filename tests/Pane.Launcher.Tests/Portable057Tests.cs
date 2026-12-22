@@ -114,7 +114,7 @@ static partial class Program
             Check((await search.SearchAsync("Alpha",default)).Items.Any(i=>i.Id==PortableCatalog.Id(first))&&changed>0,"057 记忆触发重建及状态事件");
             await search.ExecuteAsync(File057(first),default);
             Check(store.Current.Launcher.Portable.Length==1,"057 已索引程序不重复记忆");
-            var fileService=new FileSearch(new FakeIpc(),executor,search.OpenFileAsync);
+            var fileService=new FileSearch(new FakeFileIndex([FixtureHit(@"C:\fixture\Test.TXT")]),executor,search.OpenFileAsync);
             await fileService.OpenAsync(shortcut,default);
             Check(store.Current.Launcher.Portable.Length==1,"057 文件窗口快捷方式与已索引exe去重");
             string another=Empty057(root,"Another.exe");await fileService.OpenAsync(another,default);await Settle057(search);

@@ -885,7 +885,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
                 for (int i = 0; i < actions.Count; i++) Add(actionSection, actions[i], LauncherCell.Action, i < 9 ? (i + 1).ToString() : null);
                 foreach (var r in actionSection.Rows) _ = FillEngineIcon(r);
             }
-            // 常用（设置里加的文件 / 文件夹）在前，再是 Everything 的前 3 个；首选项是文件时排在最前
+            // 常用（设置里加的文件 / 文件夹）在前，再是文件搜索的前 3 个；首选项是文件时排在最前
             var favorites = result.Items.Where(i => i.Kind is LauncherItemKind.File or LauncherItemKind.Folder && i.Group is not (LauncherGroups.Files or LauncherGroups.Direct)).ToList();
             var files = result.Items.Where(i => i.Kind is LauncherItemKind.File or LauncherItemKind.Folder && i.Group == LauncherGroups.Files).ToList();
             var fileRows = First(favorites.Concat(files.Take(MaxFiles)).Concat(files.Skip(MaxFiles).Where(i => i.Id == preferredId)));
