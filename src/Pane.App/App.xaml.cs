@@ -243,7 +243,7 @@ public sealed partial class App : Application
         Clean(()=>residentSync?.DisposeAsync().AsTask().GetAwaiter().GetResult());
         Clean(()=>clipboardService?.Dispose());if(clipboardSource?.Removed==false||clipboardService?.StorageFailures>0)Environment.ExitCode=1;
         if(controlsEnabled&&clipboardSource!=null)Clean(()=>File.WriteAllText(output+".clipboard-stopped",$"registered={clipboardSource.Registered};removed={clipboardSource.Removed};notifications={clipboardSource.Notifications};failures={clipboardSource.Failures};storageFailures={clipboardService?.StorageFailures}"));
-        Clean(()=>(FileIcons as IDisposable)?.Dispose());
+        Clean(()=>fileIndex?.Dispose());Clean(()=>(FileIcons as IDisposable)?.Dispose());
         Clean(()=>(EngineIcons as IDisposable)?.Dispose());
         Clean(()=>(WebSuggestions as IDisposable)?.Dispose());Clean(()=>(translationService as IDisposable)?.Dispose());Clean(()=>aiService?.Dispose());Clean(()=>library?.Dispose());Clean(()=>launcherSearch?.Dispose());Clean(CloseEmptyIsland);Clean(()=>settings?.Dispose());foreach(var w in secondaries.Values.ToArray())Clean(w.Dispose);
         foreach(var panel in panels.Values)Clean(panel.Dispose);DisposeCapturePanels(Clean);

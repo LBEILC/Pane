@@ -4,26 +4,18 @@ using Pane.Contracts;
 using Pane.Services.Launcher;
 static partial class Program
 {
-    sealed class FakeIpc:IEverythingIpc{
-        internal List<(string Text,int Offset,int Count,int Sort)> Calls=[];
-        internal bool Unavailable;
-        public Task<EverythingPage> QueryAsync(string query,int offset,int count,int sort,CancellationToken token,int timeoutMs=3000){
-            token.ThrowIfCancellationRequested();Calls.Add((query,offset,count,sort));
-            if(Unavailable)throw new FileSearchUnavailableException("fixture unavailable");
-            return Task.FromResult(new EverythingPage(count==0?[]:[new(@"C:\fixture\Test.TXT","Test.TXT",FileCategory.Text,12,DateTimeOffset.UnixEpoch)],123));
-        }
-    }
     static async Task FileWindowTests(){
-        await TimeoutTests();
-        int before=checks;var ipc=new FakeIpc();var executor=new FakeExecutor();var service=new FileSearch(ipc,executor);
+        await IndexStateTests();
+        int before=checks;var executor=new FakeExecutor();
+        var ipc=new FakeFileIndex(Enumerable.Range(0,123).Select(i=>new FileHit($@"C:\fixture\Test{i:D3}.TXT",$"Test{i:D3}.TXT",FileCategory.Text,12,DateTimeOffset.UnixEpoch.AddDays(-i))).ToArray());var service=new FileSearch(ipc,executor);
         foreach(var pair in FileSearch.Extensions)foreach(var ext in pair.Value.Split(' '))Check(FileSearch.Category("x."+ext.ToUpperInvariant(),false)==pair.Key,"extension "+ext);
         Check(FileSearch.Category("x.txt",true)==FileCategory.Folder&&FileSearch.Category("x.unknown",false)==FileCategory.All,"folder/unknown");
         var page=await service.SearchAsync(new("test",FileCategory.Text,FileSort.Modified),50,50,default);
-        Check(ipc.Calls.Single()==("<test> file: ext:"+FileSearch.Extensions[FileCategory.Text].Replace(' ',';'),50,50,14),"filter paging sort");
-        Check(page.Total==123&&page.Items[0].Size==12&&page.Items[0].Modified==DateTimeOffset.UnixEpoch&&page.Items[0].Highlights!.SequenceEqual([new TextSpan(0,4)]),"metadata and highlight");
-        ipc.Calls.Clear();page=await service.SearchAsync(new("test",FileCategory.All,FileSort.Relevance),0,1,default);
-        Check(page.Counts?.Count==12&&page.Counts.Values.All(v=>v==123)&&ipc.Calls.Count(c=>c.Count==0)==11,"all counts");
-        Check(ipc.Calls[0]==("test",0,512,1)&&ipc.Calls.Skip(3).All(c=>c.Count==0),"counts no rows");
+        Check(ipc.Calls.Single() is {Query:{Text:"test",Category:FileCategory.Text,Sort:FileSort.Modified,Extensions:null,FilesOnly:false},Offset:50,Count:50},"filter paging sort");
+        Check(page.Total==123&&page.Items.Count==50&&page.Items[0].Name=="Test050.TXT"&&page.Items[0].Size==12&&page.Items[0].Highlights!.SequenceEqual([new TextSpan(0,4)]),"metadata and highlight");
+        ipc.Calls.Clear();page=await service.SearchAsync(new("test",FileCategory.Pdf,FileSort.Relevance),0,1,default);
+        Check(page.Total==0&&page.Counts?.Count==12&&page.Counts[FileCategory.All]==123&&page.Counts[FileCategory.Text]==123&&page.Counts[FileCategory.Pdf]==0&&ipc.Calls.Count==1,"counts come with the first page");
+        foreach(string syntax in new[]{@"x\y","*.txt","ext:png"}){await service.SearchAsync(new(syntax,FileCategory.All,FileSort.Relevance),0,5,default);Check(ipc.Calls.Last().Query.Text==syntax,"syntax passes through");}
         Check((await service.SearchAsync(new("",FileCategory.All,FileSort.Relevance),0,50,default)).Total==0,"empty");
         ipc.Unavailable=true;try{await service.SearchAsync(new("uncached",FileCategory.All,FileSort.Relevance),0,50,default);Check(false,"unavailable");}catch(FileSearchUnavailableException){Check(true,"unavailable");}
         using(var cancelled=new CancellationTokenSource()){cancelled.Cancel();try{await service.SearchAsync(new("test",FileCategory.All,FileSort.Relevance),0,50,cancelled.Token);Check(false,"cancel");}catch(OperationCanceledException){Check(true,"cancel");}}
@@ -60,58 +52,55 @@ static partial class Program
             Console.WriteLine($"file-window assertions={checks-before}");
         }finally{TestTemp.Delete(dir, "pane021-");}
     }
-    static async Task TimeoutTests(){
-        int code=0;
-        var budgets=new List<int>();
-        int Endpoint(string query,int offset,int count,int sort,EverythingIpc.Row row,out int total,int timeout,Microsoft.Win32.SafeHandles.SafeWaitHandle cancel,int[] info){
-            budgets.Add(timeout);total=5;
-            if(code==-2)Thread.Sleep(timeout==3000?200:timeout);
-            return code;
-        }
-        var ipc=new EverythingIpc(Endpoint);
-        var service=new FileSearch(ipc,new FakeExecutor());
-        foreach(var pair in new[]{(0,Pane.Localization.Strings.Launcher_EverythingNotRunning),(-1,Pane.Localization.Strings.Launcher_EverythingUnavailable),(-2,Pane.Localization.Strings.Launcher_EverythingTimeout)}){
-            code=pair.Item1;
-            try{await service.SearchAsync(new("fixture",FileCategory.All,FileSort.Modified),1,10,default);Check(false,"missing IPC error");}
-            catch(FileSearchUnavailableException error){Check(error.Message==pair.Item2&&budgets.Last()==3000,"page failure and timeout budget");}
-        }
-        var launcher=new EverythingSearch(ipc);
-        Check((await launcher.SearchAsync("fixture",10,default)).Count==0&&budgets.Last()==150,"launcher silent timeout");
-        var counts=await service.CountsAsync("fixture",FileCategory.All,5);
-        Check(counts?.Count==1&&counts[FileCategory.All]==5&&budgets.Skip(3).All(b=>b==150),"category timeout preserves other counts");
+    static async Task IndexStateTests(){
+        var index=new FakeFileIndex([]){Building=true};var service=new FileSearch(index,new FakeExecutor());
+        try{await service.SearchAsync(new("fixture",FileCategory.All,FileSort.Modified),0,10,default);Check(false,"building without hits");}
+        catch(FileSearchUnavailableException error){Check(error.Message==string.Format(Pane.Localization.Strings.Launcher_FileIndexBuilding,0),"building message");}
+        var part=new FakeFileIndex([FixtureHit(@"C:\a\fixture.txt")]){Building=true};
+        Check((await new FileSearch(part,new FakeExecutor()).SearchAsync(new("fixture",FileCategory.All,FileSort.Relevance),0,10,default)).Total==1,"partial results while building");
+        var launcher=new LauncherFileSearch(index);int changed=0;launcher.Changed+=(_,_)=>changed++;
+        Check((await launcher.SearchAsync("fixture",10,default)).Count==0&&launcher.State==FileSearchState.Building,"launcher stays silent");
+        index.Building=false;await launcher.RefreshAsync(default);
+        Check(launcher.State==FileSearchState.Ready&&changed==1&&index.Warmed==1,"refresh warms the index and reports the state");
+        await launcher.RebuildAsync(default);Check(index.Rebuilt==1&&(await launcher.SearchAsync("x",10,default)).Count==0,"rebuild; one character is skipped");
+        int started=0,stopped=0;var shared=new NativeFileIndex("",()=>started++,()=>stopped++);
+        shared.Release("folder-jump");shared.Acquire("launcher");shared.Release("folder-jump");Check(started==1&&stopped==0,"stopping a module that never started keeps the index running");
+        shared.Acquire("folder-jump");shared.Acquire("launcher");shared.Release("launcher");shared.Release("launcher");Check(started==1&&stopped==0,"still used by the other module");
+        shared.Release("folder-jump");Check(stopped==1,"last user stops the index");shared.Dispose();Check(stopped==1,"dispose after stop");shared.Acquire("launcher");shared.Dispose();shared.Dispose();Check(started==2&&stopped==2,"dispose stops once");
+        Check(NativeFileIndex.CategoryTable.Split('|').Length==(int)FileCategory.Program-1&&NativeFileIndex.CategoryTable.StartsWith("doc docx")&&NativeFileIndex.CategoryTable.EndsWith("appx msix"),"category table order");
     }
-    static async Task BroadQuery(bool filesOnly){
-        var version=new int[4];int status=LauncherNative.PaneEverythingVersion(version);
-        Console.WriteLine($"version={string.Join('.',version)} status={status}");
-        if(status!=1)throw new Exception("Everything endpoint unavailable");
-        var ipc=new EverythingIpc();
-        for(int i=0;i<20;++i){
-            var watch=Stopwatch.StartNew();
-            try{await ipc.QueryAsync(filesOnly?"file:":"",0,50,14,default);Console.WriteLine($"query={i+1} elapsedMs={watch.Elapsed.TotalMilliseconds:F1}");}
-            catch(TimeoutException){Console.WriteLine($"query={i+1} timeoutMs={watch.Elapsed.TotalMilliseconds:F1}");}
-        }
-    }
+    // 真实索引：第一次会列一遍全盘。--file-index <目录>
     static async Task FilePerformance(){
         string dir=Path.Combine(Path.GetTempPath(),"pane021-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
+        var args=Environment.GetCommandLineArgs();int at=Array.IndexOf(args,"--file-index");
+        using var index=new NativeFileIndex(at>0?args[at+1]:Path.Combine(TestResults.NewDirectory("file-index-"),"index"));
         try{
+            var timer=Stopwatch.StartNew();index.Acquire("test");
+            while(index.Status.State==FileSearchState.Building&&timer.Elapsed<TimeSpan.FromMinutes(4))await Task.Delay(50);
+            Console.WriteLine($"index state={index.Status.State} items={index.Status.Items} readyMs={timer.ElapsedMilliseconds}");
             for(int i=0;i<70;i++)await File.WriteAllTextAsync(Path.Combine(dir,$"{Path.GetFileName(dir)}-fixture-{i:D3}.txt"),"fixture");
-            var ipc=new EverythingIpc();var service=new FileSearch(ipc,new FakeExecutor());string query=Path.GetFileName(dir)+"-fixture-";
-            await Task.Delay(1000);
-            var direct=new List<double>();var counts=new List<double>();var launcher=new List<double>();var cached=new List<double>();var files=new EverythingSearch();
-            for(int i=0;i<21;i++){
-                var sw=Stopwatch.StartNew();var raw=await ipc.QueryAsync(query,0,50,1,default);direct.Add(sw.Elapsed.TotalMilliseconds);
-                if(raw.Total!=70||raw.Items.Count!=50)throw new Exception($"real fixture total={raw.Total}, rows={raw.Items.Count}");
-                service=new FileSearch(ipc,new FakeExecutor());sw.Restart();var page=await service.SearchAsync(new(query,FileCategory.All,FileSort.Relevance),0,50,default);
-                var allCounts=page.Counts??await service.CountsAsync(query,FileCategory.All,page.Total);
-                if(allCounts?[FileCategory.Text]!=70)throw new Exception("real counts unavailable");
-                counts.Add(sw.Elapsed.TotalMilliseconds);
-                sw.Restart();await service.SearchAsync(new(query,FileCategory.All,FileSort.Relevance),0,50,default);cached.Add(sw.Elapsed.TotalMilliseconds);
-                sw.Restart();var rows=await files.SearchAsync(query,3,default);launcher.Add(sw.Elapsed.TotalMilliseconds);
-                if(rows is not LauncherFileRows{Total:70,Count:3})throw new Exception("launcher total");
-            }
+            string query=Path.GetFileName(dir)+"-fixture-";var service=new FileSearch(index,new FakeExecutor());var files=new LauncherFileSearch(index);
+            timer.Restart();FilePage page;do{await Task.Delay(20);page=await service.SearchAsync(new(query,FileCategory.All,FileSort.Relevance),0,50,default);}while(page.Total<70&&timer.Elapsed<TimeSpan.FromSeconds(30));
+            Console.WriteLine($"new files visible after {timer.ElapsedMilliseconds} ms");
+            if(page.Total!=70||page.Items.Count!=50||page.Counts?[FileCategory.Text]!=70)throw new Exception($"real fixture total={page.Total}, rows={page.Items.Count}");
             var second=await service.SearchAsync(new(query,FileCategory.Text,FileSort.Modified),50,50,default);
             if(second.Items.Count!=20||second.Total!=70||second.Items.Any(h=>h.Size!=7||h.Modified==null)||!second.Items.Select(h=>h.Modified).SequenceEqual(second.Items.Select(h=>h.Modified).OrderDescending()))throw new Exception("real paging metadata");
-            Console.WriteLine($"real Everything fixture=70; firstMedianMs={direct.Order().ElementAt(10):F3}; coldCountsMedianMs={counts.Order().ElementAt(10):F3}; cachedCountsMedianMs={cached.Order().ElementAt(10):F3}; launcherFilesMedianMs={launcher.Order().ElementAt(10):F3}");
-        }finally{TestTemp.Delete(dir, "pane021-");}
+            // 对话框搜索接真实索引：先文件夹后文件，按对话框的文件类型筛
+            var dialog=new Pane.Services.DialogSearchService(index);string name=Path.GetFileName(dir);
+            var open=await dialog.SearchAsync(name,new(1,0,0,0,0,true,false,false,["txt"],null),12,default);
+            if(open.Total!=71||open.Items.Count!=13||open.Items[0].Path!=dir||open.Items.Skip(1).Any(h=>h.Category!=FileCategory.Text))throw new Exception($"dialog total={open.Total}, rows={open.Items.Count}");
+            var pick=await dialog.SearchAsync(name,new(1,0,0,0,0,true,false,false,null,null,true),12,default);
+            var other=await dialog.SearchAsync(name,new(1,0,0,0,0,true,false,false,["png"],null),12,default);
+            if(pick.Total!=1||pick.Items.Single().Path!=dir||other.Total!=1)throw new Exception($"dialog folders={pick.Total}, png={other.Total}");
+            Console.WriteLine("dialog search on the real index ok");
+            foreach(var q in new[]{"as","report","图片","index.js","qzxpv125nomatch",query}){
+                var window=new List<double>();var launcher=new List<double>();
+                for(int i=0;i<200;i++){
+                    long start=Stopwatch.GetTimestamp();await service.SearchAsync(new(q,FileCategory.All,FileSort.Relevance),0,50,default);window.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                    start=Stopwatch.GetTimestamp();await files.SearchAsync(q,3,default);launcher.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                }
+                window.Sort();launcher.Sort();Console.WriteLine($"{q}: window median={window[100]:F3} p99={window[197]:F3} ms; launcher median={launcher[100]:F3} p99={launcher[197]:F3} ms");
+            }
+        }finally{TestTemp.Delete(dir,"pane021-");}
     }
 }

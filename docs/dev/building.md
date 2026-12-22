@@ -13,7 +13,6 @@
 | Visual Studio 2022 或 [Build Tools for Visual Studio 2022](https://visualstudio.microsoft.com/downloads/) | 安装「使用 C++ 的桌面开发」工作负载，确保勾选 **MSVC x64/x86 生成工具** 和 **Windows 11 SDK（10.0.26100）**。原生层用 `cl.exe` 编译，NativeAOT 发布也要用它的链接器。脚本通过 `vswhere.exe` 自动找到安装位置 |
 | Git | 构建脚本从 Git 读取提交哈希和提交数写进版本号，所以要用 `git clone` 获取源码，不要用 GitHub 的「Download ZIP」 |
 | 可选：Python 3 + `opencc` | 只有从简体资源重新生成繁体资源（`scripts/generate-zh-hant.py`）时需要 |
-| 可选：[Everything](https://www.voidtools.com/) 1.4+ | 文件搜索功能依赖它，没有也能编译和运行 |
 
 ```powershell
 git clone https://github.com/LBEILC/Pane.git D:\Pane
@@ -77,6 +76,8 @@ dotnet run --project tests/Pane.Words.Tests -c Release          # 分词
 ```
 
 `scripts/verify-public.ps1 -Root D:\Pane` 会按同样的顺序完成「JIT 构建 + 前五套测试」，并在全部通过后清掉构建输出。
+
+文件名索引（`src/Pane.Native/FileIndex.cpp`）有单独的原生测试：`tests/Pane.Native.Tests/build-file-index.ps1` 编译出 `bin/FileIndexTests.exe`，不带参数运行时拿随机数据和逐条比对的结果对照，只写临时目录；其余模式（跟进真实磁盘、和磁盘逐条核对、泄漏等）见 `FileIndexTests.cpp` 末尾。
 
 其余目录（`tests/Pane.Native.Tests`、`tests/Pane.Selection.WebView.Tests`、`tests/Pane.Setup.Tests`、`tests/Pane.App.Probes` 等）会装真实的钩子、驱动别的窗口或走安装流程，主要用于发版前的专门验证；需要时先读对应目录里的脚本，确认它做什么再运行，并保证测完能立刻退出。
 

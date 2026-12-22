@@ -1,4 +1,4 @@
-// 文件窗口（二级窗口）：界面和文件搜索服务之间的接口。归设计负责人定义，工程照着实现（Everything 1.4 IPC）。
+// 文件窗口（二级窗口）：界面和文件搜索服务之间的接口。归设计负责人定义，工程照着实现（内嵌的文件名索引）。
 // 依据 docs/design.md「启动器排法与二级窗口」→「文件窗口」。界面开发期间用 DesignData/FileSearchSample。
 namespace Pane.Contracts;
 
@@ -52,7 +52,7 @@ public interface IFileSearch
 {
     /// <summary>
     /// 关键词、分类、排序变化时 offset = 0 调用（界面已防抖）；滚到接近底部时用下一个 offset 再要一批（每批 50）。
-    /// 取消即放弃这次结果。空关键词返回空页。Everything 没运行抛 <see cref="FileSearchUnavailableException"/>。
+    /// 取消即放弃这次结果。空关键词返回空页。索引还没建好、又没有找到任何结果时抛 <see cref="FileSearchUnavailableException"/>。
     /// </summary>
     Task<FilePage> SearchAsync(FileQuery query, int offset, int count, CancellationToken cancellationToken);
 
@@ -67,7 +67,7 @@ public interface IFileSearch
 
     /// <summary>
     /// 最近打开过的文件和文件夹（PANE-30，issue 96，2026-12-02 设计定，任务 178）：文件窗口未输入时列出，启动器首页「最近文件」和它同一个来源。
-    /// 来源是 Windows 的最近使用记录（当前用户 Recent 文件夹里的快捷方式，同资源管理器「最近使用的文件」），不需要 Everything。
+    /// 来源是 Windows 的最近使用记录（当前用户 Recent 文件夹里的快捷方式，同资源管理器「最近使用的文件」），不需要文件名索引。
     /// 按最近打开的时间从新到旧（<see cref="FileHit.Opened"/>），同一路径只出一次；目标已不存在的跳过；网络路径、可移动磁盘上的不探测是否存在，照常列出。
     /// <paramref name="category"/> 不是 All 时只给这一类；<see cref="FilePage.Total"/> 是这一类一共几个（最多 <paramref name="max"/>），
     /// <see cref="FilePage.Counts"/> 给每一类的个数（同搜索）。Windows 关闭了「显示最近打开的项目」时返回空页。
@@ -77,5 +77,5 @@ public interface IFileSearch
         => Task.FromResult(new FilePage([], 0, null));
 }
 
-/// <summary>Everything 没运行或版本不支持；Message 是给用户看的一句话。</summary>
+/// <summary>索引不可用或还没建好；Message 是给用户看的一句话。</summary>
 public sealed class FileSearchUnavailableException(string message) : Exception(message);

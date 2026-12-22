@@ -30,7 +30,6 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
     readonly List<(Item Item, Grid Row)> items = [];
     int selected = -1;
     CancellationTokenSource? search;
-    readonly Microsoft.UI.Dispatching.DispatcherQueueTimer debounce;
 
     public const double CollapsedHeight = 40, ListMax = 312, FootHeight = 33;
 
@@ -39,10 +38,6 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
         InitializeComponent();
         Controls.PaneCaret.Attach(Input);
         highlight = new SlidingHighlight(HighlightLayer);
-        debounce = DispatcherQueue.CreateTimer();
-        debounce.IsRepeating = false;
-        debounce.Interval = TimeSpan.FromMilliseconds(120);
-        debounce.Tick += (_, _) => _ = Refresh();
         Rows.PointerMoved += (_, e) => { if (RowIndex(e.OriginalSource) is { } i && i != selected) Select(i, scroll: false); };
         Rows.Tapped += (_, e) => { if (RowIndex(e.OriginalSource) is { } i) Run(items[i].Item, Action.Enter); };
         // 输入框模板自带的清除按钮不要（同剪贴板）：Esc 清空
@@ -174,8 +169,7 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
     void OnTextChanged(object sender, TextChangedEventArgs e)
     {
         if (!Expanded) Expand();
-        debounce.Stop();
-        if (Input.Text.Trim().Length == 0) _ = Refresh(); else debounce.Start();
+        _ = Refresh();
     }
 
     // ---------------- 结果 ----------------

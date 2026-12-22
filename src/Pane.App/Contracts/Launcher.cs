@@ -28,7 +28,7 @@ public sealed record LauncherItem(
 
 /// <param name="IsHome">输入为空时的「最近使用 / 已固定」，按图块显示。</param>
 /// <param name="FileTotal">
-/// 文件一共命中多少个（Everything 的总数，不只是 Items 里给出的几个）。启动器只列前 3 个，
+/// 文件一共命中多少个（索引里的总数，不只是 Items 里给出的几个）。启动器只列前 3 个，
 /// 超过 3 个时显示「在文件窗口里查看全部 N 个」。0 表示不知道，界面就按 Items 里的文件个数算。
 /// 首页（IsHome）时是「最近文件」一共有多少个（PANE-30，任务 178）：多于首页列出的个数时界面加一行「在文件窗口中查看全部最近文件」。
 /// </param>
@@ -160,18 +160,20 @@ public interface ILauncherAttachmentActions
     Task RunAsync(string actionId, ClipEntry attachment, CancellationToken cancellationToken);
 }
 
-/// <summary>文件搜索（Everything）的状态。设置页「启动器 → 文件搜索」显示它，「重新检测」调用 <see cref="Refresh"/>。</summary>
-public enum FileSearchState { Ready, NotRunning, Unsupported }
+/// <summary>文件名索引的状态。设置页「启动器 → 文件搜索」显示它。Building：正在第一次列全盘，期间能搜到已经找到的部分。</summary>
+public enum FileSearchState { Ready, Building, Unavailable }
 
 public interface IFileSearchStatus
 {
     FileSearchState State { get; }
-    /// <summary>Everything 的版本（如 "1.4.1.1026"）；没连上为 null。</summary>
-    string? Version { get; }
+    /// <summary>索引里有多少文件和文件夹；正在建时是已经找到的数量。</summary>
+    int Items { get; }
     /// <summary>状态变化。可能在后台线程触发，界面自己切回 UI 线程。</summary>
     event EventHandler? Changed;
-    /// <summary>立即重新检测（设置页按钮）。</summary>
+    /// <summary>读一次状态，并让索引马上跟进改动（打开启动器、设置页时调用）。</summary>
     Task RefreshAsync(CancellationToken cancellationToken);
+    /// <summary>重新列一遍全盘（设置页按钮）；期间旧索引照常可搜。</summary>
+    Task RebuildAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>启动器分组的稳定标识；显示标题由界面资源提供。</summary>

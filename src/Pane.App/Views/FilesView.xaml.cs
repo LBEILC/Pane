@@ -1,6 +1,6 @@
 using Pane.Localization;
 // 文件窗口逻辑（设计负责人）。交互照原型 prototype/launcher.html「二级窗口：文件搜索」：
-// 输入防抖后搜；左侧分类带数量，Tab / Shift+Tab 切换；结果分批加载（每批 50，滚到接近底部再要）；
+// 每次按键直接搜；左侧分类带数量，Tab / Shift+Tab 切换；结果分批加载（每批 50，滚到接近底部再要）；
 // 上下键选中，Enter 打开，Ctrl+Enter 打开所在文件夹，可拖出；右侧预览可关；底部换排序。
 // Esc 有输入时清空，输入为空时关窗口（2026-11-03，issue 11）；Ctrl+W 关。
 // 为对话框选（2026-11-25，任务 125，docs/design.md「文件搜索的相关度、对话框搜索「查看全部」」）：从对话框搜索的「查看全部」进来时，
@@ -33,7 +33,7 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
     readonly ISelectionActions output;
     readonly List<CategoryItem> categories = Enum.GetValues<FileCategory>().Select(c => new CategoryItem(c)).ToList();
     readonly List<FileRow> rows = [];
-    readonly DispatcherQueueTimerHolder debounce, previewDebounce;
+    readonly DispatcherQueueTimerHolder previewDebounce;
     readonly PaneSwitch previewSwitch;
     readonly SlidingHighlight listHighlight, railHighlight, railHover;
     FileCategory category = FileCategory.All;
@@ -59,7 +59,6 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
         Controls.PaneCaret.Attach(Input);
         Rail.ItemsSource = categories;
         categories[0].IsSelected = true;
-        debounce = new DispatcherQueueTimerHolder(DispatcherQueue, TimeSpan.FromMilliseconds(120), () => _ = Search());
         previewDebounce = new DispatcherQueueTimerHolder(DispatcherQueue, TimeSpan.FromMilliseconds(80), () => _ = LoadPreview());
         previewSwitch = new PaneSwitch(true, SwitchProto.Background, SwitchProto.BorderBrush, AccentProto.Background) { RenderTransform = new ScaleTransform { ScaleX = 0.8, ScaleY = 0.8, CenterY = 11 } };
         previewSwitch.Toggled += (_, on) => SetPreviewVisible(on);
@@ -95,7 +94,6 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
         SelectCategory(dialog?.FoldersOnly == true ? FileCategory.Folder : FileCategory.All, search: false);
         // 直接搜，不等 TextChanged：窗口还没进可视树时改文字，TextChanged 偶尔不来，结果区一直是空的（2026-10-31 实测）
         Input.Text = query;
-        debounce.Stop();
         _ = Search();
         Input.SelectionStart = Input.Text.Length;
     }
@@ -118,7 +116,7 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
     {
         OnHidden();
         Icons.Ready -= OnIconReady;
-        debounce.Dispose(); previewDebounce.Dispose(); thumbFade.Dispose(); flashTimer?.Dispose();
+        previewDebounce.Dispose(); thumbFade.Dispose(); flashTimer?.Dispose();
         listHighlight.Dispose(); railHighlight.Dispose(); railHover.Dispose();
     }
 
@@ -221,7 +219,7 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
     void OnTextChanged(object sender, TextChangedEventArgs e)
     {
         HideDelete();
-        debounce.Restart();
+        _ = Search();   // 索引查询是微秒级的，不防抖，每次按键直接搜（同启动器）
         if ((Input.Text.Length == 0) != hintsForEmpty) FillHints();
     }
 
@@ -243,7 +241,6 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
 
     async Task Search()
     {
-        debounce.Stop();
         pending?.Cancel();
         var cts = pending = new CancellationTokenSource();
         var q = Input.Text.Trim();

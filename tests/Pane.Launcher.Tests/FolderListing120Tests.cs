@@ -4,26 +4,6 @@ using Pane.Services.Launcher;
 
 static partial class Program
 {
-    sealed class FolderListingIpc(string folder,IReadOnlyList<FileHit> index):IEverythingIpc
-    {
-        public Task<EverythingPage> QueryAsync(string query,int offset,int count,int sort,CancellationToken token,int timeoutMs=3000)
-        {
-            string parent=$"parent:\"{folder}\"";
-            IEnumerable<FileHit> rows=index.Where(hit=>Path.GetDirectoryName(hit.Path)==folder);
-            if(query==$"<{parent}> folder:")rows=rows.Where(hit=>hit.Category==FileCategory.Folder);
-            else if(query.StartsWith($"<{parent}> file: ext:",StringComparison.Ordinal)){
-                var extensions=query[(query.IndexOf("ext:",StringComparison.Ordinal)+4)..].Split(';');
-                rows=rows.Where(hit=>hit.Category!=FileCategory.Folder&&extensions.Contains(Path.GetExtension(hit.Name).TrimStart('.')));
-            }else Check(query==parent,"查询限定到指定的父目录");
-            var ordered=sort switch{
-                1=>rows.OrderBy(hit=>hit.Name,StringComparer.Ordinal),
-                14=>rows.OrderByDescending(hit=>hit.Modified),
-                _=>throw new Exception("排序参数不正确")
-            };
-            return Task.FromResult(new EverythingPage(ordered.Skip(offset).Take(count).ToArray(),rows.Count()));
-        }
-    }
-
     static async Task FolderListing120Tests()
     {
         int before=checks;
@@ -35,8 +15,14 @@ static partial class Program
                 return new FileHit(Path.Combine(folder,name),name,i==0?FileCategory.Folder:FileCategory.Text,
                     i==0?null:i,DateTimeOffset.UnixEpoch.AddMinutes(i));
             }).ToArray();
-            var nested=children[1] with{Path=Path.Combine(children[0].Path,children[1].Name)};
-            var service=new FileSearch(new FolderListingIpc(folder,[nested,..children]),new FakeExecutor());
+            foreach(var child in children){
+                if(child.Category==FileCategory.Folder)Directory.CreateDirectory(child.Path);else File.WriteAllBytes(child.Path,new byte[child.Size!.Value]);
+            }
+            File.WriteAllText(Path.Combine(children[0].Path,children[1].Name),"nested");
+            foreach(var child in children)if(child.Category==FileCategory.Folder)Directory.SetLastWriteTimeUtc(child.Path,child.Modified!.Value.UtcDateTime);else File.SetLastWriteTimeUtc(child.Path,child.Modified!.Value.UtcDateTime);
+            directory.Refresh();
+            // 列文件夹直接读磁盘，不查索引
+            var service=new FileSearch(new FakeFileIndex([]){Unavailable=true},new FakeExecutor());
             FileQuery all=new(folder,FileCategory.All,FileSort.Relevance);
             var combined=new List<string>();
             foreach(int offset in new[]{0,50,100}){
@@ -63,25 +49,20 @@ static partial class Program
                 ("%USERPROFILE%",Environment.ExpandEnvironmentVariables("%USERPROFILE%")),
                 (directory.Root.FullName,directory.Root.FullName)
             }){
-                var empty=new FileSearch(new FolderListingIpc(path,[]),new FakeExecutor());
-                var page=await empty.SearchAsync(all with{Text=input},0,1,default);
+                var page=await service.SearchAsync(all with{Text=input},0,1,default);
                 string name=Path.GetFileName(path);
                 Check(page.Folder==path&&page.Items.Single().Name==(name.Length==0?path:name),"识别路径并保留根目录名称");
             }
             string file=Path.Combine(folder,"fixture.txt");
             File.WriteAllText(file,"120");
-            var ipc=new FakeIpc();
-            var normal=new FileSearch(ipc,new FakeExecutor());
+            var index=new FakeFileIndex([FixtureHit(@"C:\fixture\Test.TXT")]);
+            var normal=new FileSearch(index,new FakeExecutor());
             async Task CheckOrdinary(string input){
-                ipc.Calls.Clear();
+                index.Calls.Clear();
                 var page=await normal.SearchAsync(all with{Text=input},0,50,default);
-                Check(page.Folder==null&&page.Total==123&&page.Items.Single().Name=="Test.TXT"&&ipc.Calls[0]==(input,0,50,1),"回到原关键词与分页");
+                Check(page.Folder==null&&index.Calls.Single() is var call&&call.Query.Text==input&&call.Offset==0&&call.Count==50,"回到原关键词与分页");
             }
-            foreach(string input in new[]{file,Path.Combine(folder,"missing")})await CheckOrdinary(input);
-
-            ipc.Calls.Clear();
-            var ordinary=await normal.SearchAsync(all with{Text="test"},0,1,default);
-            Check(ordinary.Folder==null && ordinary.Total==123 && ordinary.Items.Single().Name=="Test.TXT" && ipc.Calls[0]==("test",0,512,1) && ipc.Calls.Any(c=>c.Text.StartsWith("startwith:")),"普通关键词按相关度搜索");
+            foreach(string input in new[]{file,Path.Combine(folder,"missing"),"test"})await CheckOrdinary(input);
 
             var released=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             normal.FolderProbe=path=>{released.Task.Wait(TimeSpan.FromSeconds(5));return children[0];};

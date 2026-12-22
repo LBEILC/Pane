@@ -7,15 +7,15 @@ namespace Pane.Services;
 internal sealed class DialogSearchService : IDialogSearch
 {
     readonly FolderJumpService? folders;
-    readonly IEverythingIpc ipc;
+    readonly IFileIndex index;
     readonly Func<SearchMemory?>? memory;
     FileDialogInfo? current;
     Task delivery = Task.CompletedTask;
     long generation;
 
-    internal DialogSearchService(IEverythingIpc ipc, FolderJumpService? folders = null, Func<SearchMemory?>? memory = null)
+    internal DialogSearchService(IFileIndex index, FolderJumpService? folders = null, Func<SearchMemory?>? memory = null)
     {
-        this.ipc = ipc;
+        this.index = index;
         this.memory = memory;
         this.folders = folders;
         if (folders != null) folders.DialogObserver = Update;
@@ -82,39 +82,21 @@ internal sealed class DialogSearchService : IDialogSearch
         text = text.Trim();
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(1000);
-        var ids = memory?.Invoke()?.FileIds(text) ?? [];
+        bool plain = FileRanking.Plain(text);
+        var ids = plain ? memory?.Invoke()?.FileIds(text) ?? [] : [];
         var extensions = dialog?.Extensions?.Where(FileSearch.ValidExtension).ToArray();
         bool includeFiles = dialog?.FoldersOnly != true && extensions is not { Length: 0 };
-        var bothPrefixes = new Lazy<Task<EverythingPage>>(() => ipc.QueryAsync(
-            FileSearch.Restrict($"startwith:\"{text}\"",extensions,false),0,FileRanking.PrefixLimit,1,budget.Token,1000));
-        async Task<EverythingPage> Prefix(Func<string,string> filter, bool foldersOnly)
-        {
-            var both = await bothPrefixes.Value.ConfigureAwait(false);
-            if (both.Total > both.Items.Count)
-                return await ipc.QueryAsync(filter($"startwith:\"{text}\""),0,FileRanking.PrefixLimit,1,budget.Token,1000).ConfigureAwait(false);
-            var items = both.Items.Where(hit => (hit.Category == FileCategory.Folder) == foldersOnly).ToArray();
-            return new(items,items.Length);
-        }
-        async Task<EverythingPage> Group(Func<string,string> filter, int limit, bool foldersOnly)
+        async Task<(FileHit[] Items, int Total)> Group(FileIndexQuery query, int limit)
         {
             try
             {
-                if (limit > 0 && FileRanking.Plain(text))
-                {
-                    var head = await FileRanking.HeadAsync(ipc,text,filter,ids,budget.Token,1000,true,
-                        sharedPrefix: includeFiles && maxFiles > 0 ? () => Prefix(filter,foldersOnly) : null).ConfigureAwait(false);
-                    return new(head.Items.Take(limit).ToArray(),head.Total);
-                }
-                var page = await ipc.QueryAsync(filter(text),0,limit,1,budget.Token,1000).WaitAsync(budget.Token).ConfigureAwait(false);
-                return new(page.Items.Take(limit).Select(h => h with { Highlights = FileSearch.Highlights(h.Name,text) }).ToArray(),page.Total);
+                var (page,_) = await FileSearch.HeadAsync(index,query,ids,limit,budget.Token).ConfigureAwait(false);
+                return (page.Items.Select(h => plain ? FileRanking.Highlight(h,text) : h with { Highlights = FileSearch.Highlights(h.Name,text) }).ToArray(),page.Total);
             }
-            catch (TimeoutException) { return new([],-1); }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return new([],-1); }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return ([],-1); }
         }
-        var foldersTask = Group(q => FileSearch.Filter(q,FileCategory.Folder),8,true);
-        var filesTask = !includeFiles
-            ? Task.FromResult(new EverythingPage([],0))
-            : Group(q => $"<{q}> file:" + (extensions == null ? "" : " ext:" + string.Join(';',extensions)),maxFiles,false);
+        var foldersTask = Group(new(text,FileCategory.Folder,FileSort.Relevance),8);
+        var filesTask = includeFiles ? Group(new(text,FileCategory.All,FileSort.Relevance,extensions,FilesOnly: true),maxFiles) : Task.FromResult<(FileHit[] Items, int Total)>(([],0));
         var groups = await Task.WhenAll(foldersTask,filesTask).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         FileHit[] items = [.. groups[0].Items, .. groups[1].Items];

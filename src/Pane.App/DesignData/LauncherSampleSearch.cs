@@ -142,7 +142,7 @@ public sealed class LauncherSampleSearch : ILauncherSearch, ILauncherItemActions
         if (v is not null) items.Add(new("calc", LauncherItemKind.Calculation, LauncherGroups.Calculation, v, t + " =", new("equal")));
         Pick(Apps, LauncherItemKind.App, LauncherGroups.Applications, 14);
         Pick(Files, LauncherItemKind.File, LauncherGroups.Files, 3);
-        int fileTotal = Files.Count(e => Match(e, q) is not null) * 4;   // 假数据：假装 Everything 还有更多
+        int fileTotal = Files.Count(e => Match(e, q) is not null) * 4;   // 假数据：假装索引里还有更多
         Pick(Commands, LauncherItemKind.Command, LauncherGroups.Commands, 3);
         Pick(SystemSettings, LauncherItemKind.Command, LauncherGroups.Settings, 4);
         // 首选项（PANE-22，原来的「最佳结果」）：演示「以前选过」，同原型 launcher.html 的 MEMORY。留在原来的组里，挪到这一组最前面，Id 写进 Preferred

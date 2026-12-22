@@ -35,9 +35,9 @@ public sealed class FileSearchSample : IFileSearch
 
     public async Task<FilePage> SearchAsync(FileQuery query, int offset, int count, CancellationToken cancellationToken)
     {
-        await Task.Delay(30, cancellationToken); // 模拟 Everything 往返
+        await Task.Delay(30, cancellationToken); // 模拟查询耗时
         if (Environment.GetEnvironmentVariable("PANE_DESIGN_FILES") == "unavailable")
-            throw new FileSearchUnavailableException("Everything 没有运行，打开它之后就能搜文件");
+            throw new FileSearchUnavailableException("文件索引暂不可用");
         var q = query.Text.Trim();
         if (q.Length == 0) return new([], 0, null);
         // 为对话框选（125）：用对话框搜索的假数据，照 Extensions / FoldersOnly 筛

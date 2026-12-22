@@ -86,7 +86,7 @@ Press `Tab` in the launcher to open three windows that stay open when they lose 
   <img src="docs/images/feat-files-light.jpg" alt="File window: categories on the left, results in the middle, preview on the right" width="100%">
 </picture></p>
 
-- **Files**: file search powered by [Everything](https://www.voidtools.com/), sorted by relevance or date, with categories, preview and drag-out
+- **Files**: built-in file name search across your drives, no extra software needed; results on every keystroke, with multiple words, `*.pdf`, `ext:docx`, `!exclude` and `project\report`; sorted by relevance or date, with categories, preview and drag-out
 - **Translation**: translates as you type — Chinese into English, anything else into your chosen language (services: see [Translation](#translation))
 - **AI chat**: multi-turn conversation with model switching; nothing is kept after closing
 
@@ -278,7 +278,7 @@ To turn it on: sign in at **Settings → Account**, then enable **Settings → D
 
 **Optional dependencies**
 
-- File search needs [Everything](https://www.voidtools.com/) 1.4 or later running
+- File search covers fixed NTFS drives. The first run builds the index in the background (about a minute); it is stored in `file-index` in the data folder and takes about 340 MB of disk per million files
 - The default UI font is [MiSans](https://hyperos.mi.com/font): the official installer and portable build bundle a common-character subset, so Simplified Chinese systems without MiSans display it directly; a full MiSans VF installed on your PC takes precedence. Any installed font can be chosen in **Settings → General → Font**; builds from source use system fonts
 - AI needs a Pane Cloud membership, your own API key or a ChatGPT account; online translation needs a key from the chosen provider
 
@@ -328,7 +328,7 @@ powershell -ExecutionPolicy Bypass -File src/Pane.App/scripts/build.ps1 -Mode ji
 powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 ```
 
-Code layout: `src/Pane.App` (WinUI 3 UI and services, one module per capability), `src/Pane.Gestures` (gesture recognition), `src/Pane.Native` (C++ mouse hook, selection reading, screenshots, Everything queries), `src/Pane.Setup` (installer shell), `tests/`.
+Code layout: `src/Pane.App` (WinUI 3 UI and services, one module per capability), `src/Pane.Gestures` (gesture recognition), `src/Pane.Native` (C++ mouse hook, selection reading, screenshots, file name index), `src/Pane.Setup` (installer shell), `tests/`.
 
 Contributor docs (in Chinese):
 

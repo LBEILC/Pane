@@ -292,6 +292,7 @@ public sealed partial class App
             a.launcherUsesIndex = true;
             a.EnsureSearch();
             a.FileSearchStatus = a.sharedFiles!;
+            if (!a.demo) a.FileIndex.Acquire(ModuleIds.Launcher);
             if (!a.demo)
             {
                 a.WebSuggestions = new Pane.Services.Launcher.WebSuggestions(() => a.Store.Current.Launcher.WebSuggestions);
@@ -305,7 +306,7 @@ public sealed partial class App
             }
             if(a.demo)a.WebSearchHistory=new Pane.DesignData.WebSearchHistorySample(()=>a.Store.Current.Launcher.RememberWebSearches);
             a.EngineIcons=new Pane.Services.Launcher.EngineIcons(a.Store.DirectoryPath,!a.demo);
-            a.Files = a.demo ? new Pane.DesignData.FileSearchSample() : new Pane.Services.Launcher.FileSearch(new Pane.Services.Launcher.EverythingIpc(), new Pane.Services.Launcher.WindowsLauncherExecutor(c => a.queue.TryEnqueue(() => a.Command(c))), a.launcherSearch!.OpenFileAsync, () => a.launcherSearch?.SearchMemory);
+            a.Files = a.demo ? new Pane.DesignData.FileSearchSample() : new Pane.Services.Launcher.FileSearch(a.FileIndex, new Pane.Services.Launcher.WindowsLauncherExecutor(c => a.queue.TryEnqueue(() => a.Command(c))), a.launcherSearch!.OpenFileAsync, () => a.launcherSearch?.SearchMemory);
             var view = new LauncherView((ILauncherSearch?)a.launcherSearch ?? new Pane.DesignData.LauncherSampleSearch { PinnedApps = () => a.Store.Current.Launcher.PinnedApps }, a.Ai, a.secondaryActions!,
                 a.demo ? new Pane.DesignData.LauncherAttachmentActionsSample() : new Pane.Services.Clipboard.ClipboardAttachmentActions(a.launcherSearch!),
                 new Pane.Services.Clipboard.LauncherClipboardHistory(a.ClipboardHistory, a.Store));
@@ -327,6 +328,7 @@ public sealed partial class App
             a.SearchMemory=null;
             if(a.EngineIcons is Pane.Services.Launcher.EngineIcons engines){engines.Dispose();await engines.Completion;}
             a.EngineIcons=null;
+            if (!a.demo) await Task.Run(() => a.FileIndex.Release(ModuleIds.Launcher));
             var icons=a.FileIcons;a.FileIcons=new Pane.Services.Icons.EmptyFileIcons();(icons as IDisposable)?.Dispose();
             if(icons is Pane.Services.Icons.FileIcons real)await real.Completion;
         }
@@ -433,7 +435,8 @@ public sealed partial class App
             if (!App.demo)
             {
                 var folders = new Pane.Services.FolderJumpService();
-                App.DialogSearch = new Pane.Services.DialogSearchService(new Pane.Services.Launcher.EverythingIpc(), folders, () => App.launcherSearch?.SearchMemory);
+                App.FileIndex.Acquire(ModuleIds.FolderJump);
+                App.DialogSearch = new Pane.Services.DialogSearchService(App.FileIndex, folders, () => App.launcherSearch?.SearchMemory);
                 App.FolderJump = folders;
                 App.AttachDialogSearch(App.DialogSearch);
             }
@@ -443,7 +446,7 @@ public sealed partial class App
         {
             (App.folderJump as IDisposable)?.Dispose(); App.FolderJump = null; App.DialogSearch = null;
             App.AttachDialogSearch(null);
-            App.RemoveModulePanel("folder-jump"); App.jumpPanel = null; App.jumpView = null; return Task.CompletedTask;
+            App.RemoveModulePanel("folder-jump"); App.jumpPanel = null; App.jumpView = null; return App.demo ? Task.CompletedTask : Task.Run(() => App.FileIndex.Release(ModuleIds.FolderJump));
         }
     }
     sealed class PowerTimerModule(App app) : Capability(app, ModuleIds.PowerTimer, ModuleCategory.System, "timer", ModuleIds.Launcher)

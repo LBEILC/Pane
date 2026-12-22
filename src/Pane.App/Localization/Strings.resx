@@ -561,7 +561,7 @@
   <data name="Files_ReadSelection" xml:space="preserve"><value>读取选中的文件</value></data>
   <data name="Files_SearchError" xml:space="preserve"><value>搜索失败：{0}</value></data>
   <data name="Files_SearchHint" xml:space="preserve"><value>输入文件名的一部分开始搜索
-由 Everything 提供，结果是实时的</value></data>
+多个词用空格隔开，也可以输入 *.pdf 或 项目\报告</value></data>
   <data name="Files_SearchPlaceholder" xml:space="preserve"><value>搜索文件和文件夹</value></data>
   <data name="Files_SearchUnavailable" xml:space="preserve"><value>文件搜索暂不可用</value></data>
   <data name="Files_SortModified" xml:space="preserve"><value>按修改时间</value></data>
@@ -620,6 +620,8 @@
   <data name="Launcher_CommandSleep" xml:space="preserve"><value>睡眠</value></data>
   <data name="Launcher_CommandSubtitle" xml:space="preserve"><value>命令</value></data>
   <data name="Launcher_ConfirmAction" xml:space="preserve"><value>再按一次 Enter 确认{0}</value></data>
+  <data name="Launcher_FileIndexBuilding" xml:space="preserve"><value>正在建立文件索引（已找到 {0} 项），完成后即可搜到全部文件</value></data>
+  <data name="Launcher_FileIndexUnavailable" xml:space="preserve"><value>文件索引暂不可用，可在 设置 → 启动器 中重建</value></data>
   <data name="Launcher_PressTwice" xml:space="preserve"><value>按两次执行</value></data>
   <data name="Launcher_ContinueChat" xml:space="preserve"><value>继续对话</value></data>
   <data name="Launcher_ControlPanelCategory" xml:space="preserve"><value>控制面板</value></data>
@@ -627,9 +629,6 @@
   <data name="Launcher_CopyResultHint" xml:space="preserve"><value>Enter 复制结果</value></data>
   <data name="Launcher_CopyTarget" xml:space="preserve"><value>复制 {0}</value></data>
   <data name="Launcher_DefaultSearchEngine" xml:space="preserve"><value>默认搜索引擎</value></data>
-  <data name="Launcher_EverythingNotRunning" xml:space="preserve"><value>Everything 未运行，启动后即可搜索文件</value></data>
-  <data name="Launcher_EverythingUnavailable" xml:space="preserve"><value>无法连接 Everything（需要 1.4 或更高版本），可在 设置 → 启动器 中重新检测</value></data>
-  <data name="Launcher_EverythingTimeout" xml:space="preserve"><value>Everything 没有及时响应，请稍后再试</value></data>
   <data name="Launcher_Explorer" xml:space="preserve"><value>文件资源管理器</value></data>
   <data name="Launcher_FileCount" xml:space="preserve"><value>{0} 个文件</value></data>
   <data name="Launcher_FillInput" xml:space="preserve"><value>填入输入框</value></data>
@@ -1165,12 +1164,11 @@
   <data name="Settings_Clipboard_StorageFailedDescription" xml:space="preserve"><value>重启 Pane 后，此期间复制的内容将丢失；详细信息见数据目录中的 logs</value></data>
   <data name="Settings_Clipboard_WinVActive" xml:space="preserve"><value>Win+V 也会打开 Pane 的剪贴板</value></data>
   <data name="Settings_DropToAdd" xml:space="preserve"><value>松开添加</value></data>
-  <data name="Settings_Everything_Connected" xml:space="preserve"><value>已连接 Everything {0}</value></data>
-  <data name="Settings_Everything_ConnectedLegacy" xml:space="preserve"><value>已连接 Everything 1.4</value></data>
-  <data name="Settings_Everything_FilesUnavailable" xml:space="preserve"><value>Everything 未运行，文件搜索暂不可用</value></data>
-  <data name="Settings_Everything_NotRunning" xml:space="preserve"><value>Everything 未运行</value></data>
-  <data name="Settings_Everything_Refresh" xml:space="preserve"><value>重新检测</value></data>
-  <data name="Settings_Everything_Unavailable" xml:space="preserve"><value>Everything 版本过旧或无法连接</value></data>
+  <data name="Settings_FileIndex_Building" xml:space="preserve"><value>正在更新索引，已收录 {0} 项</value></data>
+  <data name="Settings_FileIndex_Name" xml:space="preserve"><value>文件索引</value></data>
+  <data name="Settings_FileIndex_Ready" xml:space="preserve"><value>已索引 {0} 项，实时更新</value></data>
+  <data name="Settings_FileIndex_Rebuild" xml:space="preserve"><value>重建索引</value></data>
+  <data name="Settings_FileIndex_Unavailable" xml:space="preserve"><value>没有可以建立索引的磁盘</value></data>
   <data name="Settings_FolderJump" xml:space="preserve"><value>文件对话框</value></data>
   <data name="Settings_FolderJump_Automatic" xml:space="preserve"><value>对话框打开时自动跳转</value></data>
   <data name="Settings_FolderJump_AutomaticDescription" xml:space="preserve"><value>新打开的对话框自动跳转到最近使用的资源管理器文件夹；仅跳转一次，之后可正常操作</value></data>
@@ -1469,7 +1467,7 @@
   <data name="Settings_Launcher_KeywordInvalid" xml:space="preserve"><value>关键字不能以 &gt; 开头（&gt; 开头是终端命令）</value></data>
   <data name="Settings_Launcher_KeywordDuplicate" xml:space="preserve"><value>「{0}」已被占用</value></data>
   <data name="Settings_Launcher_FileSearch" xml:space="preserve"><value>文件搜索</value></data>
-  <data name="Settings_Launcher_FileSearchDescription" xml:space="preserve"><value>文件名搜索依赖 Everything；Pane 不自建全盘索引。启动器中显示的数量可在上方「外观」中调整，其余结果在文件窗口中查看</value></data>
+  <data name="Settings_Launcher_FileSearchDescription" xml:space="preserve"><value>Pane 自带文件名索引，不需要安装其他软件。启动器中显示的数量可在上方「外观」中调整，其余结果在文件窗口中查看</value></data>
   <data name="Settings_Launcher_HideOnBlur" xml:space="preserve"><value>失去焦点时收起</value></data>
   <data name="Settings_Launcher_HideOnBlurDescription" xml:space="preserve"><value>切换到其他窗口时自动收起</value></data>
   <data name="Settings_Launcher_ArrowKeysMoveCaret" xml:space="preserve"><value>打字时左右键移动光标</value></data>
@@ -2352,7 +2350,7 @@
   <data name="Settings_Launcher_SectionAppsDescription" xml:space="preserve"><value>应用和命令，常用的排在前面</value></data>
   <data name="Settings_Launcher_SectionSettingsDescription" xml:space="preserve"><value>Windows 设置和控制面板中的项目</value></data>
   <data name="Settings_Launcher_SectionActionsDescription" xml:space="preserve"><value>翻译、问 AI、网页搜索等；折叠时 Alt+数字仍可直接使用</value></data>
-  <data name="Settings_Launcher_SectionFilesDescription" xml:space="preserve"><value>常用文件和 Everything 的搜索结果</value></data>
+  <data name="Settings_Launcher_SectionFilesDescription" xml:space="preserve"><value>常用文件和文件名搜索的结果</value></data>
   <data name="Settings_Launcher_SectionNotesDescription" xml:space="preserve"><value>匹配的备忘录</value></data>
   <data name="Clipboard_PinToScreen" xml:space="preserve"><value>贴到屏幕</value></data>
   <data name="Clipboard_NextFilter" xml:space="preserve"><value>下一个筛选</value></data>

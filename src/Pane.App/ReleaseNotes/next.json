@@ -2,6 +2,11 @@
   "items": [
     {
       "kind": "new",
+      "text": "文件搜索：Pane 自带文件名索引，不再需要 Everything。每次按键立即出结果，新建、改名、删除的文件马上能搜到；第一次运行在后台建立索引，约 1 分钟",
+      "highlight": true
+    },
+    {
+      "kind": "new",
       "text": "Agent 接口：本机的 AI 工具可通过 pane 命令读取剪贴板历史（含截图）、读写备忘录；默认停用，在「设置 → 能力」中启用后，到「设置 → Agent 接口」复制 skill 交给 AI 工具即可使用",
       "highlight": true
     },
