@@ -44,10 +44,10 @@ namespace Pane
             public void OnShown() { }
             public void OnHidden() { }
             public void Start() => DragOutStarted?.Invoke(this, EventArgs.Empty);
-            public void End(bool dropped)
+            public void End(bool dropped, bool close = true)
             {
                 DragOutEnded?.Invoke(this, dropped);
-                if (dropped) CloseRequested?.Invoke(this, EventArgs.Empty);
+                if (dropped && close) CloseRequested?.Invoke(this, EventArgs.Empty);
             }
         }
 
@@ -103,6 +103,16 @@ namespace Pane
                 var focus = Native.GetFocus();
                 if (focus != 0 && Native.IsChild(panel.Input, focus)) SendMessageW(focus, 0x102, 'A', 0);
                 bool typed = editor.Text.Contains('A');
+                // 钉住的剪贴板（PANE-115）：放下后不收起，恢复显示和点击
+                bool pinned = true;
+                panel.Pinned = () => pinned;
+                fixture.Start();
+                panel.ProbeDragState(x - 1, y);
+                await Task.Delay(300);
+                Check(panel.ProbeDragState(x + 1, y) is { Through: true, Material: 0, Content: 0 }, "钉住时拖出也让位");
+                fixture.End(true, close: false);
+                Check(panel.Shown && panel.ProbeDragState(x, y) is { Through: false, Material: 1, Content: 1 }, "钉住时放下后恢复显示");
+                pinned = false;
                 fixture.Start();
                 panel.ProbeDragState(x - 1, y);
                 fixture.End(true);

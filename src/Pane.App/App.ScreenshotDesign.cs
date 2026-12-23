@@ -72,6 +72,7 @@ public sealed partial class App
             session.Close();
         }
         else if (state == "idle") { main.DesignPointer(X(760), Y(640)); }
+        else if (state == "extract") { session.EnterTextMode(); main.DesignPointer(X(760), Y(640)); }
         else if (state == "edge")
         {
             session.SetSelection(main, new ScreenRect(X(1700), Y(1180), X(2440) - X(1700), b.Bottom - Y(1180)));

@@ -270,6 +270,8 @@ pane-clipboard .chips.inert { opacity: 0.45; pointer-events: none; transition: o
 .clip-edit-bar .btn-row { flex: none; gap: 6px; }
 .clip-edit-bar .btn.inline { height: 26px; padding: 0 10px; font-size: var(--text-xs); }
 .clip-item.is-editing { cursor: auto; }
+/* 拖出条目：WinUI 是鼠标离开面板后淡出、让鼠标穿透；网页拖起来稍后淡出，演示「让位」（同启动器） */
+pane-clipboard.dragging-out { opacity: 0; pointer-events: none; transition: opacity var(--dur-normal) var(--ease-smooth) 250ms; }
 
 /* ---------- 拖动高度（2026-11-23）、宽度（issue 124）：上下边缘各 8px 的拖动区，光标上下箭头；靠近或拖动时浮出一条居中细线 ----------
  * 双击恢复默认 640。WinUI 由面板自己处理拖动（不走系统缩放，不激活面板），松手存进 ClipboardSettings。 */

@@ -22,10 +22,10 @@ public interface IPanelOpeningSize { Size? OpeningSize { get; } }
 public enum PanelPlacement { UpperCenter, Pointer, BottomCenter, Center, Tray, Exact }
 // Exact：玻璃左上角放在 Show 给的物理像素点上（对话框搜索框，设计加，2026-11-23）；之后由 SetBounds 跟着对话框挪
 /// <summary>
-/// 视图把内容拖出窗口（PANE-30，issue 96，2026-12-02 设计定，任务 178）：启动器的文件行拖到聊天窗口、网页上传区域、资源管理器。
+/// 视图把内容拖出窗口（PANE-30，issue 96，2026-12-02 设计定，任务 178）：启动器的文件行、剪贴板的条目（PANE-115，issue 143）拖到聊天窗口、网页上传区域、资源管理器。
 /// 视图在拖放真正发起（按住移动超过 6 像素）时发 <see cref="DragOutStarted"/>，拖放结束时发 <see cref="DragOutEnded"/>（参数：true = 已放下，false = 取消）。
 /// 宿主（工程实现）：拖动期间失焦不收起；鼠标离开面板范围后面板淡出（不透明度 0）并让鼠标穿透，下面的窗口照常接收放下，鼠标回到面板范围内不必恢复；
-/// 结束时恢复不透明度和交互。放下后由视图自己发 CloseRequested 收起（同打开一项后收起）；取消时面板留在原处、焦点回到面板。
+/// 结束时恢复不透明度和交互。放下后由视图自己发 CloseRequested 收起（同打开一项后收起），钉住的面板放下后恢复显示、不收起；取消时面板留在原处、焦点回到面板。
 /// 两个事件都在界面线程发出，成对出现。
 /// </summary>
 public interface IPanelDragSource

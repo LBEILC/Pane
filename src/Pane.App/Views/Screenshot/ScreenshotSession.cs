@@ -302,6 +302,7 @@ sealed partial class ScreenshotSession
         if (finishing) return true;
         if (RecordMode) return RecordKey(from, key, shift);
         if (DelayMode) return DelayKey(from, key, shift);
+        if (TextMode) return TextKey(from, key, shift);
         var owner = Owner ?? from;
         switch (key)
         {

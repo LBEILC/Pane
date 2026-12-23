@@ -75,6 +75,9 @@ public sealed class ClipboardSample : IClipboardHistory
         // 剪贴板操作列表里出现「存入密钥库」，设置页的存入表单从这里取片段
         if (Environment.GetEnvironmentVariable("PANE_DESIGN_AGENT") is { Length: > 0 })
             entries.InsertRange(7, AgentSamples(now, ref id));
+        // 截图核对用（issue 135）：设了 PANE_DESIGN_JSON 时最上面多一条像 JSON 的文字，行尾按钮和 Ctrl+B 是「JSON 工具」
+        if (Environment.GetEnvironmentVariable("PANE_DESIGN_JSON") is { Length: > 0 })
+            entries.Insert(7, new((id++).ToString(), ClipKind.Text, "{\"code\":0,\"message\":\"\\u8bf7\\u6c42\\u6210\\u529f\",\"data\":{\"order_id\":20261223000000017,\"amount\":128.50}}", null, null, null, null, "Microsoft Edge", null, now, false));
         // 截图核对用：PANE_DESIGN_CLIP_PINS=N 只保留前 N 条固定（看没有固定、固定很少时的已固定区；默认 7 条）
         if (int.TryParse(Environment.GetEnvironmentVariable("PANE_DESIGN_CLIP_PINS"), out var keepPins))
             for (var i = 0; i < entries.Count; i++)
@@ -201,6 +204,14 @@ public sealed class ClipboardSample : IClipboardHistory
     // 假数据：只复制（PANE-55）同粘贴，挪到最前，不碰真实剪贴板。PANE_DESIGN_CLIP_COPY=unsupported 演示服务还没实现时的降级提示
     public Task CopyAsync(string id, CancellationToken cancellationToken) =>
         Environment.GetEnvironmentVariable("PANE_DESIGN_CLIP_COPY") == "unsupported" ? throw new NotSupportedException() : PasteAsync(id, false, 0, cancellationToken);
+
+    // 假数据：拖出（PANE-115）只交文字，图片、文件没有真实路径
+    public Task<ClipDragContent> DragContentAsync(string id, CancellationToken cancellationToken) =>
+        entries.Find(e => e.Id == id) is { Text: { } text, Kind: not ClipKind.Image }
+            ? Task.FromResult(new ClipDragContent(text, null, null, []))
+            : Task.FromException<ClipDragContent>(new FileNotFoundException());
+
+    public void MarkDropped(string id) => _ = PasteAsync(id, false, 0, CancellationToken.None);
 
     public void SetPinned(string id, bool pinned)
     {

@@ -77,7 +77,7 @@ public sealed partial class SettingsView
             "gesture-pause"=>Strings.Settings_Gestures_PauseHotkey,"gestures"=>Strings.Settings_Gestures_Buttons,"super-panel"=>Strings.Settings_Super_Trigger,
             "launcher"=>Strings.Common_Launcher,"clipboard"=>Strings.Common_Clipboard,"words"=>Strings.Module_Words_Name,
             "memo"=>Strings.Memo_NewTitle,"memo-open"=>Strings.Memo_OpenTitle,"screenshot"=>Strings.Screenshot_Title,"pin"=>Strings.Screenshot_Pin,
-            "delay-screenshot"=>Strings.Tray_DelayScreenshot,"record"=>Strings.Screenshot_Record,
+            "delay-screenshot"=>Strings.Tray_DelayScreenshot,"record"=>Strings.Screenshot_Record,"extract-text"=>Strings.Screenshot_ExtractText,
             "pins-toggle"=>Strings.Settings_Screenshot_PinsToggleHotkey,"pin-restore"=>Strings.Screenshot_RestorePins,
             "pin-pass-through"=>Strings.Settings_Screenshot_PinPassThroughHotkey,
             _=>app.Store.Current.Launcher.AppHotkeys.FirstOrDefault(a=>a.AppId==id)?.Name??id };
@@ -118,7 +118,8 @@ public sealed partial class SettingsView
         ScreenshotHotkey? shot = id switch {
             "screenshot" => ScreenshotHotkey.Capture, "pin" => ScreenshotHotkey.Pin, "delay-screenshot" => ScreenshotHotkey.Delay,
             "pins-toggle" => ScreenshotHotkey.PinsToggle, "pin-restore" => ScreenshotHotkey.PinRestore,
-            "pin-pass-through" => ScreenshotHotkey.PinPassThroughOff, "record" => ScreenshotHotkey.Record, _ => null
+            "pin-pass-through" => ScreenshotHotkey.PinPassThroughOff, "record" => ScreenshotHotkey.Record,
+            "extract-text" => ScreenshotHotkey.ExtractText, _ => null
         };
         return shot is { } which ? app.Screenshot?.ProblemOf(which) : null;
     }

@@ -24,9 +24,10 @@ internal sealed partial class ScreenshotService : IScreenshotService, IDisposabl
     Hotkey? captureKey, pinKey;
     // 4 留给倒计时 Esc，管理键的顺序与 ScreenshotHotkey.PinsToggle 起的枚举一致。
     const int FirstManagementId=5;
-    readonly Hotkey?[] managementKeys=new Hotkey?[4];
-    readonly string?[] managementProblems=new string?[4];
+    readonly Hotkey?[] managementKeys=new Hotkey?[5];
+    readonly string?[] managementProblems=new string?[5];
     public event EventHandler? RecordRequested;
+    public event EventHandler? ExtractRequested;
     public event EventHandler? PinsToggleRequested;
     public event EventHandler? PinRestoreRequested;
     public event EventHandler? PinPassThroughOffRequested;
@@ -105,7 +106,7 @@ internal sealed partial class ScreenshotService : IScreenshotService, IDisposabl
         if (captureKey != key) ReleaseKey(1, ref captureKey);
         if (pinKey != value.PinHotkey) ReleaseKey(2, ref pinKey);
         if (delayKey != value.DelayHotkey) ReleaseKey(3, ref delayKey);
-        Hotkey?[] requested=[value.PinsToggleHotkey,value.PinRestoreHotkey,value.PinPassThroughHotkey,value.RecordHotkey];
+        Hotkey?[] requested=[value.PinsToggleHotkey,value.PinRestoreHotkey,value.PinPassThroughHotkey,value.RecordHotkey,value.ExtractHotkey];
         for(int i=0;i<requested.Length;i++)
             if(requested[i]!=managementKeys[i]) ReleaseKey(FirstManagementId+i,ref managementKeys[i]);
         string? captureProblem = RegisterKey(1, key, ref captureKey);
@@ -149,7 +150,7 @@ internal sealed partial class ScreenshotService : IScreenshotService, IDisposabl
     {
         if (msg==0x312 && w==LongEscapeId && activeLongShot is {} shot) { shot.Cancel(); return 0; }
         if (msg==0x312 && (w==1 && captureKey!=null || w==2 && pinKey!=null || w==3 && delayKey!=null ||
-            w is >= FirstManagementId and < FirstManagementId+4 && managementKeys[(int)w-FirstManagementId]!=null))
+            w>=FirstManagementId && w<(nuint)(FirstManagementId+managementKeys.Length) && managementKeys[(int)w-FirstManagementId]!=null))
         {
             DispatchHotkey((int)w);
             return 0;
@@ -173,6 +174,7 @@ internal sealed partial class ScreenshotService : IScreenshotService, IDisposabl
             case 6: PinRestoreRequested?.Invoke(this,EventArgs.Empty); break;
             case 7: PinPassThroughOffRequested?.Invoke(this,EventArgs.Empty); break;
             case 8: RecordRequested?.Invoke(this,EventArgs.Empty); break;
+            case 9: ExtractRequested?.Invoke(this,EventArgs.Empty); break;
         }
     }
     public void Request(ScreenshotSource source)

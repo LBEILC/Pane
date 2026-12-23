@@ -118,6 +118,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     public event Action? OpenTimer;
     /// <summary>备忘录（123）：打开窗口选中这一条（id 为 null 选第一条）。</summary>
     public event Action<string?>? OpenMemo;
+    /// <summary>JSON 工具（issue 135）：内容和来源小字。</summary>
+    public event Action<string, string>? OpenJson;
     /// <summary>「bw 内容」：直接存成一条新备忘录，存成了返回 true（启动器随后收起）。</summary>
     public event Func<string, bool>? SaveMemo;
     /// <summary>AI 对话窗口：要直接发出的问题，或带过去的一问一答（「继续对话」）。</summary>
@@ -198,7 +200,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         activate = context.Activate;
         navigating = false;
         previousWindow = context.PreviousForegroundWindow;
-        Native.GetCursorPos(out restingCursor);
+        pointer.Rest();
         ApplyGeometry(context);
         var notice = ((App)Application.Current).CurrentNotice();
         noticeHeight = Notice.Show(notice);
@@ -430,6 +432,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         else
         {
             if (attachmentTarget is { } target) items.AddRange(TargetItems(target));
+            if (ModuleGate.On(Contracts.ModuleIds.Json) && Services.Json.JsonText.Looks(a.Text))
+                items.Add(new("json", LauncherItemKind.Action, LauncherGroups.Actions, Strings.Module_Json_Name, Strings.Json_AttachmentDescription, new("braces")));
             foreach (var act in ((App)Application.Current).Store.Current.Ai.Actions.Where(x => ActionOn(x.Id)))
                 items.Add(new("ai:" + act.Id, LauncherItemKind.Ai, LauncherGroups.Ai, act.Label,
                     act.Id == "translate" ? Strings.Launcher_AttachmentTranslateDescription : Strings.Launcher_AttachmentActionDescription, new(act.Glyph)));
@@ -556,6 +560,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         if (AiOn && Has(Options.AskKeywords)) return ("ai:ask", text);
         if (Has(Options.FilesKeywords)) return ("files", text);
         if (ModuleGate.On(Contracts.ModuleIds.Memo) && Has(Options.MemoKeywords)) return ("memo", text);   // 备忘录（123）：「bw 内容」直接存一条
+        if (ModuleGate.On(Contracts.ModuleIds.Json) && Has(Options.JsonKeywords)) return ("json", text);
         return null;
     }
 
@@ -705,9 +710,10 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     void Render(LauncherResult result, string query, bool attachmentMode, bool keepSelection = false)
     {
         if (menuItem is not null) { lastResult = result; return; }   // 列着操作时晚到的结果先记下，Esc 回去再画
-        // 停用的能力不出现在结果里（055）：「批量重命名」「剪贴板」这两条命令
-        if (!ModuleGate.On(Contracts.ModuleIds.Rename) || !ModuleGate.On(Contracts.ModuleIds.Clipboard))
-            result = result with { Items = result.Items.Where(i => !(i.Kind == LauncherItemKind.Command && (i.Id == "rename" && !ModuleGate.On(Contracts.ModuleIds.Rename) || i.Id == "command:clipboard" && !ModuleGate.On(Contracts.ModuleIds.Clipboard)))).ToList() };
+        // 停用的能力不出现在结果里（055）：「批量重命名」「剪贴板」「JSON 工具」这几条命令
+        if (!ModuleGate.On(Contracts.ModuleIds.Rename) || !ModuleGate.On(Contracts.ModuleIds.Clipboard) || !ModuleGate.On(Contracts.ModuleIds.Json))
+            result = result with { Items = result.Items.Where(i => !(i.Kind == LauncherItemKind.Command && (i.Id == "rename" && !ModuleGate.On(Contracts.ModuleIds.Rename)
+                || i.Id == "command:clipboard" && !ModuleGate.On(Contracts.ModuleIds.Clipboard) || i.Id == "command:json" && !ModuleGate.On(Contracts.ModuleIds.Json)))).ToList() };
         var q = query.Trim();
         var keep = keepSelection && selected >= 0 && selected < rows.Count && selected != DefaultSelection() ? rows[selected].Item.Id : null;
         shownQuery = q;
@@ -816,6 +822,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
                 "ai:translate" => (Strings.Common_Translate, string.Format(Strings.Launcher_TranslateTarget, (object?)(direct.Text)), "translate"),
                 "ai:ask" => (Strings.Launcher_AskAi, string.Format(Strings.Launcher_AskTarget, (object?)(direct.Text)), "ai"),
                 "memo" => (Strings.Memo_SaveAs, string.Format(Strings.Memo_SaveTarget, (object?)(direct.Text)), "note"),
+                "json" => (Strings.Module_Json_Name, Strings.Json_OpenWith, "braces"),
                 _ => (Strings.Launcher_SearchFiles, string.Format(Strings.Launcher_SearchFilesTarget, (object?)(direct.Text)), "folder"),
             };
             Add(Section(label, LauncherSectionKind.List), new("direct:" + direct.ActionId, LauncherItemKind.Action, LauncherGroups.Actions, title, null, new(glyph), Hotkey: "Enter"), LauncherCell.Command);
@@ -1046,6 +1053,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         "ai:ask" => (string.Format(Strings.Launcher_AskTarget, (object?)(q)), [(["Enter"], Strings.Launcher_AskAi), (["Tab"], Strings.Launcher_OpenChat)]),
         "files" => (string.Format(Strings.Launcher_SearchFilesTarget, (object?)(q)), [(["Enter"], Strings.Launcher_OpenFiles)]),
         "memo" => (string.Format(Strings.Memo_SaveTarget, (object?)(q)), [(["Enter"], Strings.Memo_SaveAs)]),
+        "json" => (Strings.Json_OpenWith, [(["Enter"], Strings.Common_Open)]),
         _ when id.StartsWith("web:", StringComparison.Ordinal) => (Strings.FormatName(Strings.Launcher_SearchWithQuery, name, q), [(["Enter"], Strings.Common_Search)]),
         _ => ($"{name}「{q}」", [(["Enter"], name)]),
     };
@@ -1333,16 +1341,14 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
     void OnInputLostFocus(object sender, RoutedEventArgs e) { ShowNumbers(false); ShowResultNumbers(false); }
 
-    Native.Point restingCursor;   // 上次认定指针所在的屏幕位置
+    Controls.RestingPointer pointer;
 
     void OnResultsPointerMoved(object sender, PointerRoutedEventArgs e)
     {
         if (pressElement is not null) { TryStartDrag(e); return; }
         if (draggingOut) return;
         // 面板在静止的指针下面出现、或结果在指针下面换了一批时也会收到移动事件：指针真的动过才改选中
-        Native.GetCursorPos(out var cursor);
-        if (cursor.Equals(restingCursor)) return;
-        restingCursor = cursor;
+        if (!pointer.Moved()) return;
         if (RowFrom(e.OriginalSource) is { } row && row.Index != selected) Select(row.Index, scroll: false);
     }
 
@@ -1550,6 +1556,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
             {
                 case "files": OpenFiles?.Invoke(d.Text, null); break;
                 case "memo": if (!tab && SaveMemo?.Invoke(d.Text) == true) CloseRequested?.Invoke(this, EventArgs.Empty); break;
+                case "json": if (!tab) { CloseRequested?.Invoke(this, EventArgs.Empty); OpenJson?.Invoke(d.Text, Strings.Json_FromLauncher); } break;
                 case "ai:translate" when tab: OpenTranslate?.Invoke(d.Text); break;
                 case "ai:ask" when tab: OpenChat?.Invoke(d.Text, null); break;
                 default: if (!tab) RunAi(d.ActionId[3..], d.Text); break;
@@ -1671,6 +1678,12 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
             {
                 CloseRequested?.Invoke(this, EventArgs.Empty);
                 OpenImage?.Invoke(image, Input.Text.Trim() is { Length: > 0 } question ? question : null);
+                return;
+            }
+            if (attachment is { Text: { } json } && item.Id == "json" && item.Kind == LauncherItemKind.Action)
+            {
+                CloseRequested?.Invoke(this, EventArgs.Empty);
+                OpenJson?.Invoke(json, Strings.Words_FromClipboard);
                 return;
             }
             if (attachment is { } a && item.Kind == LauncherItemKind.Action)

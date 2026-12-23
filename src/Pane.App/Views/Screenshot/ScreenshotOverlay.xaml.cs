@@ -301,8 +301,11 @@ public sealed partial class ScreenshotOverlay : UserControl
     {
         if (middleDown is { } at) { MiddleReleased(e, at); return; }
         if (drag == DragKind.None) return;
+        bool framed = drag is DragKind.Pending or DragKind.Selecting or DragKind.Moving or DragKind.Resizing;
         Root.ReleasePointerCapture(e.Pointer);
         EndDrag();
+        // 取字模式（PANE-119）：框好（或单击吸附）松开就识别；丢失鼠标捕获走不到这里，不会误触发
+        if (framed && Session.TextMode && IsOwner) Session.ExtractText();
     }
 
     void EndDrag()
@@ -355,13 +358,13 @@ public sealed partial class ScreenshotOverlay : UserControl
 
     // 选区内中键贴图（195，PANE-51）：按下记住位置，松开时 4 DIP 内算点击。
     // 有选区：在选区内点击 = 贴图（带标注，正在输入文字先确认）；没选区：选中鼠标下吸附的那块并贴图。
-    // 左键拖动中、录屏模式、设置关掉时不响应。鼠标钩子在截图层上整次放行中键，这里是唯一的处理者。
+    // 左键拖动中、录屏模式、取字模式、设置关掉时不响应。鼠标钩子在截图层上整次放行中键，这里是唯一的处理者。
     Point? middleDown;
 
     void MiddlePressed(PointerRoutedEventArgs e, PointerPoint point)
     {
         middleDown = null;
-        if (drag != DragKind.None || Session.RecordMode || !Session.App.Store.Current.Screenshot.SelectionMiddlePin) return;
+        if (drag != DragKind.None || Session.RecordMode || Session.TextMode || !Session.App.Store.Current.Screenshot.SelectionMiddlePin) return;
         if (Root.CapturePointer(e.Pointer)) middleDown = point.Position;
     }
 

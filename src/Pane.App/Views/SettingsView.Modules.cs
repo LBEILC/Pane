@@ -45,6 +45,9 @@ public sealed partial class SettingsView
             [(ModuleIds.Launcher, Strings.Module_PowerTimer_WithLauncher)]),
         ModuleIds.Words => (Strings.Module_Words_Name, "words", Strings.Module_Words_Description,
             [(ModuleIds.Clipboard, Strings.Module_Words_WithClipboard), (ModuleIds.Launcher, Strings.Module_Words_WithLauncher)]),
+        // JSON 工具（issue 135）：默认停用
+        ModuleIds.Json => (Strings.Module_Json_Name, "braces", Strings.Module_Json_Description,
+            [(ModuleIds.Clipboard, Strings.Module_Json_WithClipboard), (ModuleIds.Launcher, Strings.Module_Json_WithLauncher), (ModuleIds.SuperPanel, Strings.Module_Json_WithSuper)]),
         ModuleIds.Memo => (Strings.Memo_Title, "note", Strings.Module_Memo_Description,
             [(ModuleIds.Launcher, Strings.Module_Memo_WithLauncher), (ModuleIds.Clipboard, Strings.Module_Memo_WithClipboard)]),
         ModuleIds.Screenshot => (Strings.Screenshot_Title, "scissors", Strings.Module_Screenshot_Description,

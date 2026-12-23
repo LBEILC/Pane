@@ -14,6 +14,7 @@ public sealed record PaneSettings(int Version, GeneralSettings General, Launcher
     public bool LauncherSwitchesRestored { get; init; }
     public long LauncherSwitchesRestoredAt { get; init; }
     WordsSettings words=new(); public WordsSettings Words { get=>words; init=>words=value??new(); }
+    JsonToolSettings json=new(); public JsonToolSettings Json { get=>json; init=>json=value??new(); }
     // 备忘录（设计加，2026-11-25，任务 123，docs/design.md「备忘录」）
     MemoSettings memo=new(); public MemoSettings Memo { get=>memo; init=>memo=value??new(); }
     // 截图（设计加，2026-11-27，任务 165，docs/design.md「截图第一期」）
@@ -56,13 +57,14 @@ public sealed record MemoSettings(Hotkey? Hotkey=null, Hotkey? OpenHotkey=null);
 // 离线文字识别（设计加，2026-12-07，PANE-46，任务 190）：Ocr = 识别引擎偏好和离线模型的保存位置（null = 全用默认）。
 // 整项本机专属（模型装在哪台电脑、哪个盘各不相同）：LocalSettingsFields 已排除 Screenshot.Ocr，不同步、不导出、导入时保留本机的。
 // 原位译文（设计加，2026-12-09，PANE-47，任务 196）：TranslateInPlace = 截图工具条和图片贴图的「翻译」直接在贴图上原位显示译文（默认；用户定老用户升级后也是，旧文件缺这一项读出来即 true）；false = 照旧打开翻译窗口。
+// 提取文字热键（设计加，2026-12-23，PANE-119，issue 133）：ExtractHotkey = 按下后框选、松开即识别文字（null = 不设）。
 // 选区内中键贴图（设计加，2026-12-09，PANE-51，任务 195）：截图层上点击鼠标中键直接贴图，默认开；随设置同步。
 public sealed record ScreenshotSettings(Hotkey? Hotkey=null, string? SaveFolder=null, Hotkey? PinHotkey=null,
     Hotkey? DelayHotkey=null, int DelaySeconds=3, bool DetectQr=true, ColorFormat ColorFormat=ColorFormat.Hex, string? ColorTemplate=null,
     ScreenshotBeautify? Beautify=null, ScreenshotPreset[]? Presets=null,
     Hotkey? PinsToggleHotkey=null, Hotkey? PinRestoreHotkey=null, Hotkey? PinPassThroughHotkey=null,
     Hotkey? RecordHotkey=null, RecordSettings? Record=null, bool LongShotTrim=false, OcrSettings? Ocr=null,
-    bool TranslateInPlace=true, bool SelectionMiddlePin=true)
+    bool TranslateInPlace=true, bool SelectionMiddlePin=true, Hotkey? ExtractHotkey=null)
 {
     [System.Text.Json.Serialization.JsonIgnore] public RecordSettings Recording=>Record??new();
     [System.Text.Json.Serialization.JsonIgnore] public OcrSettings OcrOptions=>Ocr??new();
@@ -142,6 +144,8 @@ public sealed record ScreenshotBeautify(bool Rounded=false, bool Shadow=false, i
     /// <summary>出图时有没有要做的（水印开着但没填文字不算）。</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool Any=>Rounded||Shadow||Background is >=1 and <=5||HasWatermark;
 }
+/// <summary>JSON 工具（issue 135）：窗口里上次选的缩进（"2"、"4"、"tab"，认不出按 "2"）和「还原 Unicode」。</summary>
+public sealed record JsonToolSettings(string? Indent="2", bool RestoreUnicode=true);
 public sealed record WordsSettings(Hotkey? Hotkey=null, bool CloseAfterCopy=true, bool DragPunctuation=false, WordsJoin Join=WordsJoin.Smart);
 // 软件内更新（设计加，2026-10-30，023）：AutoUpdate 开着就自动检查并在后台下载，下载好后提示重启更新
 // 设计加（2026-11-05，issue 25、062）：InstallOnStartup = 下次启动时自动安装已下载好的更新（默认关）；
@@ -398,6 +402,9 @@ public sealed record LauncherSettings(Hotkey Hotkey, LauncherPosition? Position=
     // 设计加（2026-11-25，任务 123）：「bw 内容」Enter 直接存成一条新备忘录（界面解析，同上面三组关键字）
     string[] memoKeywords=["bw"];
     public string[] MemoKeywords { get=>memoKeywords; init=>memoKeywords=value??["bw"]; }
+    // 设计加（2026-12-23，issue 135）：「json 内容」Enter 在 JSON 工具里打开（JSON 工具启用时才认）
+    string[] jsonKeywords=["json"];
+    public string[] JsonKeywords { get=>jsonKeywords; init=>jsonKeywords=value??["json"]; }
     // 便携软件（设计加，2026-11-04，057，issue 19，见 docs/design.md「便携软件」）：文件夹（扫描本身和下一层）、单独添加的程序、
     // 用 Pane 打开过而记住的程序（最多 100 个）。三种都进「应用」组。路径不分大小写去重，顺序就是设置页列表的顺序
     PortableEntry[] portable=[];

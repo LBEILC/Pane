@@ -9,7 +9,7 @@ internal static class HotkeyPolicy
 {
     // "memo" = 新建备忘录（老字段 Memo.Hotkey），"memo-open" = 打开备忘录（Memo.OpenHotkey，任务 198）
     internal static readonly string[] Actions = ["launcher", "app-library", "clipboard", "words", "memo", "memo-open", "screenshot",
-        "delay-screenshot", "pin", "pins-toggle", "pin-restore", "pin-pass-through", "record"];
+        "delay-screenshot", "pin", "pins-toggle", "pin-restore", "pin-pass-through", "record", "extract-text"];
 
     internal static bool IsAppAction(string? id) => id?.StartsWith("app:", StringComparison.Ordinal) == true &&
         !string.IsNullOrWhiteSpace(id[4..]);
@@ -92,6 +92,7 @@ internal static class HotkeyPolicy
         "delay-screenshot" => s.Screenshot.DelayHotkey, "pin" => s.Screenshot.PinHotkey,
         "pins-toggle" => s.Screenshot.PinsToggleHotkey, "pin-restore" => s.Screenshot.PinRestoreHotkey,
         "pin-pass-through" => s.Screenshot.PinPassThroughHotkey, "record" => s.Screenshot.RecordHotkey,
+        "extract-text" => s.Screenshot.ExtractHotkey,
         _ => s.Launcher.AppHotkeys.FirstOrDefault(a => a?.AppId == id)?.Hotkey
     };
 
@@ -146,6 +147,7 @@ internal static class HotkeyPolicy
             "pin-restore" => s with { Screenshot = shot with { PinRestoreHotkey = key } },
             "pin-pass-through" => s with { Screenshot = shot with { PinPassThroughHotkey = key } },
             "record" => s with { Screenshot = shot with { RecordHotkey = key } },
+            "extract-text" => s with { Screenshot = shot with { ExtractHotkey = key } },
             _ => s with { Launcher = s.Launcher with { AppHotkeys = s.Launcher.AppHotkeys.Select(a =>
                 a.AppId == id ? a with { Hotkey = key! } : a).ToArray() } }
         };
@@ -166,7 +168,8 @@ internal static class HotkeyPolicy
     internal static ScreenshotSettings Screenshot(PaneSettings s) => s.Screenshot with {
         Hotkey = Effective(s, "screenshot") ?? Hotkey.Unset, PinHotkey = Effective(s, "pin"), DelayHotkey = Effective(s, "delay-screenshot"),
         PinsToggleHotkey = Effective(s, "pins-toggle"), PinRestoreHotkey = Effective(s, "pin-restore"),
-        PinPassThroughHotkey = Effective(s, "pin-pass-through"), RecordHotkey = Effective(s, "record")
+        PinPassThroughHotkey = Effective(s, "pin-pass-through"), RecordHotkey = Effective(s, "record"),
+        ExtractHotkey = Effective(s, "extract-text")
     };
 }
 

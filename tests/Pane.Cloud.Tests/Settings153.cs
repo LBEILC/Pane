@@ -22,6 +22,9 @@ internal static partial class Program
             store.Save(local);
             store.Load();
             Check(HotkeyPolicy.Effective(store.Current,"screenshot")==f1 && store.Current.Screenshot.Hotkey==original.Screenshot.Hotkey,"本机覆盖往返且原字段保留");
+            var extract=HotkeyPolicy.SetOverride(original,"extract-text",f1);
+            Check(HotkeyPolicy.Effective(original,"extract-text")==null && HotkeyPolicy.Screenshot(extract).ExtractHotkey==f1 && extract.Screenshot.ExtractHotkey==null &&
+                HotkeyPolicy.Screenshot(HotkeyPolicy.SetBase(original,"extract-text",new(KeyModifiers.Ctrl|KeyModifiers.Alt,0x4F))).ExtractHotkey?.VirtualKey==0x4F,"提取文字热键默认不设，本机覆盖与同步值都交给截图服务");
             var raw = JsonSerializer.SerializeToNode(local,SettingsJson.Default.PaneSettings)!.AsObject();
             var map = raw["LocalHotkeys"]!.AsObject();
             map["words"]=new JsonObject { ["Modifiers"]="unknown", ["VirtualKey"]=113 };

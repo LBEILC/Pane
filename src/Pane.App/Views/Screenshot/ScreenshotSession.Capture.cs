@@ -27,7 +27,7 @@ sealed partial class ScreenshotSession
     {
         if (RecordMode || HasMarks || Restored || !App.CanRecord) return;
         RecordMode = true;
-        DelayMode = false;
+        DelayMode = TextMode = false;
         Tool = MarkTool.None;
         Picked = null;
         Beautifying = false;

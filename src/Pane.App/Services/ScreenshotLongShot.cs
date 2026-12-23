@@ -86,7 +86,8 @@ internal sealed class ScreenshotLongShot : ILongShot
     ScreenRect area;
     Native.Point center;
     byte[] scratch;
-    byte[]? spare;
+    readonly List<byte[]> buffers = [];
+    TimeSpan readCost;
     ScreenshotImage observed;
     bool inRead, stopped, disposed, automatic, dirty, advanced, awaitingWheel, fallback;
     int emptySteps, manualAttempts, nextInterval = 160;
@@ -116,7 +117,8 @@ internal sealed class ScreenshotLongShot : ILongShot
             observed = new(area.Width,area.Height,first);
             document = new(observed,pw,ph,sw,sh);
             notified = document.Progress;
-            scratch = GC.AllocateUninitializedArray<byte>(first.Length);
+            buffers.Add(first);
+            scratch = FreeBuffer();
             Marshal.ThrowExceptionForHR(BorderOpen(Rect(area),hwnd,out border));
             DrawBorder();
             timer.Tick += Tick;
@@ -197,7 +199,10 @@ internal sealed class ScreenshotLongShot : ILongShot
         {
             int activity = input.ReadActivity(border,out uint down);
             if (activity<0) { Lost(); return; }
-            var interval=TimeSpan.FromMilliseconds(activity>0 || automatic || dirty || manualAttempts>0 ? 67 : 180);
+            bool active=activity>0 || dirty || manualAttempts>0;
+            // 手动滚动时加密采样，相邻两帧才有足够重叠。内框每次回读都要暂隐、回读慢的窗口也不加密。
+            bool dense=active && !automatic && readCost<TimeSpan.FromMilliseconds(16) && !InsideBorder(border);
+            var interval=TimeSpan.FromMilliseconds(dense ? 33 : active || automatic ? 67 : 180);
             if (timer.Interval!=interval) timer.Interval=interval;
             if (hwnd!=0)
             {
@@ -215,7 +220,7 @@ internal sealed class ScreenshotLongShot : ILongShot
             long now = Environment.TickCount64;
             if (!automatic && down>0) { manualAttempts += (int)Math.Min(down,3u); lastManual=now; }
             if (hwnd!=0 && activity==0 && !dirty && !automatic && manualAttempts==0 && now-lastRead<2000) { Notify(); return; }
-            if (now-lastRead<67) return;
+            if (now-lastRead<(dense ? 30 : 67)) return;
             lastRead=now;
             inRead=true;
             var handle=source;
@@ -226,7 +231,9 @@ internal sealed class ScreenshotLongShot : ILongShot
             {
                 // 整屏的内框仅在屏幕回读时暂隐，窗口独立采集照常画框。
                 if (hideFrame) ShowBorder(border,false);
+                long started=System.Diagnostics.Stopwatch.GetTimestamp();
                 result=await Task.Run(()=>Read(handle,scratch,false));
+                readCost=System.Diagnostics.Stopwatch.GetElapsedTime(started);
                 // 本帧中途由窗口采集降级到屏幕时，下次去框后再接纳画面。
                 if (result==0 && inside && !hideFrame && ReadsScreen(handle)) result=1;
             }
@@ -240,26 +247,30 @@ internal sealed class ScreenshotLongShot : ILongShot
             Marshal.ThrowExceptionForHR(result);
             now=Environment.TickCount64;
             bool changed=result==0 && !scratch.AsSpan().SequenceEqual(observed.Pixels);
+            bool moving=false;
             if (changed)
             {
-                var previous=observed;
-                if (!dirty || !MinorChange(previous.Pixels,scratch)) changedAt=now;
+                moving=!MinorChange(observed.Pixels,scratch);
+                if (!dirty || moving) changedAt=now;
                 observed=new(area.Width,area.Height,scratch);
-                if (ReferenceEquals(previous,document.Tail))
-                {
-                    scratch=spare ?? GC.AllocateUninitializedArray<byte>(scratch.Length);
-                    spare=null;
-                }
-                else scratch=previous.Pixels;
+                scratch=FreeBuffer();
                 dirty=true;
-                if (now-changedAt<120) return;
             }
-            if (dirty && (result==0 || now-changedAt>=120))
+            // 自动滚动一步一停，两次读到同一画面即算停稳。手动滚动按时间判断，快滚途中的短暂停顿不当成停稳。
+            bool settled=dirty && (now-changedAt>=120 || automatic && !changed && result==0);
+            if (settled || moving && !automatic)
             {
-                dirty=false;
-                var previousTail=document.Tail;
-                int added=document.Accept(observed,automatic);
-                if (!ReferenceEquals(previousTail,document.Tail)) spare=previousTail.Pixels;
+                LongShotStep step;
+                inRead=true;
+                try { step=await Task.Run(()=>document.Plan(observed,settled)); }
+                finally
+                {
+                    inRead=false;
+                    if (stopped && source!=0) { Close(source); source=0; }
+                }
+                if (stopped) return;
+                if (settled) dirty=false;
+                int added=document.Apply(step,automatic);
                 if (added>0)
                 {
                     manualAttempts=emptySteps=0;
@@ -298,6 +309,16 @@ internal sealed class ScreenshotLongShot : ILongShot
         }
         catch (Exception) when (!disposed) { Lost(); }
         catch (Exception) when (disposed) { }
+    }
+
+    // 末帧、候选帧和刚读到的帧各占一块，其余循环使用。
+    byte[] FreeBuffer()
+    {
+        foreach (var buffer in buffers)
+            if (!ReferenceEquals(buffer,observed.Pixels) && !document.Holds(buffer)) return buffer;
+        var added=GC.AllocateUninitializedArray<byte>(observed.Pixels.Length);
+        buffers.Add(added);
+        return added;
     }
 
     // 小光标和悬浮控件的动画不应让已经停稳的正文永远等不到匹配。

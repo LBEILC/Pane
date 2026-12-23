@@ -16,14 +16,14 @@ public static class SuperActionIds
 {
     public const string AiPrefix="ai:", CustomPrefix="custom:";
     // 选中文字
-    public const string Search="search", Copy="copy", TranslateWindow="translate_window", Ask="ask", Words="words";
+    public const string Search="search", Copy="copy", TranslateWindow="translate_window", Ask="ask", Words="words", Json="json";
     // 选中文件
     public const string Rename="rename", CopyFiles="copy_files", CopyPath="copy_path", CopyName="copy_name";
     // 常用面板（memo 也能放在选中文字：用选中的文字新建一条备忘录；常用面板里叫「新建备忘录」）
     // MemoOpen：「打开备忘录」，只打开窗口、不新建（198，2026-12-10）
     public const string Clipboard="clipboard", Screenshot="screenshot", Memo="memo", MemoOpen="memo_open", Files="files", Launcher="launcher";
 
-    public static readonly string[] TextBuiltins=[Search,Copy,TranslateWindow,Ask,Words,Memo];
+    public static readonly string[] TextBuiltins=[Search,Copy,TranslateWindow,Ask,Words,Json,Memo];
     public static readonly string[] FileBuiltins=[Rename,CopyFiles,CopyPath,CopyName];
     public static readonly string[] HomeBuiltins=[Clipboard,Screenshot,MemoOpen,Memo,Files,Launcher];
 
@@ -37,6 +37,7 @@ public static class SuperActionIds
         TranslateWindow => Pane.Contracts.ModuleIds.Translation,   // 2026-12-09 起归「翻译」能力（任务 196）
         Ask => Pane.Contracts.ModuleIds.Ai,
         Words => Pane.Contracts.ModuleIds.Words,
+        Json => Pane.Contracts.ModuleIds.Json,
         Memo or MemoOpen => Pane.Contracts.ModuleIds.Memo,
         Rename => Pane.Contracts.ModuleIds.Rename,
         Clipboard => Pane.Contracts.ModuleIds.Clipboard,

@@ -166,6 +166,7 @@ public sealed partial class SettingsView
         if (s.Ai.Enabled && app.Modules.IsActive(ModuleIds.Ai)) direct.Add(KeywordRow(Strings.Launcher_AskAi, "ask", l.AskKeywords));
         direct.Add(KeywordRow(Strings.Launcher_SearchFiles, "files", l.FilesKeywords));
         if (ModuleGate.On(ModuleIds.Memo)) direct.Add(KeywordRow(Strings.Memo_SaveAs, "memo", l.MemoKeywords));   // 备忘录（123）：「bw 内容」直接存
+        if (ModuleGate.On(ModuleIds.Json)) direct.Add(KeywordRow(Strings.Module_Json_Name, "json", l.JsonKeywords));
         if (keywordError != null) direct.Add(Row(Strings.Common_NotSaved, null, Status(false, keywordError)));
         Group(Strings.Settings_Launcher_DirectKeywords, direct.ToArray(), Strings.Settings_Launcher_DirectKeywordsDescription);
 
@@ -281,19 +282,15 @@ public sealed partial class SettingsView
         var keys = text.Split([' ', '　'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (keys.Any(k => k.StartsWith('>'))) return Strings.Settings_Launcher_KeywordInvalid;   // > 开头是终端命令
         var l = app.Store.Current.Launcher;
-        var others = which switch
-        {
-            "translate" => l.AskKeywords.Concat(l.FilesKeywords).Concat(l.MemoKeywords),
-            "ask" => l.TranslateKeywords.Concat(l.FilesKeywords).Concat(l.MemoKeywords),
-            "memo" => l.TranslateKeywords.Concat(l.AskKeywords).Concat(l.FilesKeywords),
-            _ => l.TranslateKeywords.Concat(l.AskKeywords).Concat(l.MemoKeywords),
-        };
+        (string Which, string[] Keys)[] all = [("translate", l.TranslateKeywords), ("ask", l.AskKeywords), ("files", l.FilesKeywords), ("memo", l.MemoKeywords), ("json", l.JsonKeywords)];
+        var others = all.Where(x => x.Which != which).SelectMany(x => x.Keys);
         if (keys.FirstOrDefault(k => others.Contains(k, StringComparer.OrdinalIgnoreCase)) is { } dup) return string.Format(Strings.Settings_Launcher_KeywordDuplicate, (object?)(dup));
         return Try(() => SaveLauncher(x => which switch
         {
             "translate" => x with { TranslateKeywords = keys },
             "ask" => x with { AskKeywords = keys },
             "memo" => x with { MemoKeywords = keys },
+            "json" => x with { JsonKeywords = keys },
             _ => x with { FilesKeywords = keys },
         }));
     }

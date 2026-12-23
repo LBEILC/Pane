@@ -102,6 +102,16 @@ internal sealed partial class ClipboardHistory
         }
         return rgb;
     }
+    // 读盘、复制图片都在后台，拖放的界面线程只等结果
+    public Task<ClipDragContent> DragContentAsync(string id,CancellationToken cancellationToken)=>Task.Run(async()=>
+    {
+        var (entry,formats)=(await Resolve(id,false,null,false,cancellationToken).ConfigureAwait(false))!.Value;
+        if(entry.Kind==ClipKind.Image)
+            return new ClipDragContent(null,null,null,[ClipboardImageFile.CopyForPaste(entry.ContentPath!,entry.CopiedAt)]);
+        if(entry.Kind!=ClipKind.Files)return new ClipDragContent(entry.Text,formats?.Html,formats?.Rtf,[]);
+        string[] files=[..(entry.Files??[]).Where(p=>File.Exists(p)||Directory.Exists(p))];
+        return files.Length>0?new ClipDragContent(null,null,null,files):throw new FileNotFoundException(Strings.Files_CopyMissing);
+    },cancellationToken);
     static ClipEntry PasteRepresentation(ClipEntry entry,ClipPasteAs kind)
     {
         string text;

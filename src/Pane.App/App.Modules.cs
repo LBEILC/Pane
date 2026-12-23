@@ -89,7 +89,7 @@ public sealed partial class App
         if (!demo) Views.SettingsView.FreeSync = residentSync = new Services.Cloud.SyncService(Store);
         cloudModule = new(() => demo ? new DesignData.CloudSample() : new Services.Cloud.AccountService(Store.DirectoryPath, Settings.SettingsStore.CurrentVersion()), Store, cloud => aiService?.SetCloud(cloud), residentSync);
         var host = new ModuleHost([new LauncherModule(this), new AppLibraryModule(this), new ClipboardModule(this), new GesturesModule(this),
-            new SuperModule(this), new AiModule(this), new TranslationModule(this), new FolderJumpModule(this), new RenameModule(this), new PowerTimerModule(this), new ScreenshotModule(this), new WordsModule(this), new MemoModule(this), cloudModule, new AgentModule(this)], Store,
+            new SuperModule(this), new AiModule(this), new TranslationModule(this), new FolderJumpModule(this), new RenameModule(this), new PowerTimerModule(this), new ScreenshotModule(this), new WordsModule(this), new JsonModule(this), new MemoModule(this), cloudModule, new AgentModule(this)], Store,
             // 读 WinV：正式实例就是 WinVService；演示实例是 WinVSample（PANE_DESIGN_WINV=on 时能走到「停用并恢复」确认，PANE-110 走查）
             () => WinV?.State is WinVState.On or WinVState.Pending, OnUi);
         Modules = host;
@@ -115,6 +115,9 @@ public sealed partial class App
         // 设计预览（只在演示模式）：设了 PANE_DESIGN_AGENT 时打开默认停用的「Agent 接口」能力，截图核对设置「Agent 接口」分区和剪贴板「存入密钥库」（PANE-99）
         if (demo && Environment.GetEnvironmentVariable("PANE_DESIGN_AGENT") is { Length: > 0 } && Store.Current.Modules?.ContainsKey(ModuleIds.Agent) != true)
             Store.Save(Store.Current with { Modules = new(Store.Current.Modules ?? []) { [ModuleIds.Agent] = true } });
+        // 设计预览（只在演示模式）：设了 PANE_DESIGN_JSON 或直接打开 JSON 工具时，打开默认停用的「JSON 工具」能力
+        if (demo && (Environment.GetEnvironmentVariable("PANE_DESIGN_JSON") is { Length: > 0 } || Environment.GetEnvironmentVariable("PANE_DESIGN_OPEN") == "json") && Store.Current.Modules?.ContainsKey(ModuleIds.Json) != true)
+            Store.Save(Store.Current with { Modules = new(Store.Current.Modules ?? []) { [ModuleIds.Json] = true } });
         // 设计预览：PANE_DESIGN_CAPSULE=1 时启动器右侧显示账号头像（核对头像胶囊和创始会员金属环）
         if (demo && Environment.GetEnvironmentVariable("PANE_DESIGN_CAPSULE") == "1" && !Store.Current.Launcher.CapsuleAvatar)
             Store.Save(Store.Current with { Launcher = Store.Current.Launcher with { CapsuleAvatar = true } });
@@ -135,7 +138,7 @@ public sealed partial class App
         LastModuleCommandResult = "disabled:" + id;
         string name = id switch { ModuleIds.AppLibrary => Strings.Module_AppLibrary_Name, ModuleIds.Launcher => Strings.Common_Launcher, ModuleIds.Clipboard => Strings.Common_Clipboard,
             ModuleIds.SuperPanel => Strings.Common_SuperPanel, ModuleIds.Ai => "AI", ModuleIds.Rename => Strings.Common_Rename,
-            ModuleIds.Gestures => Strings.Module_Gestures_Name, ModuleIds.Words => Strings.Module_Words_Name, ModuleIds.Screenshot => Strings.Screenshot_Title, ModuleIds.Translation => Strings.Common_Translate, _ => Strings.Module_FolderJump_Name };
+            ModuleIds.Gestures => Strings.Module_Gestures_Name, ModuleIds.Words => Strings.Module_Words_Name, ModuleIds.Json => Strings.Module_Json_Name, ModuleIds.Screenshot => Strings.Screenshot_Title, ModuleIds.Translation => Strings.Common_Translate, _ => Strings.Module_FolderJump_Name };
         var text = string.Format(Strings.Module_NotEnabled, (object?)name);
         gestures?.Hint(new(GestureHintKind.Notice, [], CommandName: text));
         shell?.NotifyOnce(text);
@@ -240,7 +243,7 @@ public sealed partial class App
         if(IsLauncherBinding(id)){PressAppHotkey(id);return;}
         if(Settings.HotkeyPolicy.ModuleFor(id)!="screenshot"){Command("hotkey-"+id);return;}
         int action=id switch {"screenshot"=>1,"pin"=>2,"delay-screenshot"=>3,"pins-toggle"=>5,
-            "pin-restore"=>6,"pin-pass-through"=>7,"record"=>8,_=>0};
+            "pin-restore"=>6,"pin-pass-through"=>7,"record"=>8,"extract-text"=>9,_=>0};
         screenshot?.DispatchHotkey(action);
     }
     async Task UpdateMouse()
@@ -513,11 +516,11 @@ public sealed partial class App
     }
     sealed class WordsModule(App app) : Capability(app, ModuleIds.Words, ModuleCategory.Clipboard, "words", ModuleIds.Clipboard, ModuleIds.Launcher)
     {
-        public override Task StartAsync(CancellationToken token) { App.Words = App.demo ? new Pane.DesignData.TextSegmenterSample() : new Pane.Services.Words.TextSegmenter(); if(!App.demo)Pane.Services.PanelKeyRouter.SetWordsEnabled(true); return Task.CompletedTask; }
+        public override Task StartAsync(CancellationToken token) { App.Words = App.demo ? new Pane.DesignData.TextSegmenterSample() : new Pane.Services.Words.TextSegmenter(); App.SetClipboardToolKey(words:true); return Task.CompletedTask; }
         public override Task StopAsync(CancellationToken token)
         {
             App.wordsSelectionCancellation?.Cancel(); App.RemoveSecondary(SecondaryId.Words); App.Words = null;
-            if(!App.demo)Pane.Services.PanelKeyRouter.SetWordsEnabled(false);
+            App.SetClipboardToolKey(words:false);
             return Task.CompletedTask;
         }
     }

@@ -128,35 +128,36 @@ public sealed partial class App
         };
         int changes=0;
         service.ProblemChanged+=(_,_)=>changes++;
-        int[] received=new int[3];
+        int[] received=new int[4];
+        service.ExtractRequested+=(_,_)=>received[3]++;
         service.PinsToggleRequested+=(_,_)=>received[0]++;
         service.PinRestoreRequested+=(_,_)=>received[1]++;
         service.PinPassThroughOffRequested+=(_,_)=>received[2]++;
         var key=new Hotkey(KeyModifiers.Ctrl|KeyModifiers.Alt|KeyModifiers.Shift,0x86);
-        var settings=new ScreenshotSettings(PinsToggleHotkey:key,PinRestoreHotkey:key,PinPassThroughHotkey:key);
+        var settings=new ScreenshotSettings(PinsToggleHotkey:key,PinRestoreHotkey:key,PinPassThroughHotkey:key,ExtractHotkey:key);
         if(!pixels && !Native.RegisterHotKey(0,175,7,0x86)) throw new InvalidOperationException("无法预占测试组合键");
         try { service.Apply(settings); }
         finally { if(!pixels) Native.UnregisterHotKey(0,175); }
-        ScreenshotHotkey[] keys=[ScreenshotHotkey.PinsToggle,ScreenshotHotkey.PinRestore,ScreenshotHotkey.PinPassThroughOff];
-        check(keys.All(k=>service.ProblemOf(k)!=null) && changes==1,"三个管理键报告占用");
+        ScreenshotHotkey[] keys=[ScreenshotHotkey.PinsToggle,ScreenshotHotkey.PinRestore,ScreenshotHotkey.PinPassThroughOff,ScreenshotHotkey.ExtractText];
+        check(keys.All(k=>service.ProblemOf(k)!=null) && changes==1,"四个管理键报告占用");
         settings=settings with { PinsToggleHotkey=key with{VirtualKey=0x80},PinRestoreHotkey=key with{VirtualKey=0x81},
-            PinPassThroughHotkey=key with{VirtualKey=0x82} };
+            PinPassThroughHotkey=key with{VirtualKey=0x82},ExtractHotkey=key with{VirtualKey=0x83} };
         service.Apply(settings);
         nint message=ScreenshotMessageWindow();
-        check(keys.All(k=>service.ProblemOf(k)==null) && changes==2 && bindings[5]==0x80 && bindings[6]==0x81 && bindings[7]==0x82,"改键后占用清除");
+        check(keys.All(k=>service.ProblemOf(k)==null) && changes==2 && bindings[5]==0x80 && bindings[6]==0x81 && bindings[7]==0x82 && bindings[9]==0x83,"改键后占用清除");
         service.OverlayActive=true;
-        void Press() { for(int id=5;id<=7;id++) SendMessageW(message,0x312,id,0); }
+        void Press() { for(int id=5;id<=9;id++) if(id!=8) SendMessageW(message,0x312,id,0); }
         Press();
-        check(received.SequenceEqual([1,1,1]),"截图层开着时三个管理事件均送达");
+        check(received.SequenceEqual([1,1,1,1]),"截图层开着时四个管理事件均送达");
         service.SetRecording(true);
         Press();
-        check(received.SequenceEqual([1,1,1]) && bindings.Count==0,"录键期间释放注册并忽略旧消息");
+        check(received.SequenceEqual([1,1,1,1]) && bindings.Count==0,"录键期间释放注册并忽略旧消息");
         service.SetRecording(false);
         Press();
-        check(received.SequenceEqual([2,2,2]),"录键结束后恢复");
+        check(received.SequenceEqual([2,2,2,2]),"录键结束后恢复");
         service.Apply(new());
         Press();
-        check(received.SequenceEqual([2,2,2]) && !bindings.Keys.Any(id=>id>=5),"清除三个管理键");
+        check(received.SequenceEqual([2,2,2,2]) && !bindings.Keys.Any(id=>id>=5),"清除四个管理键");
 
         var folder=Path.Combine(Store.DirectoryPath,"gif");
         service.Apply(new(SaveFolder:folder));
@@ -1240,6 +1241,24 @@ public sealed partial class App
             check(!shot.AutoScroll,"用户接管后立即停滚");
             MoveTo(0);
         }
+        MoveTo(0);
+        using(var shot=Start())
+        {
+            // 192 像素是视口的 1.6 倍，全程每 40 ms 走 12 像素，中途不停。
+            bool slipped=false, live=false;
+            shot.Changed+=(_,p)=>slipped|=p.Status is LongShotStatus.TooFast or LongShotStatus.Mismatch;
+            for(int offset=12;offset<=192;offset+=12)
+            {
+                MoveTo(offset);
+                await Task.Delay(40);
+                live|=offset<192 && shot.Progress.Height>120;
+            }
+            await Until(()=>shot.Progress.Height==312,"连续快速滚动接到末尾");
+            var image=await shot.ComposeAsync(default);
+            check(live && !slipped,"滚动途中已开始拼接，未提示过快");
+            check(image.Height==expected.Height && image.Pixels.SequenceEqual(expected.Pixels),"连续快速滚动整页逐像素一致");
+        }
+        MoveTo(0);
         using(var shot=Start())
         {
             SendMessageW(hwnd,0x8002,1,0);
@@ -1251,7 +1270,59 @@ public sealed partial class App
             await Until(()=>shot.Progress.Status==LongShotStatus.SourceLost,"关窗");
             check((await shot.ComposeAsync(default)).Height==120,"源消失后可合成");
         }
+        await Task.Run(()=>ProbeLongShotStream(check));
         await Task.Run(()=>ProbeLongShotStrips(Store.DirectoryPath,log,check));
+    }
+
+    // 滚动中的帧逐个送入，只有最后一帧按停稳处理。
+    static void ProbeLongShotStream(Action<bool,string> check)
+    {
+        static bool Same(ScreenshotImage a,ScreenshotImage b)=>a.Width==b.Width && a.Height==b.Height && a.Pixels.AsSpan().SequenceEqual(b.Pixels);
+        static void Moving(ScreenshotLongShotDocument doc,ScreenshotImage frame)=>doc.Apply(doc.Plan(frame,false),false);
+        foreach(var dir in Enum.GetValues<LongShotDirection>())
+        foreach(var scene in new[]{Scene185.Plain,Scene185.Columns,Scene185.Frozen})
+        {
+            bool horizontal=dir is LongShotDirection.Left or LongShotDirection.Right;
+            var page=new Page185(dir,scene,horizontal ? 22 : 11);
+            string name=$"连续滚动 {dir}/{scene}";
+            using var doc=new ScreenshotLongShotDocument(page.Draw(0),48,24);
+            bool slipped=false;
+            for(int i=1;i<=30;i++)
+            {
+                // 每隔几帧丢一帧，其中一次连丢四帧，相邻两帧仍有重叠。
+                if(i%7==3 || i is >=18 and <22) continue;
+                Moving(doc,page.Draw(i));
+                slipped|=doc.Progress.Status is LongShotStatus.TooFast or LongShotStatus.Mismatch;
+            }
+            doc.Accept(page.Draw(30),false);
+            check(!slipped && doc.Progress.Direction==dir && doc.Progress.Status==LongShotStatus.Stitching,name+" 状态");
+            check(Same(doc.Compose(false,default),page.Draw(30,true)),name+" 逐像素一致");
+        }
+        {
+            // 24 像素一步，视口 120。第 3 帧下半截还没画出来，不能进图。
+            var page=new Page185(LongShotDirection.Down,Scene185.Plain,24);
+            using var doc=new ScreenshotLongShotDocument(page.Draw(0),48,24);
+            Moving(doc,page.Draw(1));
+            Moving(doc,page.Draw(2));
+            var torn=page.Draw(3);
+            torn.Pixels.AsSpan(torn.Pixels.Length/2).Fill(255);
+            Moving(doc,torn);
+            check(doc.Progress.Status is LongShotStatus.Ready or LongShotStatus.Stitching,"单帧拼不上时跳过，不改提示");
+            Moving(doc,page.Draw(4));
+            doc.Accept(page.Draw(5),false);
+            check(Same(doc.Compose(false,default),page.Draw(5,true)),"跳过坏帧后接续且逐像素一致");
+        }
+        {
+            // 整段都没采到时照旧提示，回到有重叠的位置后继续。
+            var page=new Page185(LongShotDirection.Down,Scene185.Plain,24);
+            using var doc=new ScreenshotLongShotDocument(page.Draw(0),48,24);
+            Moving(doc,page.Draw(2));
+            Moving(doc,page.Draw(9));
+            check(doc.Accept(page.Draw(9),false)==0 && doc.Progress.Status==LongShotStatus.TooFast || doc.Progress.Status==LongShotStatus.Mismatch,"缺口过大仍停写");
+            check(doc.Progress.Height==120,"缺口过大没有写入");
+            doc.Accept(page.Draw(4),false);
+            check(doc.Progress.Status==LongShotStatus.Stitching && Same(doc.Compose(false,default),page.Draw(4,true)),"从候选帧接回，不必滚回起点");
+        }
     }
 
     static void ProbeLongShotStrips(string dir,List<string> log,Action<bool,string> check)
@@ -1482,7 +1553,7 @@ public sealed partial class App
                     var counts=new List<int>{cd.Progress.Countdown};int escapes=0;
                     cd.CancelRequested+=(_,_)=>escapes++;
                     cd.Changed+=(_,p)=>{if(p.Status==RecordingStatus.Countdown) counts.Add(p.Countdown);};
-                    SendMessageW(hwnd,0x312,9,0);await Task.Delay(2200);
+                    SendMessageW(hwnd,0x312,177,0);await Task.Delay(2200);
                     check(counts.SequenceEqual([3,2,1]) && escapes==1,"倒计时 3、2、1 和 Esc");
                     try {await cd.StopAsync(default);check(false,"倒计时应当取消");}catch(OperationCanceledException){}
                     check(cd.Progress.Status==RecordingStatus.Cancelled && !Directory.EnumerateFiles(folder).Any(),"取消倒计时没有文件");

@@ -380,7 +380,7 @@ public sealed partial class GlassPanel : IDisposable
         if(rectAnimating)StepRect();
         if(dragYielded && !animating)StepDragFade();
         if(Shown&&!animating)CheckOutsideClick();
-        if(Shown&&!animating&&Passive)CheckPassiveForeground();
+        if(Shown&&!animating&&Passive&&!dragOut)CheckPassiveForeground();   // 拖出时目标程序会把自己切到前台，等拖放结束再判断
         if(!animating)return;
         double t=animation.Elapsed.TotalMilliseconds,duration=GlassParameters.Token(Showing?"PaneDurNormal":"PaneDurFast")*parameters.Current.MotionSpeed;
         double a=Ease(Math.Min(1,t/duration),Showing?spring:smooth);

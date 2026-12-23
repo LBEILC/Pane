@@ -21,7 +21,8 @@ public sealed partial class SettingsView
         ClipKeyActions.PinPanel => Strings.Clipboard_PinPanel,
         ClipKeyActions.Tags => Strings.Clipboard_Tags,
         ClipKeyActions.Edit => Strings.Common_Edit,
-        ClipKeyActions.Words => Strings.Words_Open,
+        // 内容像 JSON 的条目上同一个键打开 JSON 工具（issue 135）
+        ClipKeyActions.Words => ModuleGate.On(Contracts.ModuleIds.Words) ? Strings.Words_Open : Strings.Module_Json_Name,
         ClipKeyActions.Send => Strings.Clipboard_SendToLauncher,
         ClipKeyActions.Delete => Strings.Common_Delete,
         ClipKeyActions.NextFilter => Strings.Clipboard_NextFilter,
@@ -37,7 +38,7 @@ public sealed partial class SettingsView
         {
             // 依赖的能力停用时不列：交给启动器、分词、贴到屏幕
             if (action == ClipKeyActions.Send && !ModuleGate.On(Contracts.ModuleIds.Launcher)
-                || action == ClipKeyActions.Words && !ModuleGate.On(Contracts.ModuleIds.Words)
+                || action == ClipKeyActions.Words && !ModuleGate.On(Contracts.ModuleIds.Words) && !ModuleGate.On(Contracts.ModuleIds.Json)
                 || action == ClipKeyActions.PinToScreen && !ModuleGate.On(Contracts.ModuleIds.Screenshot)) continue;
             var name = ClipKeyName(action);
             var key = c.KeyFor(action);

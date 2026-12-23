@@ -32,6 +32,7 @@ public sealed partial class App
     void WireClipboardLauncher(GlassPanel panel, ClipboardView view)
     {
         view.OpenWords += (_, entry) => { if (entry.Text is { } text) ShowWords(text, entry.Source, fromClipboard: true); };   // 分词（093）
+        view.OpenJson += (_, entry) => { if (entry.Text is { } text) ShowJson(text, string.Format(Localization.Strings.Words_FromClipboardApp, entry.Source), atClipboard: true); };   // JSON 工具（issue 135）
         view.OpenImage += (_, entry) => ShowImage(entry, null, fromLauncher: false);   // 识别图片（162）
         view.SaveMemo += (_, entry) => { if (entry.Text is { } text) SaveToMemo(text, entry.Tags); };   // 备忘录（123）；带上这条的标签（144）
         view.SaveToVault += (_, entry) => SaveClipToVault(entry);   // 存入密钥库（PANE-99）

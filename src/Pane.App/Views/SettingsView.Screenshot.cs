@@ -21,6 +21,7 @@ public sealed partial class SettingsView
             Row(Strings.Settings_Screenshot_Delay, Strings.Settings_Screenshot_DelayDescription,
                 Seg(ScreenshotSettings.DelayChoices.Select(n => (n.ToString(System.Globalization.CultureInfo.InvariantCulture), string.Format(Strings.Settings_Screenshot_Seconds, n))).ToArray(),
                     shot.EffectiveDelay.ToString(System.Globalization.CultureInfo.InvariantCulture), v => SaveScreenshot(x => x with { DelaySeconds = int.Parse(v, System.Globalization.CultureInfo.InvariantCulture) }))),
+            ExtractHotkeyRow(),
             Row(Strings.Settings_Screenshot_Entries, Strings.Settings_Screenshot_EntriesDescription));
 
         // 识别与取色：二维码、颜色格式（放大镜、C 复制、色卡贴图共用）
@@ -157,6 +158,10 @@ public sealed partial class SettingsView
     // 倒计时中再次按延时截图键可取消。
     FrameworkElement DelayHotkeyRow(string? title = null) => GlobalRow("delay-screenshot", title ?? Strings.Settings_Screenshot_DelayHotkey,
         Strings.Settings_Screenshot_DelayHotkeyDescription, Strings.Settings_Screenshot_DelayHotkeyUnset);
+
+    // 截图时按提取文字键等同工具条「提取文字」。
+    FrameworkElement ExtractHotkeyRow(string? title = null) => GlobalRow("extract-text", title ?? Strings.Settings_Screenshot_ExtractHotkey,
+        Strings.Settings_Screenshot_ExtractHotkeyDescription, Strings.Settings_Screenshot_ExtractHotkeyUnset);
 
     // 贴图管理快捷键均为可选项。
     FrameworkElement PinsToggleHotkeyRow(string? title = null) => GlobalRow("pins-toggle", title ?? Strings.Settings_Screenshot_PinsToggleHotkey,

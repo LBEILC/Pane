@@ -1,6 +1,6 @@
 // 应用库（设计负责人，2026-12-09，issue 108，任务 196）。照原型 prototype/app-library.html，规则见 docs/design.md「应用库」。
 // 这个文件：面板外壳、格子的样子和摆放、按字母 / 自定义、搜索、字母索引、选中、悬停与键盘、底栏、关闭按钮与失焦收起。
-// 文件夹卡片、操作列表和它们的磨砂在 AppLibraryView.Menu.cs，拖动在 AppLibraryView.Drag.cs。
+// 文件夹卡片、操作列表和它们的磨砂在 AppLibraryView.Menu.cs，拖动在 AppLibraryView.Drag.cs，底栏两头的快捷入口在 AppLibraryView.Quick.cs。
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Composition;
@@ -22,8 +22,8 @@ using Windows.System;
 
 namespace Pane.Views;
 
-/// <summary>应用库要宿主做的事：打开一项（同启动器 Enter，宿主收起面板）、附加操作（启动器同一个服务）、设置快捷键（同启动器 Ctrl+K）。</summary>
-internal sealed record AppLibraryHost(Func<LauncherItem, Task> Open, ILauncherItemActions? Actions, Action<LauncherItem>? SetHotkey);
+/// <summary>应用库要宿主做的事：打开一项（同启动器 Enter，宿主收起面板）、附加操作（启动器同一个服务）、设置快捷键（同启动器 Ctrl+K）、执行底栏的快捷入口（<see cref="AppLibraryQuick"/>，电源的二次确认已在界面上做完）。</summary>
+internal sealed record AppLibraryHost(Func<LauncherItem, Task> Open, ILauncherItemActions? Actions, Action<LauncherItem>? SetHotkey, Func<AppLibraryQuick, Task> Quick);
 
 public sealed partial class AppLibraryView : UserControl, IPanelView
 {
@@ -113,6 +113,7 @@ public sealed partial class AppLibraryView : UserControl, IPanelView
             cardFrost.Clear();
             hovered = null;
             MakeMode();
+            MakeQuick();
             Board.Children.Clear();
             CardBoard.Children.Clear();
             pool.Clear();
@@ -160,11 +161,13 @@ public sealed partial class AppLibraryView : UserControl, IPanelView
         }
         if (!showing && library != null) library.Changed += Changed;
         showing = true;
+        pointer.Rest();
         Width = PreferredSize.Width;
         Height = PreferredSize.Height;
         bool arrange = ((App)Application.Current).Store.Current.AppLibrary.Arrange == AppLibraryArrange.Custom;
         custom = arrange;
         MakeMode();
+        MakeQuick();
         library?.Refresh();
         selected = 0;
         Update(flip: false);
@@ -175,12 +178,14 @@ public sealed partial class AppLibraryView : UserControl, IPanelView
     {
         Input.Focus(FocusState.Programmatic);
         WatchForeground(true);
+        Foot();   // 第一次显示时底栏刚量出真实宽度，按键提示重排一次
         DesignPreview();
     }
 
     public void OnHidden()
     {
         DiscardFrostPress();
+        Disarm();
         showing = false;
         WatchForeground(false);
         if (library != null) library.Changed -= Changed;
@@ -712,6 +717,7 @@ public sealed partial class AppLibraryView : UserControl, IPanelView
         if (Menu.Visibility == Visibility.Visible) { MenuKey(e); return; }
         if (drag is not null) { if (e.Key == VirtualKey.Escape) { e.Handled = true; CancelDrag(render: true); } return; }
         if (ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), TitleBox)) return;
+        if (QuickKey(e)) { e.Handled = true; return; }
         bool ctrl = Down(VirtualKey.Control), alt = Down(VirtualKey.Menu), shift = Down(VirtualKey.Shift);
         switch (e.Key)
         {
@@ -782,7 +788,7 @@ public sealed partial class AppLibraryView : UserControl, IPanelView
         if (drag is not null)
         {
             FootWhat.Text = DropText();
-            KeyHints.Fill(FootKeys, [(["Esc"], Strings.Common_Cancel)], HintLabelProto, KbdProto);
+            FillKeys([(["Esc"], Strings.Common_Cancel)]);
             return;
         }
         var t = Selected;
@@ -793,7 +799,7 @@ public sealed partial class AppLibraryView : UserControl, IPanelView
         var keys = new List<(string[], string)> { (["Enter"], Strings.Common_Open), (["Ctrl", "+", "K"], Strings.Launcher_MoreActions) };
         if (custom && !Searching && openFolder is null) keys.Add((["Alt", "+", "← →"], Strings.AppLibrary_MoveHint));
         keys.Add((["Esc"], openFolder is not null ? Strings.Common_Back : Strings.Common_Close));
-        KeyHints.Fill(FootKeys, keys, HintLabelProto, KbdProto);
+        FillKeys(keys);
     }
 
     // ---------------- 字母索引 ----------------
@@ -882,6 +888,7 @@ public sealed partial class AppLibraryView : UserControl, IPanelView
     // 指针下的图标再轻轻放大一点（HoverScale）。拖动、操作列表开着、按住字母索引时不跟。
 
     Tile? hovered;
+    Controls.RestingPointer pointer;   // 静止的指针只放大图标，不改选中
 
     void OnBoardHover(object sender, PointerRoutedEventArgs e)
     {
@@ -892,7 +899,7 @@ public sealed partial class AppLibraryView : UserControl, IPanelView
         // 飞回途中不跟，只记下指针停在哪一格：到位时选中框直接出现在那里（Land）
         if (landing is { } l) { l.Hovered = true; l.Hover = t; return; }
         Hover(t);
-        if (t is null) return;
+        if (!pointer.Moved() || t is null) return;
         int i = (card ? cardTiles : tiles).IndexOf(t);
         if (i >= 0 && i != ActiveSelected) Select(i, scroll: false);
     }
@@ -975,6 +982,7 @@ public sealed partial class AppLibraryView : UserControl, IPanelView
     // ---------------- 设计预览（PANE_DESIGN_APPLIBRARY） ----------------
     // custom：自定义排列；q=词：搜索；folder=名字：打开文件夹；menu=名字：打开这一项的操作列表；hidden：显示已隐藏的；hover=名字：指针停在这一格上；
     // loop=folder:名字 / menu:名字 / sub:名字：每 1.4 秒开合一次文件夹卡片、操作列表，或在操作列表和「移到文件夹」子菜单之间切换（录连续帧看浮层开合用）
+    // quick=shutdown：电源入口停在「再点一次…」（restart、sleep 同理）；narrow：底栏按窄面板只留图标
     // drop=种类：模拟一次拖动，看拿起和这种落点的收尾（种类见 Drag.cs 末尾）
     void DesignPreview()
     {
@@ -995,6 +1003,8 @@ public sealed partial class AppLibraryView : UserControl, IPanelView
                     if (ActiveTiles.FindIndex(t => t.Name == value) is var at and >= 0) { Select(at, scroll: true, animate: false); _ = OpenMenu(ActiveTiles[at], null); }
                     break;
                 case "loop": Loop(value); break;
+                case "quick": if (Enum.TryParse<AppLibraryQuick>(value, true, out var quick)) Arm(quick, hold: true); break;
+                case "narrow": MakeQuick(narrow: true); Foot(); break;
                 case "drop": _ = DesignDrop(value); break;
             }
         }

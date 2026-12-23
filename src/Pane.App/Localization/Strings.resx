@@ -2178,6 +2178,7 @@
   <data name="Clipboard_Discard" xml:space="preserve"><value>放弃</value></data>
   <data name="Clipboard_ResizeHint" xml:space="preserve"><value>拖动调整高度，双击恢复默认</value></data>
   <data name="Clipboard_ResizeWidthHint" xml:space="preserve"><value>拖动调整宽度，双击恢复所选档位</value></data>
+  <data name="Clipboard_DragOut" xml:space="preserve"><value>拖出</value></data>
   <data name="Clipboard_PinPanel" xml:space="preserve"><value>钉住面板</value></data>
   <data name="Clipboard_PinPanelHint" xml:space="preserve"><value>钉住面板：粘贴后不收起（Ctrl+Shift+P）</value></data>
   <data name="Clipboard_UnpinPanelHint" xml:space="preserve"><value>取消钉住（Ctrl+Shift+P）</value></data>
@@ -2407,6 +2408,12 @@
   <data name="Screenshot_TextUnavailable" xml:space="preserve"><value>无法识别文字，请改用「识别图片」</value></data>
   <data name="Screenshot_NoText" xml:space="preserve"><value>未识别到文字</value></data>
   <data name="Screenshot_ExtractText" xml:space="preserve"><value>提取文字</value></data>
+  <data name="Screenshot_ExtractTextHint" xml:space="preserve"><value>提取文字（Shift+C 直接复制）</value></data>
+  <data name="Screenshot_HintTextSelect" xml:space="preserve"><value>框选要识别的区域</value></data>
+  <data name="Screenshot_HintTextWindow" xml:space="preserve"><value>识别所指的窗口或控件</value></data>
+  <data name="Settings_Screenshot_ExtractHotkey" xml:space="preserve"><value>提取文字热键</value></data>
+  <data name="Settings_Screenshot_ExtractHotkeyDescription" xml:space="preserve"><value>框选区域后立即识别其中的文字；截图时按下等同于「提取文字」</value></data>
+  <data name="Settings_Screenshot_ExtractHotkeyUnset" xml:space="preserve"><value>未设置；设置后可直接框选识别文字</value></data>
   <data name="Screenshot_AiImage" xml:space="preserve"><value>AI 识图</value></data>
   <data name="Ocr_Recognizing" xml:space="preserve"><value>正在识别文字…</value></data>
   <data name="Ocr_EngineOffline" xml:space="preserve"><value>离线增强模型 · {0}</value></data>
@@ -2909,6 +2916,8 @@
   <data name="AppLibrary_DropReorder" xml:space="preserve"><value>松开以放到这里</value></data>
   <data name="AppLibrary_DragHint" xml:space="preserve"><value>拖到另一个应用上停一下，合成文件夹</value></data>
   <data name="AppLibrary_ConfirmUninstall" xml:space="preserve"><value>再点一次确认卸载</value></data>
+  <data name="AppLibrary_Explorer" xml:space="preserve"><value>资源管理器</value></data>
+  <data name="AppLibrary_ConfirmPower" xml:space="preserve"><value>再点一次{0}</value></data>
   <data name="Module_AppLibrary_WithLauncher" xml:space="preserve"><value>与启动器配合使用：共用应用索引，启动器里也能打开应用库</value></data>
   <data name="Settings_AppLibrary_Description" xml:space="preserve"><value>呼出、排列方式、文件夹和已隐藏的应用</value></data>
   <data name="Settings_AppLibrary_HotkeyDescription" xml:space="preserve"><value>按一次打开，再按一次关闭</value></data>
@@ -3318,4 +3327,67 @@
   <data name="Agent_Param_Timeout" xml:space="preserve"><value>等待用户确认的最长秒数，5～600，默认 90；仅用到设为「用前确认」的密钥时生效</value></data>
   <data name="Agent_Param_SecretTestTimeout" xml:space="preserve"><value>请求超时秒数，默认 15</value></data>
   <data name="Agent_Param_SecretRemoveName" xml:space="preserve"><value>待删除的密钥名称</value></data>
+  <data name="Module_Json_Name" xml:space="preserve"><value>JSON 工具</value></data>
+  <data name="Module_Json_Description" xml:space="preserve"><value>在本机格式化、校验、压缩 JSON，处理转义和 Unicode 编码</value></data>
+  <data name="Module_Json_WithClipboard" xml:space="preserve"><value>与剪贴板配合使用：内容像 JSON 的条目上按 Ctrl+B 打开</value></data>
+  <data name="Module_Json_WithLauncher" xml:space="preserve"><value>与启动器配合使用：输入 json 打开，后面可直接跟内容</value></data>
+  <data name="Module_Json_WithSuper" xml:space="preserve"><value>与超级面板配合使用：选中文字后打开</value></data>
+  <data name="Settings_Super_BuiltinJson" xml:space="preserve"><value>在 JSON 工具中打开选中的文字</value></data>
+  <data name="Json_ShortName" xml:space="preserve"><value>JSON</value></data>
+  <data name="Json_OpenHint" xml:space="preserve"><value>JSON 工具（Ctrl+B）</value></data>
+  <data name="Json_OpenWith" xml:space="preserve"><value>在 JSON 工具中打开</value></data>
+  <data name="Json_AttachmentDescription" xml:space="preserve"><value>格式化、校验、压缩，处理转义和 Unicode 编码</value></data>
+  <data name="Json_FromLauncher" xml:space="preserve"><value>来自启动器</value></data>
+  <data name="Json_Mode" xml:space="preserve"><value>处理方式</value></data>
+  <data name="Json_SwitchMode" xml:space="preserve"><value>切换处理方式</value></data>
+  <data name="Json_Format" xml:space="preserve"><value>格式化</value></data>
+  <data name="Json_Compact" xml:space="preserve"><value>压缩</value></data>
+  <data name="Json_Escape" xml:space="preserve"><value>转义</value></data>
+  <data name="Json_Unescape" xml:space="preserve"><value>去转义</value></data>
+  <data name="Json_ToUnicode" xml:space="preserve"><value>中文转 Unicode</value></data>
+  <data name="Json_FromUnicode" xml:space="preserve"><value>Unicode 转中文</value></data>
+  <data name="Json_Restore" xml:space="preserve"><value>还原 Unicode</value></data>
+  <data name="Json_Indent2" xml:space="preserve"><value>2 空格</value></data>
+  <data name="Json_Indent4" xml:space="preserve"><value>4 空格</value></data>
+  <data name="Json_IndentTab" xml:space="preserve"><value>Tab</value></data>
+  <data name="Json_Input" xml:space="preserve"><value>输入</value></data>
+  <data name="Json_Result" xml:space="preserve"><value>结果</value></data>
+  <data name="Json_Clear" xml:space="preserve"><value>清空输入</value></data>
+  <data name="Json_UseResult" xml:space="preserve"><value>用结果替换输入</value></data>
+  <data name="Json_Placeholder" xml:space="preserve"><value>粘贴或输入内容</value></data>
+  <data name="Json_EmptyResult" xml:space="preserve"><value>处理结果显示在这里</value></data>
+  <data name="Json_CopyResult" xml:space="preserve"><value>复制结果</value></data>
+  <data name="Json_Copied" xml:space="preserve"><value>已复制结果</value></data>
+  <data name="Json_Valid" xml:space="preserve"><value>JSON 格式正确</value></data>
+  <data name="Json_Invalid" xml:space="preserve"><value>JSON 格式有误</value></data>
+  <data name="Json_Position" xml:space="preserve"><value>第 {0} 行，第 {1} 列</value></data>
+  <data name="Json_GoTo" xml:space="preserve"><value>定位到出错处</value></data>
+  <data name="Json_Nested" xml:space="preserve"><value>内容是转义过的 JSON</value></data>
+  <data name="Json_NestedDescription" xml:space="preserve"><value>去转义后可以继续处理</value></data>
+  <data name="Json_UnescapeAndFormat" xml:space="preserve"><value>去转义并格式化</value></data>
+  <data name="Json_UnescapeAndCompact" xml:space="preserve"><value>去转义并压缩</value></data>
+  <data name="Json_Converted" xml:space="preserve"><value>已转换 {0} 处</value></data>
+  <data name="Json_ConvertedKept" xml:space="preserve"><value>已转换 {0} 处，{1} 处无法识别，已保留原样</value></data>
+  <data name="Json_NothingToConvert" xml:space="preserve"><value>没有需要转换的内容</value></data>
+  <data name="Json_CountInput" xml:space="preserve"><value>输入 {0} 字符</value></data>
+  <data name="Json_Count" xml:space="preserve"><value>输入 {0} 字符 · 结果 {1} 字符，{2} 行</value></data>
+  <data name="Json_Error_UnclosedString" xml:space="preserve"><value>字符串缺少结尾的双引号</value></data>
+  <data name="Json_Error_ControlChar" xml:space="preserve"><value>字符串中的制表符等控制字符需要转义</value></data>
+  <data name="Json_Error_BadEscape" xml:space="preserve"><value>无法识别的转义「{0}」</value></data>
+  <data name="Json_Error_Incomplete" xml:space="preserve"><value>内容不完整，缺少「{0}」</value></data>
+  <data name="Json_Error_MissingValue" xml:space="preserve"><value>此处缺少值</value></data>
+  <data name="Json_Error_MissingComma" xml:space="preserve"><value>此处之前缺少逗号</value></data>
+  <data name="Json_Error_MissingColon" xml:space="preserve"><value>属性名后缺少冒号</value></data>
+  <data name="Json_Error_TrailingComma" xml:space="preserve"><value>最后一项后面多了逗号</value></data>
+  <data name="Json_Error_ExtraComma" xml:space="preserve"><value>多了一个逗号</value></data>
+  <data name="Json_Error_Extra" xml:space="preserve"><value>JSON 结束后还有其他内容</value></data>
+  <data name="Json_Error_Comment" xml:space="preserve"><value>JSON 不支持注释</value></data>
+  <data name="Json_Error_FullWidth" xml:space="preserve"><value>使用了中文标点「{0}」</value></data>
+  <data name="Json_Error_Unexpected" xml:space="preserve"><value>多了一个「{0}」</value></data>
+  <data name="Json_Error_Mismatch" xml:space="preserve"><value>括号不匹配，此处应为「{0}」</value></data>
+  <data name="Json_Error_SingleQuote" xml:space="preserve"><value>字符串需要使用双引号</value></data>
+  <data name="Json_Error_KeyQuote" xml:space="preserve"><value>属性名需要加双引号</value></data>
+  <data name="Json_Error_BadNumber" xml:space="preserve"><value>数字「{0}」的写法不正确</value></data>
+  <data name="Json_Error_BadWord" xml:space="preserve"><value>无法识别的内容「{0}」</value></data>
+  <data name="Json_Truncated" xml:space="preserve"><value>结果较长，仅显示前 {0} 字符，复制时为完整内容</value></data>
 </root>

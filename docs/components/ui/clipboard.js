@@ -13,8 +13,9 @@
 //     操作列表多「标为敏感 / 取消敏感」，手动改过的再多「恢复自动识别」；停用时不显示掩码、不出这几项（识别结果保留，重新启用后照旧）
 //   clip.hintsMode = "button" | "always" | "off"   ← 按键提示（2026-11-23）：默认收起为搜索框右边的键盘按钮，悬停浮出全部快捷键；always 是原来的底栏；off 不显示
 //   clip.pinned = true | false   ← 钉住面板（2026-11-25）：搜索框右边的图钉 / Ctrl+Shift+P；钉住时粘贴后、点别处都不收起（收不收起由页面决定），reset() 取消钉住
-// 事件（event.detail.item 是条目）：paste（detail.plain：Shift+Enter 粘贴为纯文本）、send（交给启动器）、words（分词）、
+// 事件（event.detail.item 是条目）：paste（detail.plain：Shift+Enter 粘贴为纯文本）、send（交给启动器）、words（分词）、json（JSON 工具）、
 // pin（固定 / 取消固定之后）、delete（删除之后）、close（空输入时按 Esc）、
+// dragged-out（把条目拖出面板并放下之后；收不收起由页面决定，同 paste）、
 // copy（只复制、不粘贴：Ctrl+C 或操作列表「复制」；收不收起由页面决定，同 paste）、
 // action（操作列表里执行了一项，detail.action：paste-path / paste-name / paste-file / paste-hex / paste-rgb / open / reveal / open-link / save-as …）、
 // tags（条目的标签变了，detail.tags）、tag-created（新建了标签，detail.tag）、edit（保存了编辑，detail.text、detail.paste）、
@@ -216,6 +217,20 @@
         this.select(+el.dataset.idx);
         this.openMenu();
       });
+      // 拖出条目（HTML 拖放演示）：交出文字或文件名；没收到的远端内容、编辑中不能拖
+      this.list.addEventListener("dragstart", (e) => {
+        const c = this.dragItem(e.target.closest?.(".clip-item[data-idx]"));
+        if (!c) { e.preventDefault(); return; }
+        this.dragged = c;
+        e.dataTransfer.effectAllowed = "copy";
+        e.dataTransfer.setData("text/plain", c.type === "files" ? (c.files ?? []).join("\n") : c.type === "image" ? `${c.text ?? ""}.png` : c.text ?? "");
+        this.classList.add("dragging-out");
+      });
+      this.list.addEventListener("dragend", (e) => {
+        this.classList.remove("dragging-out");
+        if (this.dragged && e.dataTransfer.dropEffect !== "none") this.emit("dragged-out", this.dragged);
+        this.dragged = null;
+      });
       this.initGrips();
       this.initHints();
       this.initMove();
@@ -226,6 +241,10 @@
       this.render();
     }
 
+    dragItem(el) {
+      const c = el && !this.mode ? this.view?.[+el.dataset.idx] : null;
+      return c && c !== MORE && !(c.items && !c.items.some((f) => f.state === "ready")) && !(c.type === "image" && c.original) ? c : null;
+    }
     emit(type, item, extra = {}) { this.dispatchEvent(new CustomEvent(type, { bubbles: true, detail: { item, ...extra } })); }
 
     reset() {
@@ -245,6 +264,9 @@
       if (!this.mode) this.render();
     }
 
+    // JSON 工具（features.json = 判断内容像不像 JSON 的函数）：像 JSON 的条目行尾按钮和 Ctrl+B 换成打开 JSON 工具，分词留在操作列表
+    canJson(c) { return !!this.features.json && c && c !== MORE && c.type === "text" && !!c.text?.trim() && !this.masked(c); }
+    likeJson(c) { return this.canJson(c) && this.features.json(c.text); }
     canSplit(c) { return this.features.words && c && c !== MORE && c.type === "text" && !!c.text?.trim() && !this.masked(c); }
     // 敏感条目只在 Agent 接口启用时打码（同 WinUI ClipRow.IsSensitive）
     masked(c) { return !!(this.features.vault && c && c !== MORE && c.sensitive?.on); }
@@ -346,7 +368,8 @@
       const actions = editing ? "" :
         (c.items && (fileActive(c) || fileCanFetch(c)) ? `<button type="button" class="icon-btn" data-a="fetch" title="${Pane.esc(Pane.t(fileActive(c) ? "Clipboard_FileCancel" : fileRetry(c) ? "Common_Retry" : "Clipboard_FileFetch"))}">${Pane.icon(fileActive(c) ? "stop" : fileRetry(c) ? "refresh" : "download")}</button>` : "") +
         (this.features.send && !this.masked(c) ? `<button type="button" class="icon-btn" data-a="send" title="${Pane.esc(Pane.t("Clipboard_SendToLauncherHint"))}">${Pane.icon("R")}</button>` : "") +
-        (this.canSplit(c) ? `<button type="button" class="icon-btn" data-a="words" title="${Pane.esc(Pane.t("Words_OpenHint"))}">${Pane.icon("words")}</button>` : "") +
+        (this.likeJson(c) ? `<button type="button" class="icon-btn" data-a="json" title="${Pane.esc(Pane.t("Json_OpenHint"))}">${Pane.icon("braces")}</button>`
+          : this.canSplit(c) ? `<button type="button" class="icon-btn" data-a="words" title="${Pane.esc(Pane.t("Words_OpenHint"))}">${Pane.icon("words")}</button>` : "") +
         `<button type="button" class="icon-btn${c.pinned ? " on" : ""}" data-a="pin" title="${Pane.esc(Pane.t(c.pinned ? "Clipboard_UnpinHint" : "Clipboard_PinHint"))}">${Pane.icon("pin")}</button>` +
         `<button type="button" class="icon-btn" data-a="del" title="${Pane.esc(Pane.t("Common_Delete"))}">${Pane.icon("close")}</button>`;
       // 说明行：图钉、来源、时间，然后是「带格式」和标签（最多露 2 个，其余 +N）
@@ -358,7 +381,7 @@
       const rich = c.rich ? `<span class="clip-tag rich" title="${Pane.esc(Pane.t("Clipboard_RichHint"))}">${Pane.esc(Pane.t("Clipboard_RichMark"))}</span>` : "";
       const masked = this.masked(c);
       const content = editing ? this.editorHtml(c) : masked ? maskBody(c.sensitive) : body(c, q);
-      return `<div class="clip-item${editing ? " is-editing" : ""}${masked ? " is-masked" : ""}" data-idx="${idx}"><div class="clip-type">${Pane.icon(masked ? "lock" : TYPE_ICON[c.type] ?? "text")}</div><div class="clip-body">${content}` +
+      return `<div class="clip-item${editing ? " is-editing" : ""}${masked ? " is-masked" : ""}" data-idx="${idx}"${editing ? "" : ' draggable="true"'}><div class="clip-type">${Pane.icon(masked ? "lock" : TYPE_ICON[c.type] ?? "text")}</div><div class="clip-body">${content}` +
         (editing ? "" : `<div class="clip-meta">${c.pinned ? `<span class="pin">${Pane.icon("pin")}</span>` : ""}${src}<span class="meta-text">${Pane.esc(c.source)} · ${c.device ? `<span class="meta-dev">${Pane.icon("monitor")}${Pane.esc(c.device)}</span> · ` : ""}${c.type === "image" ? Pane.esc(c.text) + " · " : ""}${ago(c.ago)}</span>${rich}${tagHtml}` +
         `<div class="clip-end">${hot}<div class="clip-actions">${actions}</div></div></div>`) + `</div></div>`;
     }
@@ -435,6 +458,7 @@
       if (a === "send") this.emit("send", c);
       else if (a === "fetch") this.fileAction(c);
       else if (a === "words") this.emit("words", c);
+      else if (a === "json") this.emit("json", c);
       else if (a === "pin") this.togglePin(c);
       else if (a === "del") this.remove(c, el);
       else this.paste(c, false);
@@ -545,7 +569,10 @@
         if (c.type === "link") out.push(a("open-link", "Clipboard_OpenLink", "external"));
         if (c.type === "color") out.push(a("paste-hex", "Clipboard_PasteHex", "hash"), a("paste-rgb", "Clipboard_PasteRgb", "palette"));
         if (!this.masked(c)) out.push(a("edit", "Common_Edit", "pencil", "Ctrl+E"));   // 打码的条目不展开正文
-        if (this.canSplit(c)) out.push(a("words", "Words_Open", "words", "Ctrl+B"));
+        const json = this.likeJson(c);
+        if (json) out.push(a("json", "Module_Json_Name", "braces", "Ctrl+B"));
+        if (this.canSplit(c)) out.push(a("words", "Words_Open", "words", json ? "" : "Ctrl+B"));
+        if (!json && this.canJson(c)) out.push(a("json", "Module_Json_Name", "braces"));
         if (this.features.vault && c.text?.trim()) out.push(a("vault", "Clipboard_SaveToVault", "lock"));   // Agent 接口启用时才有：打开设置「Agent 接口」，在添加表单里选片段、存入
       }
       // 标为敏感 / 取消敏感 / 恢复自动识别（Agent 接口启用时）
@@ -576,7 +603,7 @@
         case "copy": this.mode = null; this.input.value = this.saved?.query ?? ""; this.copy(c); return;
         case "edit": this.leaveMode(); this.startEdit(c); return;
         case "tags": this.openTags(c); return;
-        case "words": this.emit("words", c); this.leaveMode(); return;
+        case "words": case "json": this.emit(r.id, c); this.leaveMode(); return;
         case "send": this.mode = null; this.emit("send", c); return;
         case "mark": case "unmark": case "auto-sensitive": this.setSensitive(c, r.id === "auto-sensitive" ? null : r.id === "mark"); this.leaveMode(); return;
         case "pin": c.pinned = !c.pinned; this.emit("pin", c); this.leaveMode(); return;
@@ -847,7 +874,7 @@
       else if (key === "p" && e.ctrlKey) this.togglePin(c);
       // Ctrl+C：搜索框里有选中文字时交给输入框复制文字，否则只复制选中的条目
       else if (key === "c" && e.ctrlKey && !e.shiftKey && !e.altKey) { if (this.input.selectionStart !== this.input.selectionEnd) return false; this.copy(c); }
-      else if (key === "b" && e.ctrlKey) { if (this.canSplit(c)) this.emit("words", c); }
+      else if (key === "b" && e.ctrlKey) { if (this.likeJson(c)) this.emit("json", c); else if (this.canSplit(c)) this.emit("words", c); }
       else if (key === "k" && e.ctrlKey) this.openMenu();
       else if (key === "t" && e.ctrlKey) this.openTags(c);
       else if (key === "e" && e.ctrlKey) this.startEdit(c);

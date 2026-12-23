@@ -3,6 +3,12 @@ using Pane.Contracts;
 
 namespace Pane.Services;
 
+// 滚动中暂存的一帧，Match 是它相对已确认末帧的位移。
+internal sealed record LongShotCandidate(ScreenshotImage Frame, LongShotMatch Match);
+// 一帧的比对结果：Direct 相对已确认的末帧，Next 相对印证到的候选帧 Via。
+internal sealed record LongShotStep(ScreenshotImage Frame, bool Settled, bool Same, bool Quiet, LongShotMatch? Direct,
+    LongShotCandidate? Via = null, LongShotMatch Next = default);
+
 internal sealed class ScreenshotLongShotDocument : IDisposable
 {
     readonly record struct Strip(int Address, int Offset, int Size, int Width);
@@ -12,10 +18,13 @@ internal sealed class ScreenshotLongShotDocument : IDisposable
     readonly int previewWidth, previewHeight, stripWidth, stripHeight;
     ScreenshotImage last;
     LongShotMatch? locked;
+    // 还没写入的候选帧，由远到近。留两帧，画到一半的一帧不会顶掉前面完好的那帧。
+    readonly List<LongShotCandidate> ahead = [];
     int extension, seedAddress;
     uint[]? leftSidebar, rightSidebar;
 
     internal ScreenshotImage Tail => last;
+    internal bool Holds(byte[] pixels) => ReferenceEquals(last.Pixels, pixels) || ahead.Exists(c => ReferenceEquals(c.Frame.Pixels, pixels));
     internal string? BackingFile => store.BackingFile;
     public LongShotProgress Progress { get; private set; }
 
@@ -39,30 +48,100 @@ internal sealed class ScreenshotLongShotDocument : IDisposable
     int Height => last.Height + (Horizontal ? 0 : extension);
     internal void Status(LongShotStatus status) => Progress = Progress with { Status = status, Appended = 0 };
 
-    internal int Accept(ScreenshotImage frame, bool automatic)
+    internal int Accept(ScreenshotImage frame, bool automatic) => Apply(Plan(frame, true), automatic);
+
+    /// <summary>
+    /// 比对一帧。只读取已确认的帧和候选帧，可在后台线程执行，写入由 <see cref="Apply"/> 完成。
+    /// 滚动中的帧（settled 为 false）先作候选，得到后一帧印证才写入：画到一半的内容对不上后一帧，不会进图。
+    /// </summary>
+    internal LongShotStep Plan(ScreenshotImage frame, bool settled)
+    {
+        if (frame.Width != last.Width || frame.Height != last.Height) throw new ArgumentException(nameof(frame));
+        if (Progress.Status == LongShotStatus.Limit || frame.Pixels.AsSpan().SequenceEqual(last.Pixels))
+            return new(frame, settled, true, false, null);
+        // 候选已离开锚点三分之一屏时先接候选，重叠更多，也省去和锚点的一次比对。
+        int far = settled ? 0 : ahead.FindIndex(c => Math.Abs(c.Match.Shift) < Length(c.Match) / 3) is >= 0 and var n ? n : ahead.Count;
+        if (Follow(frame, settled, 0, far) is { } near) return near;
+        var direct = ScreenshotLongShotMatch.Find(last, frame, locked, out bool quiet);
+        if (direct is not { } d || !Fits(d, locked))
+            if (Follow(frame, settled, far, ahead.Count) is { } next) return next;
+        return new(frame, settled, false, quiet, direct);
+    }
+
+    LongShotStep? Follow(ScreenshotImage frame, bool settled, int from, int to)
+    {
+        for (int i = from; i < to; i++)
+            if (ScreenshotLongShotMatch.Find(ahead[i].Frame, frame, ahead[i].Match, out _) is { } match && Fits(match, ahead[i].Match))
+                return new(frame, settled, false, false, null, ahead[i], match);
+        return null;
+    }
+
+    // 同一位置只留最新的一帧，超出两帧时丢掉离锚点最近的。
+    void Hold(LongShotCandidate candidate)
+    {
+        int distance = Math.Abs(candidate.Match.Shift);
+        ahead.RemoveAll(c => c.Match.Shift == candidate.Match.Shift && c.Match.Horizontal == candidate.Match.Horizontal);
+        int at = ahead.FindIndex(c => Math.Abs(c.Match.Shift) < distance);
+        ahead.Insert(at < 0 ? ahead.Count : at, candidate);
+        if (ahead.Count > 2) ahead.RemoveAt(2);
+    }
+
+    int Length(LongShotMatch m) => m.Horizontal ? last.Width : last.Height;
+
+    bool Fits(LongShotMatch match, LongShotMatch? prior)
+    {
+        int distance = Math.Abs(match.Shift);
+        return distance >= 2 && distance <= Length(match) * 2 / 3 && distance < match.End - match.Start &&
+            (prior is not { } p || Math.Sign(match.Shift) == Math.Sign(p.Shift));
+    }
+
+    internal int Apply(LongShotStep step, bool automatic)
     {
         if (Progress.Status == LongShotStatus.Limit) return 0;
-        if (frame.Width != last.Width || frame.Height != last.Height) throw new ArgumentException(nameof(frame));
         var normal = automatic ? LongShotStatus.AutoScrolling : LongShotStatus.Stitching;
-        if (frame.Pixels.AsSpan().SequenceEqual(last.Pixels))
+        int added = 0;
+        if (step.Via is { } via)
+        {
+            added = Append(via.Frame, via.Match);
+            ahead.Clear();
+            if (step.Settled) added += Append(step.Frame, step.Next);
+            else Hold(new(step.Frame, step.Next));
+        }
+        else if (!step.Settled)
+        {
+            // 单帧拼不上就跳过，状态留到画面停稳后再判断。
+            if (step.Direct is { } candidate && Fits(candidate, locked)) Hold(new(step.Frame, candidate));
+            return 0;
+        }
+        else if (step.Same)
         {
             if (Progress.Status is LongShotStatus.TooFast or LongShotStatus.Mismatch) Status(normal);
             return NoChange();
         }
-        var candidate = ScreenshotLongShotMatch.Find(last, frame, locked, out bool quiet);
-        if (candidate is not { } match)
+        else if (step.Direct is not { } match)
         {
-            if (!quiet) Status(LongShotStatus.Mismatch);
+            if (!step.Quiet) Status(LongShotStatus.Mismatch);
             return NoChange();
         }
+        else if (locked is { } prior && Math.Sign(match.Shift) != Math.Sign(prior.Shift)) { Status(normal); return 0; }
+        else if (Math.Abs(match.Shift) < 2) return NoChange();
+        else if (!Fits(match, locked)) { Status(LongShotStatus.TooFast); return 0; }
+        else { added = Append(step.Frame, match); ahead.Clear(); }
+        if (added == 0) { Status(LongShotStatus.Limit); return 0; }
+        Refresh(added, Axis + extension == Maximum(Breadth) ? LongShotStatus.Limit : normal);
+        if (Progress.Status == LongShotStatus.Limit) ahead.Clear();
+        return added;
+    }
+
+    static int Maximum(int breadth) => (int)Math.Min(LongShotLimits.MaxExtent, LongShotLimits.MaxPixels / breadth);
+
+    // 写入一帧新露出的条带，返回写入的长度，已到上限时为 0。预览由调用方统一刷新。
+    int Append(ScreenshotImage frame, LongShotMatch match)
+    {
         int distance = Math.Abs(match.Shift);
-        if (locked is { } prior && Math.Sign(match.Shift) != Math.Sign(prior.Shift)) { Status(normal); return 0; }
-        if (distance < 2) return NoChange();
         int axis = match.Horizontal ? frame.Width : frame.Height, breadth = match.Horizontal ? frame.Height : frame.Width;
-        if (distance > axis * 2 / 3 || distance >= match.End - match.Start) { Status(LongShotStatus.TooFast); return 0; }
-        int maximum = (int)Math.Min(LongShotLimits.MaxExtent, LongShotLimits.MaxPixels / breadth);
-        int take = Math.Min(distance, maximum - axis - extension);
-        if (take <= 0) { Status(LongShotStatus.Limit); return 0; }
+        int take = Math.Min(distance, Maximum(breadth) - axis - extension);
+        if (take <= 0) return 0;
 
         bool reverse = match.Shift < 0;
         int start = reverse ? match.Start + distance - take : match.End - distance;
@@ -84,7 +163,6 @@ internal sealed class ScreenshotLongShotDocument : IDisposable
         locked = locked is { } old ? old with { AcrossStart = Math.Min(old.AcrossStart, match.AcrossStart),
             AcrossEnd = Math.Max(old.AcrossEnd, match.AcrossEnd) } : match;
         last = frame;
-        Refresh(take, axis + extension == maximum ? LongShotStatus.Limit : normal);
         return take;
     }
 

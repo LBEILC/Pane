@@ -139,6 +139,7 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
     public void OnShowing(PanelShowContext context)
     {
         activate = context.Activate;
+        pointer.Rest();
         Card.Cancel();
         ResultArea.Visibility = Visibility.Collapsed;
         // 设计预览：PANE_DESIGN_SELECTION 指定选中文字（"-" 表示没读到）；宿主没给选区时用演示文字
@@ -375,7 +376,7 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
             case "copy-translation": CopyTranslation(); return;
             case "translate-window" or SuperActionIds.TranslateWindow: OpenTranslate?.Invoke(text); return;
             case SuperActionIds.Ask: OpenChat?.Invoke(text); return;
-            case SuperActionIds.Words or SuperActionIds.Memo when !a.IsAi:
+            case SuperActionIds.Words or SuperActionIds.Json or SuperActionIds.Memo when !a.IsAi:
                 CloseRequested?.Invoke(this, EventArgs.Empty);
                 OpenToolWithText?.Invoke(a.Id, text);
                 return;
@@ -481,8 +482,11 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
         catch (Exception e) { ((App)Application.Current).ReportFailure(Strings.SuperPanel_ReplaceSelection, e); }
     }
 
+    Controls.RestingPointer pointer;
+
     void OnActionsPointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        if (!pointer.Moved()) return;   // 面板就在指针旁边打开，静止的指针不改默认选中
         if (ActionFrom(e.OriginalSource) is { } i && i != selected && items[i].Enabled) Select(i);
     }
 

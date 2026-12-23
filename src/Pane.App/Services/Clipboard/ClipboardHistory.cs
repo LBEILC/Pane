@@ -255,6 +255,19 @@ internal sealed partial class ClipboardHistory:IClipboardHistory,IDisposable
     public Task CopyAsync(string id,CancellationToken cancellationToken)=>WriteEntry(id,false,null,null,cancellationToken);
     async Task WriteEntry(string id,bool plainText,ClipPasteAs? kind,nint? pasteTarget,CancellationToken cancellationToken)
     {
+        if(await Resolve(id,plainText,kind,pasteTarget.HasValue,cancellationToken).ConfigureAwait(false) is not {} found)return;
+        var (entry,formats)=found;
+        if(kind.HasValue)entry=PasteRepresentation(entry,kind.Value);
+        if(pasteTarget is {} window)
+            await writer.PasteAsync(entry,plainText,window,cancellationToken,formats).ConfigureAwait(false);
+        else
+            await writer.WriteReceived(entry,formats,cancellationToken).ConfigureAwait(false);
+        MarkDropped(id);
+    }
+    public void MarkDropped(string id){if(settings.Current.Clipboard.MoveToTopAfterPaste)Change(id,e=>e with{CopiedAt=DateTimeOffset.UtcNow});}
+    // 粘贴、复制、拖出共用：取条目和保存的格式，远端文件只留已收到的，远端图片先下载原图。粘贴时一项都没收到返回 null（界面改为获取）
+    async Task<(ClipEntry Entry,RichFormats? Formats)?> Resolve(string id,bool plainText,ClipPasteAs? kind,bool pasting,CancellationToken cancellationToken)
+    {
         await Ready.WaitAsync(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         ClipEntry entry;RichFormats? formats=null;
@@ -279,7 +292,7 @@ internal sealed partial class ClipboardHistory:IClipboardHistory,IDisposable
                 }
                 if (files.Count == 0)
                 {
-                    if (pasteTarget.HasValue) return;
+                    if (pasting) return null;
                     throw new FileNotFoundException(Strings.Files_CopyMissing);
                 }
                 entry = entry with { Files = files };
@@ -301,15 +314,10 @@ internal sealed partial class ClipboardHistory:IClipboardHistory,IDisposable
             });
             lock(sync)entry=entries.First(e=>e.Entry.Id==id).Entry;
         }
-        if(entry.Kind==ClipKind.Image && (fetchOriginal || !pasteTarget.HasValue) && !File.Exists(entry.ContentPath))
+        if(entry.Kind==ClipKind.Image && (fetchOriginal || !pasting) && !File.Exists(entry.ContentPath))
             throw new FileNotFoundException(Strings.Clipboard_ImageMissing);
         cancellationToken.ThrowIfCancellationRequested();
-        if(kind.HasValue)entry=PasteRepresentation(entry,kind.Value);
-        if(pasteTarget is {} window)
-            await writer.PasteAsync(entry,plainText,window,cancellationToken,formats).ConfigureAwait(false);
-        else
-            await writer.WriteReceived(entry,formats,cancellationToken).ConfigureAwait(false);
-        if(settings.Current.Clipboard.MoveToTopAfterPaste)Change(id,e=>e with{CopiedAt=DateTimeOffset.UtcNow});
+        return (entry,formats);
     }
     void CreateFileThumbnail(string id,string[] files,string thumbnail)
     {

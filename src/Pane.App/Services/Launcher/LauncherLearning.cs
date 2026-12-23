@@ -29,7 +29,7 @@ internal sealed partial class LauncherSearch
             var comparer = StringComparer.OrdinalIgnoreCase;
             if (settings.SearchEngines.Any(e => comparer.Equals(e.Keyword, key)) ||
                 settings.FilesKeywords.Contains(key, comparer) || settings.TranslateKeywords.Contains(key, comparer) ||
-                settings.MemoKeywords.Contains(key, comparer) || settings.AskKeywords.Contains(key, comparer)) return null;
+                settings.MemoKeywords.Contains(key, comparer) || settings.JsonKeywords.Contains(key, comparer) || settings.AskKeywords.Contains(key, comparer)) return null;
         }
         string query = input.TrimEnd();
         return query.Length == 0 || query.StartsWith('>') ? null : query.ToLowerInvariant();

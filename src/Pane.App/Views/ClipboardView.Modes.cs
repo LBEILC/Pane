@@ -153,7 +153,11 @@ public sealed partial class ClipboardView
             if (e.Kind == ClipKind.Link) list.Add(Op("open-link", Strings.Clipboard_OpenLink, "external"));
             if (e.Kind == ClipKind.Color) { list.Add(Op("paste-hex", Strings.Clipboard_PasteHex, "hash")); list.Add(Op("paste-rgb", Strings.Clipboard_PasteRgb, "palette")); }
             if (!masked) list.Add(Op("edit", Strings.Common_Edit, "pencil", KeyText(ClipKeyActions.Edit)));
-            if (row.CanSplit) list.Add(Op("words", Strings.Words_Open, "words", KeyText(ClipKeyActions.Words)));
+            // JSON 工具（issue 135）：内容像 JSON 时排在分词前面并占用同一个键；不像的也能从这里打开
+            bool json = row.LikeJson;
+            if (json) list.Add(Op("json", Strings.Module_Json_Name, "braces", KeyText(ClipKeyActions.Words)));
+            if (row.CanSplit) list.Add(Op("words", Strings.Words_Open, "words", json ? "" : KeyText(ClipKeyActions.Words)));
+            if (!json && row.CanJson) list.Add(Op("json", Strings.Module_Json_Name, "braces"));
             if (ModuleGate.On(ModuleIds.Memo) && !string.IsNullOrWhiteSpace(e.Text)) list.Add(Op("memo", Strings.Memo_SaveAs, "note"));   // 备忘录（123）
             // 存入密钥库（PANE-99，任务 200 7.1）：Agent 接口启用时才有，文字类条目；打开设置里的存入表单，存入后默认从历史删除
             if (ModuleGate.On(ModuleIds.Agent) && !string.IsNullOrWhiteSpace(e.Text)) list.Add(Op("vault", Strings.Clipboard_SaveToVault, "lock"));
@@ -226,6 +230,7 @@ public sealed partial class ClipboardView
             case "edit": StartEdit(e); break;
             case "tags": OpenTags(e); break;
             case "words": LeaveMode(); OpenWords?.Invoke(this, e); break;
+            case "json": LeaveMode(); OpenJson?.Invoke(this, e); break;
             case "image": LeaveMode(); OpenImage?.Invoke(this, e); break;
             case "memo": LeaveMode(); SaveMemo?.Invoke(this, e); break;
             case "vault": LeaveMode(); SaveToVault?.Invoke(this, e); break;   // 同「存为备忘录」：设置窗口打开后剪贴板失焦自己收起

@@ -36,6 +36,7 @@ public sealed partial class App
             catch { service.Dispose(); throw; }
             service.Requested+=App.OnScreenshot;
             service.RecordRequested+=App.OnRecordRequested;
+            service.ExtractRequested+=App.OnExtractRequested;
             service.DelayRequested+=App.OnDelayRequested;
             service.Countdown+=App.OnScreenshotCountdown;
             service.PinRequested+=App.OnPinRequested;
@@ -55,6 +56,7 @@ public sealed partial class App
                 service.CancelDelayed();
                 service.Requested-=App.OnScreenshot;
                 service.RecordRequested-=App.OnRecordRequested;
+                service.ExtractRequested-=App.OnExtractRequested;
                 service.DelayRequested-=App.OnDelayRequested;
                 Services.Launcher.CommandSource.RecordingAvailable=false;
                 service.Countdown-=App.OnScreenshotCountdown;

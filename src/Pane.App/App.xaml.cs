@@ -132,6 +132,7 @@ public sealed partial class App : Application
         if(moduleId=="super")moduleId=Pane.Contracts.ModuleIds.SuperPanel;
         if(moduleId!=null&&Modules!=null&&Modules.Modules.Any(m=>m.Id==moduleId)&&!AllowModule(moduleId))return;
         if(command=="hotkey-words"){_ = ReadWordsSelection();return;}
+        if(command=="show-json"){foreach(var p in panels.Values)p.Hide();ShowJson(null,null);return;}   /* 启动器、应用库里的「JSON 工具」 */
         if(command=="hotkey-memo"){ToggleMemo(create:true);return;}   /* 「新建备忘录」热键（123 的呼出热键）：打开并新建一条，开着时再按收起 */
         if(command=="hotkey-memo-open"){ToggleMemo(create:false);return;}   /* 198：「打开备忘录」热键，只打开，开着时再按收起 */
         if(command=="show-memo"){foreach(var p in panels.Values)p.Hide();ShowMemo(null,create:false);return;}   /* 198：启动器命令「备忘录」、托盘、应用库只打开 */

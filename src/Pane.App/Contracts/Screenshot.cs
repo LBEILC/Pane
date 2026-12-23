@@ -247,6 +247,12 @@ public interface IScreenshotService
     event EventHandler? RecordRequested { add { } remove { } }
 
     /// <summary>
+    /// 按了提取文字热键（<see cref="Pane.Settings.ScreenshotSettings.ExtractHotkey"/>，Apply 时注册，null = 不注册；截图层开着时也照常触发）。界面线程触发。
+    /// 界面决定做什么：截图层开着且有选区 = 提取选区的文字；没有选区 = 切到取字模式；没开 = 以取字模式打开截图层（宿主照 <see cref="Requested"/> 的流程冻结）。
+    /// </summary>
+    event EventHandler? ExtractRequested { add { } remove { } }
+
+    /// <summary>
     /// 开始录制（录屏条「开始录制」，截图层已经关掉）。先按 <see cref="RecordRequest.Countdown"/> 倒计时（期间临时注册 Esc，发 <see cref="IScreenRecording.CancelRequested"/>），
     /// 再录制。区域外侧画框（原生窗口、鼠标穿透、不进录制画面）。立即失败（编码器不可用、区域无效）抛异常；截图层、长截图或另一段录制进行时返回 null。
     /// </summary>
@@ -578,7 +584,7 @@ public interface IScreenRecording : IDisposable
 public readonly record struct ScreenshotCountdown(int Remaining, ScreenRect Monitor, ScreenRect? Area = null);
 
 /// <summary>截图能力的各个热键（报占用用）。</summary>
-public enum ScreenshotHotkey { Capture, Pin, Delay, PinsToggle, PinRestore, PinPassThroughOff, Record }
+public enum ScreenshotHotkey { Capture, Pin, Delay, PinsToggle, PinRestore, PinPassThroughOff, Record, ExtractText }
 
 /// <summary>认出的一个二维码。Text：解码后的文字（按二维码自己声明的编码转，默认 UTF-8，最多 4096 字）；Bounds：在扫描图里的位置。</summary>
 public sealed record ScreenshotQrCode(string Text, ScreenRect Bounds);

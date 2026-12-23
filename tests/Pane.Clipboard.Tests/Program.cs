@@ -33,6 +33,7 @@ static partial class Program
             ? Path.GetFullPath("../../../../../src/Pane.App/bin/native/Pane.Native.dll", AppContext.BaseDirectory)
             : Path.GetFullPath(args[0]);
         NativeLibrary.SetDllImportResolver(Assembly.GetExecutingAssembly(),(name,_,_)=>name=="Pane.Native.dll"?NativeLibrary.Load(native):0);
+        if(args is [_,"--115"]){await DragOut115Tests();Console.WriteLine($"PASS clipboard --115 assertions={checks}");TestResults.Pass();return;}
         if(args is ["--copy-only"]) args = [native, "--copy-only"];
         if(args is [_, "--copy-only" or "--106" or "--173" or "--174" or "--175" or "--177" or "--179"])
         {
@@ -127,6 +128,7 @@ static partial class Program
         await Capture080Tests();
         await CopyFiles179Tests();
         await FilePaste187();
+        await DragOut115Tests();
         await Sensitive200Tests(false);
         await SensitiveLifecycle102Tests();
         await Vault106Tests();

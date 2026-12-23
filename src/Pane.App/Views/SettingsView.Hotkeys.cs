@@ -25,6 +25,7 @@ public sealed partial class SettingsView
         if (ModuleGate.On(ModuleIds.Screenshot)) {
             global.Add(ScreenshotHotkeyRow(Strings.Screenshot_Title));
             global.Add(DelayHotkeyRow(Strings.Tray_DelayScreenshot));   // 延时截图（PANE-26）
+            global.Add(ExtractHotkeyRow(Strings.Screenshot_ExtractText));   // 提取文字（PANE-119）
             if (app.CanRecord) global.Add(RecordHotkeyRow(Strings.Screenshot_Record));   // 录屏（PANE-29）
             global.Add(PinHotkeyRow(Strings.Screenshot_Pin));   // 贴图热键（PANE-24，issue 103）
             global.Add(PinsToggleHotkeyRow());   // 贴图管理（PANE-28）

@@ -147,7 +147,7 @@ $rows=foreach ($c in $cases) {
         $edge=[double]$c.cardX+[double]$c.cardW
         $base=[double]$c.cardY+[double]$c.cardH
         $zones.right=@($edge,[double]$c.cardY,$right,$base)
-        $zones.below=@($x,$base,$right,([double]$c.dipHeight-34))
+        $zones.below=@($x,$base,$right,([double]$c.dipHeight-44))
     }
     foreach ($label in ($zones.Keys | Sort-Object)) {
         $r=$zones[$label]

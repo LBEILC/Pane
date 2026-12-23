@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   应用库（设计负责人，2026-12-09，issue 108，任务 196）。照原型 prototype/app-library.html，规则见 docs/design.md「应用库」。
-  面板宽 min(960, 工作区宽 - 48)、高 min(680, 工作区高 - 120)，居中；搜索行 60、底栏 34（同启动器）。
+  面板宽 min(960, 工作区宽 - 48)、高 min(680, 工作区高 - 120)，居中；搜索行 60、底栏 44（两头是快捷入口，2026-12-23，issue 136）。
   格子 96 起（撑满整行）× 108：上 12、左右 4，图标 52 圆角 13，名字 sm、行高 15.6、最多两行；内容区内边距 4 8 16 16。
   右侧字母索引 28 宽，只在按字母、没有搜索词时出现。文件夹卡片宽 min(520, 内容区 - 64)。
   搜索行最右是关闭按钮（PaneIconButton，32 × 32，图标 16）。
@@ -18,11 +18,44 @@
     xmlns:c="using:Pane.Views.Controls"
     IsTabStop="False">
 
+    <UserControl.Resources>
+        <!-- 底栏快捷入口：透明底、悬停中性浅底；Background 是「再点一次…」时的危险色浅底 -->
+        <Style x:Key="QuickButton" TargetType="Button">
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="CornerRadius" Value="{StaticResource PaneRadiusControl}"/>
+            <Setter Property="FontFamily" Value="{StaticResource PaneFontUi}"/>
+            <Setter Property="FontSize" Value="{StaticResource PaneTextSm}"/>
+            <Setter Property="Foreground" Value="{ThemeResource PaneText1Brush}"/>
+            <Setter Property="AllowFocusOnInteraction" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="Hover" Background="{ThemeResource PaneFillHoverBrush}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
+                            <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"/>
+                            <ContentPresenter FontFamily="{TemplateBinding FontFamily}" FontSize="{TemplateBinding FontSize}" Foreground="{TemplateBinding Foreground}"/>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Hover.Opacity" Value="1"/></VisualState.Setters></VisualState>
+                                    <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Hover.Opacity" Value="1"/></VisualState.Setters></VisualState>
+                                    <VisualState x:Name="Disabled"/>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
     <Grid x:Name="Root" Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="60"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="34"/>
+            <RowDefinition Height="44"/>
         </Grid.RowDefinitions>
 
         <!-- 搜索行：放大镜 | 输入框 | 应用数 | 按字母 / 自定义 | 关闭 -->
@@ -136,15 +169,19 @@
             </Grid>
         </Grid>
 
-        <!-- 底栏：选中项按 Enter / Ctrl+K 做什么；拖动时说松开会怎样 -->
-        <Grid x:Name="FootBar" Grid.Row="2" Padding="20,0,20,0" ColumnSpacing="14" BorderBrush="{ThemeResource PaneStrokeBrush}" BorderThickness="0,1,0,0">
+        <!-- 底栏：账号、设置、资源管理器 | 选中项按 Enter / Ctrl+K 做什么（拖动时说松开会怎样）| 睡眠、重启、关机（AppLibraryView.Quick.cs） -->
+        <Grid x:Name="FootBar" Grid.Row="2" Padding="11,0,11,0" ColumnSpacing="12" BorderBrush="{ThemeResource PaneStrokeBrush}" BorderThickness="0,1,0,0">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <TextBlock x:Name="FootWhat" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+            <StackPanel x:Name="QuickBar" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center"/>
+            <TextBlock x:Name="FootWhat" Grid.Column="1" VerticalAlignment="Center" TextAlignment="Right" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                        FontFamily="{StaticResource PaneFontUi}" FontSize="{StaticResource PaneTextXs}" Foreground="{ThemeResource PaneText2Brush}"/>
-            <c:WrapPanel x:Name="FootKeys" Grid.Column="1" VerticalAlignment="Center" HorizontalSpacing="12" VerticalSpacing="0"/>
+            <c:WrapPanel x:Name="FootKeys" Grid.Column="2" VerticalAlignment="Center" HorizontalSpacing="12" VerticalSpacing="0"/>
+            <StackPanel x:Name="PowerBar" Grid.Column="3" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Background="Transparent" PointerExited="OnPowerLeave"/>
         </Grid>
 
         <!-- 右键 / Ctrl+K 菜单（样式同托盘菜单：宽 248、内边距 6、每项 34），画在面板里 -->
@@ -177,6 +214,8 @@
             <c:PaneIcon x:Name="IconProto" Foreground="{ThemeResource PaneText2Brush}"/>
             <c:PaneIcon x:Name="IconStrongProto" Foreground="{ThemeResource PaneText1Brush}"/>
             <c:PaneIcon x:Name="IconDimProto" Foreground="{ThemeResource PaneText3Brush}"/>
+            <Button x:Name="QuickProto" Style="{StaticResource QuickButton}"/>
+            <Border x:Name="DangerProto" BorderBrush="{StaticResource PaneDangerBrush}"><Border.Background><SolidColorBrush Color="{StaticResource PaneDangerColor}" Opacity="0.12"/></Border.Background></Border>
             <Border x:Name="SepProto" Background="{ThemeResource PaneStrokeBrush}"/>
             <!-- 面板内浮层的着色：磨砂做成了 PaneOverlayTintOpacity，失败时 0.96 -->
             <Border x:Name="OverlaySolidProto"><Border.Background><SolidColorBrush Color="{ThemeResource PaneTintColor}" Opacity="0.96"/></Border.Background></Border>

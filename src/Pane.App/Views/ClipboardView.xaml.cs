@@ -23,7 +23,7 @@ using Windows.UI.Core;
 
 namespace Pane.Views;
 
-public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowActions
+public sealed partial class ClipboardView : UserControl, IPanelView, IPanelDragSource, IClipRowActions
 {
     static readonly (string key, string label)[] Filters = [("all", Strings.Common_All), ("text", Strings.Common_Text), ("image", Strings.Common_Image), ("files", Strings.Common_File), ("pinned", Strings.Clipboard_Pinned)];
 
@@ -92,7 +92,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         Chips.ItemsSource = chips;
         BuildChips();
         Sections.RightTapped += OnListRightTapped;
-        OpList.PointerMoved += (_, e) => { if (OpFrom(e.OriginalSource) is { } op && ops.IndexOf(op) is var i and >= 0 && i != opSel) OpSelect(i, scroll: false); };
+        OpList.PointerMoved += (_, e) => { if (pointer.Moved() && OpFrom(e.OriginalSource) is { } op && ops.IndexOf(op) is var i and >= 0 && i != opSel) OpSelect(i, scroll: false); };
         OpList.Tapped += (_, e) => { if (OpFrom(e.OriginalSource) is { } op) RunOp(op); };
         WireGrips();
         // 拖动左右边缘改宽度时（issue 124）条目跟着换行变高，选中块按新位置和尺寸直接对齐，不做滑动
@@ -106,6 +106,10 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
             if (!showing && !InMode && e.NewSize.Height > e.PreviousSize.Height && NearBottom()) AppendMore();
         };
         Sections.PointerMoved += OnListPointerMoved;
+        Sections.PointerPressed += OnListPressed;
+        Sections.PointerReleased += (_, _) => pressRow = null;
+        // 滚轮滚动也算用户在动指针：滚到指针下面的那一条照常选中
+        Sections.AddHandler(PointerWheelChangedEvent, new PointerEventHandler((_, _) => pointer.Release()), true);
         Sections.Tapped += OnListTapped;
         Chips.Tapped += OnChipTapped;
         // 提示条（062）：「重启更新」「查看」交给宿主（查看会打开设置，剪贴板收起）；「忽略」「×」只收起这一条
@@ -187,6 +191,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         if (((App)Application.Current).CurrentNotice() is { } notice) { Notice.Show(notice); ((App)Application.Current).NoticeShown(notice); }
         else Notice.Show(null);
         activate = context.Activate;
+        pointer.Rest();
         previousWindow = context.PreviousForegroundWindow;
         // 钉住只在这次打开期间有效（2026-11-25）；设计预览 PANE_DESIGN_CLIP_PINNED=1 打开就是钉住的样子
         SetPinned(Environment.GetEnvironmentVariable("PANE_DESIGN_CLIP_PINNED") == "1" && !ForLauncher, notify: false);
@@ -273,7 +278,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
 
     void OnHistoryChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() =>
     {
-        if (!visible) return;
+        if (!visible || DraggingOut) return;   // 拖出途中不重建列表，结束后再补
         tagColors = null;
         if (mode == ClipMode.Tags) { if (modeTarget is { } t) modeTarget = Fresh(t.Id) ?? t; RenderTags(opSel); }
         else if (mode == ClipMode.None) Render(keepSelection: true);
@@ -302,6 +307,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         if (InMode) return;
         var (q, qTags, qDevs) = ParseQuery(Input.Text);
         var keep = keepSelection ? SelectedRow?.Entry.Id : null;
+        var was = selected;
         var keepMore = keepSelection && more is not null && selected == more.Index;
         // 每行至少有 20 DIP 上下留白、24 DIP 元信息和 4 DIP 间距。按整窗高度估算可覆盖首屏。
         var firstPage = (int)Math.Min(Batch, Math.Ceiling(StoredHeight() / 48));
@@ -349,6 +355,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         var kept = keep is null ? null : rows.Find(r => r.Entry.Id == keep);
         var index = keepMore && more is not null ? more.Index
             : kept is not null ? kept.Index
+            : keep is not null ? Math.Max(0, was)   // 选中的那条被删了：停在原位置的下一条（同原型），连续删除不跳回最上面
             : keepSelection || searching || line.Count == 0 ? 0
             : IndexOf(shown.Count);
         Select(Math.Min(index, Count - 1), scroll: keepSelection || index > 0);
@@ -556,6 +563,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
     /// </summary>
     public void HandleKey(PanelKeyPress press)
     {
+        if (DraggingOut) { if (press.Key == PanelKey.Escape) CancelDrag(); return; }
         if (press.Key == PanelKey.PinPanel) { TogglePinned(); return; }   // 哪种模式下都能钉住 / 取消
         if (ModeKey(press)) return;
         switch (press.Key)
@@ -581,7 +589,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
                 break;
             case PanelKey.Pin: if (SelectedRow is { } p) TogglePin(p); break;
             case PanelKey.Send: if (SelectedRow is { IsMasked: false } t && ModuleGate.On(Contracts.ModuleIds.Launcher)) Send(t); break;
-            case PanelKey.Words: if (SelectedRow is { } w && (w.CanSplit || w.CanRecognize)) Words(w); break;
+            case PanelKey.Words: if (SelectedRow is { } w && (w.LikeJson || w.CanSplit || w.CanRecognize)) Words(w); break;
             case PanelKey.Delete: if (!InMode && SelectedRow is { } d) Delete(d); break;
             case PanelKey.NextFilter or PanelKey.PrevFilter: StepFilter(press.Key == PanelKey.NextFilter ? 1 : -1); break;
             case PanelKey.PinToScreen: if (!InMode && SelectedRow is { } ps) PinEntry(ps.Entry); break;
@@ -611,8 +619,12 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         if (Passive) EngageRequested?.Invoke(this, EventArgs.Empty);
     }
 
+    RestingPointer pointer;
+
     void OnListPointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        if (pressRow is not null) { TryStartDrag(e); return; }
+        if (DraggingOut || !pointer.Moved()) return;
         var index = RowFrom(e.OriginalSource)?.Index ?? MoreFrom(e.OriginalSource)?.Index;
         if (index is { } i && i != selected) Select(i, scroll: false);
     }
@@ -769,11 +781,13 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
 
     /// <summary>「分词」（093）：宿主收到后打开分词窗口拆这条文字（剪贴板收起）。</summary>
     public event EventHandler<ClipEntry>? OpenWords;
+    /// <summary>「JSON 工具」（issue 135）：内容像 JSON 的条目的行尾按钮、Ctrl+B，以及操作列表。宿主打开窗口，剪贴板收起。</summary>
+    public event EventHandler<ClipEntry>? OpenJson;
     /// <summary>操作列表「存为备忘录」（123）：文字条目存成一条新备忘录。</summary>
     public event EventHandler<ClipEntry>? SaveMemo;
     /// <summary>操作列表「存入密钥库」（PANE-99）：宿主打开设置 → Agent 接口的存入表单（剪贴板收起）。</summary>
     public event EventHandler<ClipEntry>? SaveToVault;
-    public void Words(ClipRow row) { if (row.CanRecognize) OpenImage?.Invoke(this, row.Entry); else OpenWords?.Invoke(this, row.Entry); }
+    public void Words(ClipRow row) { if (row.CanRecognize) OpenImage?.Invoke(this, row.Entry); else if (row.LikeJson) OpenJson?.Invoke(this, row.Entry); else OpenWords?.Invoke(this, row.Entry); }
     /// <summary>识别图片（162）：图片条目的行尾按钮、操作列表、Ctrl+B。</summary>
     public event EventHandler<ClipEntry>? OpenImage;
 
@@ -827,7 +841,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         var hints = ((App)Application.Current).Store.Current.Clipboard.KeyHints;
         FootBar.Visibility = hints == Settings.ClipKeyHints.Always ? Visibility.Visible : Visibility.Collapsed;
         HintsButton.Visibility = hints == Settings.ClipKeyHints.Button ? Visibility.Visible : Visibility.Collapsed;
-        bool send = ModuleGate.On(Contracts.ModuleIds.Launcher), words = ModuleGate.On(Contracts.ModuleIds.Words);
+        bool send = ModuleGate.On(Contracts.ModuleIds.Launcher), words = ModuleGate.On(Contracts.ModuleIds.Words), json = ModuleGate.On(Contracts.ModuleIds.Json) && (!words || SelectedRow is { LikeJson: true });
         (string[] keys, string label)[] compact, full;
         if (mode == ClipMode.Menu) compact = full = [(["↑", "↓"], Strings.Clipboard_Select), (["Enter"], Strings.Common_Execute), (["1~9"], Strings.Clipboard_RunNumber), (["Esc"], Strings.Common_Back)];
         else if (mode == ClipMode.Tags) compact = full = [(["↑", "↓"], Strings.Clipboard_Select), (["Enter"], Strings.Clipboard_TagToggle), (["Esc"], Strings.Common_Done)];
@@ -843,7 +857,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
             compact = [(["Enter"], Strings.Common_Paste), .. Opt(ClipKeyActions.PlainPaste, shift), (["Alt", "+", "1~9"], Strings.Clipboard_QuickPaste),
                 .. Opt(ClipKeyActions.More, Strings.Launcher_MoreActions), .. Opt(ClipKeyActions.Send, Strings.Clipboard_SendToLauncher, send)];
             full = [(["↑", "↓"], Strings.Clipboard_Select), .. compact, .. Opt(ClipKeyActions.Copy, Strings.Common_Copy), .. Opt(ClipKeyActions.Tags, Strings.Clipboard_Tags), .. Opt(ClipKeyActions.Edit, Strings.Common_Edit),
-                .. Opt(ClipKeyActions.Pin, Strings.Clipboard_Pin), .. Opt(ClipKeyActions.Words, Strings.Words_Open, words),
+                .. Opt(ClipKeyActions.Pin, Strings.Clipboard_Pin), .. Opt(ClipKeyActions.Words, json ? Strings.Module_Json_Name : Strings.Words_Open, words || json),
                 .. Opt(ClipKeyActions.PinPanel, Strings.Clipboard_PinPanel), .. Opt(ClipKeyActions.Delete, Strings.Common_Delete),
                 .. Opt(ClipKeyActions.NextFilter, Strings.Clipboard_NextFilter), .. Opt(ClipKeyActions.PinToScreen, Strings.Clipboard_PinToScreen, screen)];
         }

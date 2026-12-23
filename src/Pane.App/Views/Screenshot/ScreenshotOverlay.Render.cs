@@ -435,7 +435,7 @@ public sealed partial class ScreenshotOverlay
         liveButton = BarButton("live", Strings.Screenshot_LivePin, Session.PinLive).Button;
         BarItems.Children.Add(liveButton);
         // 提取文字（PANE-46，issue 117）：本机识别（离线增强模型或系统自带），不看 AI 开关
-        BarItems.Children.Add(BarButton("scan-text", Strings.Screenshot_ExtractText, Session.ExtractText).Button);
+        BarItems.Children.Add(BarButton("scan-text", Strings.Screenshot_ExtractTextHint, Session.ExtractText).Button);
         if (ModuleGate.On(ModuleIds.Ai))
             BarItems.Children.Add(BarButton("ai", Strings.Screenshot_AiImage, Session.Recognize).Button);
         // 翻译（issue 104；任务 196 起归「翻译」能力，AI 停用也在）：原位译文或识别文字后打开翻译窗口
@@ -499,7 +499,7 @@ public sealed partial class ScreenshotOverlay
 
     void UpdateBar()
     {
-        bool show = IsOwner && drag is not DragKind.Selecting && !Session.Finishing;
+        bool show = IsOwner && drag is not DragKind.Selecting && !Session.Finishing && !Session.TextMode;   // 取字模式松开就识别，不出工具条
         if (!show)
         {
             Bar.Visibility = Props.Visibility = Beauty.Visibility = Visibility.Collapsed;

@@ -38,6 +38,8 @@ public sealed partial class App
             if (TakeRecordIntent()) screenshotUi.EnterRecordMode();
             // 托盘 / 启动器 / 延时热键打开的（任务 194）：直接进延时模式
             else if (TakeDelayIntent()) screenshotUi.EnterDelayMode();
+            // 提取文字热键打开的（PANE-119）：直接进取字模式
+            else if (TakeExtractIntent()) screenshotUi.EnterTextMode();
         }
         var session = screenshotUi;
         var view = new ScreenshotOverlay(session, monitor, Glass.Dark);

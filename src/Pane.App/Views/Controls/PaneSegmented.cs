@@ -17,7 +17,8 @@ public sealed partial class PaneSegmented : UserControl
     int selected;
 
     /// <param name="strongProto">选中文字的样板（正文色）；<paramref name="dimProto"/> 未选中（次要色）。字体、字号取自 strongProto。</param>
-    public PaneSegmented(IEnumerable<(string Value, string Label)> options, string value, TextBlock strongProto, TextBlock dimProto, Brush fill, Brush stroke)
+    /// <param name="equal">各格等宽；选项长短差得多、位置又紧的地方（JSON 工具的处理方式）传 false，每格按自己的文字宽。</param>
+    public PaneSegmented(IEnumerable<(string Value, string Label)> options, string value, TextBlock strongProto, TextBlock dimProto, Brush fill, Brush stroke, bool equal = true)
     {
         this.options = options.ToArray();
         this.strongProto = strongProto; this.dimProto = dimProto;
@@ -29,17 +30,19 @@ public sealed partial class PaneSegmented : UserControl
         // 每格至少放得下最宽那个选项加粗（选中态 SemiBold）后的宽度：各格等宽，选中项变粗时整体宽度不变，
         // 不然切换选项时最宽那格跟着变、整个控件看起来在抖（issue 47 提问者指出）
         double widest = 0;
+        var widths = new List<double>();
         foreach (var o in this.options)
         {
             var probe = new TextBlock { Text = o.Label, FontFamily = strongProto.FontFamily, FontSize = strongProto.FontSize, FontWeight = FontWeights.SemiBold };
             probe.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            widths.Add(probe.DesiredSize.Width);
             widest = Math.Max(widest, probe.DesiredSize.Width);
         }
         for (int i = 0; i < this.options.Length; i++)
         {
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = equal ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
             var text = new TextBlock { Text = this.options[i].Label, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, FontFamily = strongProto.FontFamily, FontSize = strongProto.FontSize };
-            var item = new Border { Height = PaneTokens.ControlMd - 4, MinWidth = Math.Ceiling(widest) + 20, Padding = new Thickness(10, 0, 10, 0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Child = text };
+            var item = new Border { Height = PaneTokens.ControlMd - 4, MinWidth = Math.Ceiling(equal ? widest : widths[i]) + 20, Padding = new Thickness(10, 0, 10, 0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Child = text };
             Grid.SetColumn(item, i);
             int index = i;
             item.Tapped += (_, _) => Select(index, true);

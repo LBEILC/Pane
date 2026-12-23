@@ -80,6 +80,7 @@ public sealed class LauncherSampleSearch : ILauncherSearch, ILauncherItemActions
         new("最近文件", "zuijinwenjian recent files", "zjwj", "Pane", "history", Id: "recent-files"),   // PANE-30
         new("备忘录", "beiwanglu", "bwl", "Pane", "note", Id: "command:memo"),   // 198：只打开
         new("新建备忘录", "xinjianbeiwanglu new memo", "xjbwl", "Pane", "note-new", Id: "command:memo-new"),   // 198：打开并新建一条
+        new("JSON 工具", "jsongongju", "jsongj", "Pane", "braces", Id: "command:json"),   // issue 135，能力停用时界面不列
     ];
     // 首页「最近文件」（PANE-30）：演示 5 个，假装一共 12 个；界面按设置决定显示不显示
     static readonly string[] RecentFileNames = ["报价单-2026Q4.xlsx", "需求与范围.md", "报价截图.png", "报价模板", "简历-2026.pdf"];

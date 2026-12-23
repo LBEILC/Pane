@@ -68,6 +68,27 @@ public sealed partial class App
         catch (Exception e) { ReportFailure(item.Title,e); }
     }
 
+    /// <summary>应用库底栏的快捷入口（issue 136）：先收起面板再执行。电源三项的「再点一次」在界面上做完了，这里直接执行。</summary>
+    async Task OpenLibraryQuick(AppLibraryQuick quick)
+    {
+        if (panels.TryGetValue(ModuleIds.AppLibrary,out var panel)) panel.Hide();
+        if (quick == AppLibraryQuick.Account) { OpenSettings("account"); return; }
+        if (quick == AppLibraryQuick.Settings) { OpenSettings(null); return; }
+        if (demo) return;
+        try
+        {
+            if (quick == AppLibraryQuick.Explorer)
+            {
+                var start = new System.Diagnostics.ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+                System.Diagnostics.Process.Start(start)?.Dispose();
+                return;
+            }
+            var id = quick switch { AppLibraryQuick.Shutdown => "shutdown", AppLibraryQuick.Restart => "restart", _ => "sleep" };
+            await new WindowsLauncherExecutor(_ => { }).CommandAsync(id,cancellation.Token);
+        }
+        catch (Exception e) { ReportFailure(AppLibraryView.QuickName(quick),e); }
+    }
+
     sealed class AppLibraryModule(App app) : Capability(app,ModuleIds.AppLibrary,ModuleCategory.Search,"app",ModuleIds.Launcher)
     {
         public override Task StartAsync(CancellationToken token)
@@ -79,7 +100,7 @@ public sealed partial class App
             IAppLibrary? source = App.library;
             ILauncherItemActions? actions = App.launcherSearch;
             if (App.demo) { var sample = new Pane.DesignData.AppLibrarySample(); source = sample; actions = sample; }
-            var view = new AppLibraryView(source,new AppLibraryHost(App.OpenLibraryItem,actions,App.SetAppHotkey));
+            var view = new AppLibraryView(source,new AppLibraryHost(App.OpenLibraryItem,actions,App.SetAppHotkey,App.OpenLibraryQuick));
             App.AddModulePanel(ModuleIds.AppLibrary,Strings.Module_AppLibrary_Name,view,view,PanelPlacement.Center);
             return Task.CompletedTask;
         }

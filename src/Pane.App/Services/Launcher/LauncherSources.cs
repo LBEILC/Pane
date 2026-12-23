@@ -124,7 +124,7 @@ internal sealed class NoteSource(Func<INoteStore?> notes) : LauncherSource(Launc
 internal sealed class CommandSource(ILauncherExecutor executor, Func<bool>? memoEnabled=null, Func<bool>? screenshotEnabled=null, Func<string,bool>? enabled=null):EntrySource(LauncherGroups.Commands,4,"command:")
 {
     internal static volatile bool RecordingAvailable;
-    static readonly SearchEntry Library, Memo, MemoNew, Rename, Screenshot, DelayScreenshot, RecentFiles, Record;
+    static readonly SearchEntry Library, Json, Memo, MemoNew, Rename, Screenshot, DelayScreenshot, RecentFiles, Record;
     internal static readonly SearchName TimerName;
     static readonly SearchName EnglishRename, EnglishScreenshot, EnglishDelay, EnglishRecent, EnglishRecord, EnglishMemoNew;
     static CommandSource()
@@ -132,6 +132,7 @@ internal sealed class CommandSource(ILauncherExecutor executor, Func<bool>? memo
         var table = new PinyinTable();
         TimerName = table.CreateLocalized(Strings.PowerTimer_PanelTitle, Strings.Simplified(nameof(Strings.PowerTimer_PanelTitle)));
         Library = new("command:app-library", LauncherItemKind.Command, table.CreateLocalized(Strings.Module_AppLibrary_Name, Strings.Simplified(nameof(Strings.Module_AppLibrary_Name))), "Pane", "app");
+        Json = new("command:json", LauncherItemKind.Command, table.CreateLocalized(Strings.Module_Json_Name, Strings.Simplified(nameof(Strings.Module_Json_Name))), "Pane", "braces");
         Memo = new("command:memo", LauncherItemKind.Command, table.Create("备忘录"), "Pane", "note");
         // 198：「备忘录」只打开，「新建备忘录」打开并新建一条（设计加）
         MemoNew = new("command:memo-new", LauncherItemKind.Command, table.CreateLocalized(Strings.Memo_NewTitle,
@@ -158,6 +159,7 @@ internal sealed class CommandSource(ILauncherExecutor executor, Func<bool>? memo
         ..(enabled?.Invoke("rename") != false ? new[] {Rename} : []),
         ..(enabled?.Invoke("launcher") != false ? new[] {RecentFiles} : []),
         ..(enabled?.Invoke("app-library") == true ? new[] {Library} : []),
+        ..(enabled?.Invoke("json") == true ? new[] {Json} : []),
         ..(memoEnabled?.Invoke() == true ? new[] { Memo, MemoNew } : []),
         ..(screenshotEnabled?.Invoke() == true ? RecordingAvailable ? new[] { Screenshot, DelayScreenshot, Record } : [Screenshot, DelayScreenshot] : [])];
     static SearchEntry LocalizeCommand(SearchEntry entry)

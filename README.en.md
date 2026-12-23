@@ -103,6 +103,7 @@ Press `Tab` in the launcher to open three windows that stay open when they lose 
 - **Folders**: drag one app onto another and pause to make a folder, drop onto a folder to add, drag out of an open folder to remove; a folder with only one app left dissolves itself. Apps installed as a suite (such as Office or Visual Studio) go into a folder named after their Start menu folder
 - **Pane's own features** — clipboard, screenshot, memos, power timer and more — sit in a “Pane” folder and, like apps, can be pinned to the launcher home or given a shortcut
 - Right-click or `Ctrl+K`: run as administrator, pin to launcher home, move to folder, hide from the app library, open file location, uninstall; hidden apps still show up in launcher search
+- Shortcuts along the bottom: Pane account, settings and File Explorer, plus sleep, restart and shut down (click twice to confirm)
 - Shares the app index with the launcher, including pinyin and initials search
 
 ### Clipboard
@@ -117,6 +118,7 @@ Press `Tab` in the launcher to open three windows that stay open when they lose 
 - Records text, images and file lists; search, pin, tag and filter by type; `Shift+Enter` pastes as plain text
 - Opens without stealing focus and pastes back into the original input; can be pinned so it stays open after pasting; `Ctrl+C` copies the selected item without pasting
 - Duplicates are merged: by default only consecutive duplicates; with “Entire history” selected in clipboard settings, copying something already in the history merges it into the original item and moves it to the top, keeping its pin and tags
+- Drag an item straight into a web upload area, chat window or File Explorer; images are handed over as files
 - Drag the left or right edge to resize; double-click the edge to restore the default width
 - Image items are pasted as files or saved in their original format (PNG, JPG, GIF, WebP)
 - Send items to AI to translate or summarize, press `Ctrl+B` to recognize an image or split text, or save as a memo
@@ -132,7 +134,7 @@ Press `Tab` in the launcher to open three windows that stay open when they lose 
 </picture></p>
 
 - **Freeze, then select**: all monitors freeze the moment you press the hotkey; hover snaps to windows and controls, click to select, drag to capture a region, double-click to copy; the magnifier shows pixels and color values, press `C` to copy the color
-- **Annotate and extract text**: rectangle, ellipse, arrow, pen, highlighter, text, numbers, mosaic; shapes stay editable (move, color, size), `Ctrl+Z` / `Ctrl+Y` to undo and redo; a separate “Extract text” (an optional high-accuracy offline model can be downloaded on demand without enlarging the base installer); after selecting a region, press `Shift+C` to recognize and copy the text directly
+- **Annotate and extract text**: rectangle, ellipse, arrow, pen, highlighter, text, numbers, mosaic; shapes stay editable (move, color, size), `Ctrl+Z` / `Ctrl+Y` to undo and redo; a separate “Extract text” (an optional high-accuracy offline model can be downloaded on demand without enlarging the base installer); after selecting a region, press `Shift+C` to recognize and copy the text directly, or set a dedicated hotkey that extracts text as soon as you release the selection
 - **Finish, scroll and record**: `Enter` copies, `Ctrl+S` saves (to “Pictures\Pane 截图” by default), `F3` or a middle click inside the selection pins it on screen, or recognize it right away; 4-way scrolling capture and lightweight screen recording (with system audio and microphone)
 - **Delayed capture**: select the region first, then choose a 3 / 5 / 10-second countdown; the desktop stays usable during the countdown, and the selection comes back when it ends
 - **In-place translation**: foreign text in screenshots and pinned images can be replaced with a translation laid out in place, with original / translated toggle, side-by-side reading and copying the translated image (see [Translation](#translation))
@@ -230,6 +232,7 @@ Once it's on, any program on your PC that can run `pane` can read your clipboard
 ### More tools
 
 - **Word splitter**: press `Ctrl+B` on a clipboard text item to split it into word chips; click or drag to pick some, then copy, search or save as a memo
+- **JSON tool** (off by default): press `Ctrl+B` on a clipboard item that looks like JSON, or type `json` in the launcher, to format, validate or minify it locally and convert escapes and Unicode sequences; errors show the reason, line and column
 - **File dialog jump**: in any program's Open / Save As dialog, `Ctrl+G` jumps to the folder currently open in Explorer, `Ctrl+Shift+G` picks from open and recent folders; can also jump automatically when a dialog opens. Besides Explorer, windows, tabs and dual panes of the Arke file manager are supported
 - **Batch rename**: type “重命名” in the launcher, use the attachment action on copied files, or open it from the super panel with files selected; stack rules such as replace text, add numbers, change case and extension, review the highlighted changes in the preview, then run — and undo if needed
 - **Power timer**: type `30分钟后关机`, `1.5小时后重启` or `23:30 睡眠` in the launcher (`gj` and `shutdown` work too); a warning one minute before lets you cancel or postpone, and the tray menu shows and cancels it as well

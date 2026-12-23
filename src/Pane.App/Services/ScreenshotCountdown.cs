@@ -29,7 +29,7 @@ internal sealed partial class ScreenshotService
     public string? ProblemOf(ScreenshotHotkey which) => which switch {
         ScreenshotHotkey.Capture => HotkeyProblem, ScreenshotHotkey.Pin => PinHotkeyProblem,
         ScreenshotHotkey.Delay => delayHotkeyProblem,
-        >= ScreenshotHotkey.PinsToggle and <= ScreenshotHotkey.Record => managementProblems[(int)which-(int)ScreenshotHotkey.PinsToggle],
+        >= ScreenshotHotkey.PinsToggle and <= ScreenshotHotkey.ExtractText => managementProblems[(int)which-(int)ScreenshotHotkey.PinsToggle],
         _ => null
     };
 

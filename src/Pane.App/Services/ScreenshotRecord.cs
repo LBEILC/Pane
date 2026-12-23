@@ -9,7 +9,7 @@ namespace Pane.Services;
 
 internal sealed partial class ScreenshotService
 {
-    const int RecordEscapeId=9;
+    const int RecordEscapeId=177;   // 5～9 是管理键（ScreenshotService.FirstManagementId 起），176 是长截图的 Esc
     static readonly Lazy<RecordSupport> formats=new(PaneRecordSupport);
     public RecordSupport RecordSupport => formats.Value.HasFlag(RecordSupport.Mp4)
         ? formats.Value | PaneRecordAudioSupport() : formats.Value;

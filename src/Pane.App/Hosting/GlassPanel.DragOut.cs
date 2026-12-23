@@ -55,7 +55,7 @@ public sealed partial class GlassPanel
         {
             dragFade.Stop();
             windows.SetDragThrough(false);
-            opacity = dropped || !Shown ? 0 : 1;
+            opacity = dropped && !IsPinned || !Shown ? 0 : 1;   // 钉住的剪贴板放下后留着，要恢复显示
             windows.SetOpacity(opacity);
             dragYielded = false;
         }

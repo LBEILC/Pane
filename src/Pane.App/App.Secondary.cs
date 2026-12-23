@@ -18,7 +18,7 @@ public sealed partial class App
     public IWebSuggestions? WebSuggestions {get;set;}
     /// <summary>终端命令历史（037）：设置页「清空」用。工程赋真实实现。</summary>
     public ITerminalHistory? TerminalHistory {get;set;}
-    enum SecondaryId { Files, Translate, Chat, Rename, Timer, Reminder, Words, Memo, Image, Ocr, AgentConfirm }   // Image：识别图片（162），AI 对话窗口的图片模式，和 AI 对话分开   // Reminder：定时关机的到点前提醒（058），不是二级窗口，借这张表逐帧推进和释放；AgentConfirm：Agent 确认面板（PANE-100），同上
+    enum SecondaryId { Files, Translate, Chat, Rename, Timer, Reminder, Words, Json, Memo, Image, Ocr, AgentConfirm }   // Image：识别图片（162），AI 对话窗口的图片模式，和 AI 对话分开   // Reminder：定时关机的到点前提醒（058），不是二级窗口，借这张表逐帧推进和释放；AgentConfirm：Agent 确认面板（PANE-100），同上
     readonly Dictionary<SecondaryId,GlassPanel> secondaries=[];
     readonly Dictionary<SecondaryId,(int X,int Y,double W,double H)> secondaryBounds=[];
     // 销毁窗口前要做的退订（关窗口、能力停用两条路径都调用）
@@ -39,6 +39,7 @@ public sealed partial class App
         launcher.OpenTimer+=ShowTimer;   /* 058：「定时关机…」 */
         launcher.SetAppHotkey+=SetAppHotkey;   /* 122：Ctrl+K「设置快捷键」 */
         launcher.OpenMemo+=id=>ShowMemo(id,create:false);   /* 123：搜到的备忘录 */
+        launcher.OpenJson+=(text,source)=>ShowJson(text,source);   /* issue 135：「json 内容」、像 JSON 的文字附件 */
         launcher.SaveMemo+=SaveToMemo;   /* 123：「bw 内容」 */
     }
 
@@ -99,6 +100,7 @@ public sealed partial class App
         super.OpenToolWithText += (id, text) =>
         {
             if (id == SuperActionIds.Words) ShowWords(text, null, false);
+            else if (id == SuperActionIds.Json) ShowJson(text, Strings.Words_FromSelection, atPointer: true);
             else if (id == SuperActionIds.Memo) SaveToMemo(text);
         };
         // 常用面板的小工具和「添加」（148）
@@ -108,7 +110,7 @@ public sealed partial class App
     void Present(SecondaryId id,string name,Func<Microsoft.UI.Xaml.Controls.UserControl> make,Action<IPanelView> open,(int X,int Y)? at=null)
     {
         if(closing)return;
-        var owner=id switch { SecondaryId.Files=>ModuleIds.Launcher, SecondaryId.Rename=>ModuleIds.Rename, SecondaryId.Timer=>ModuleIds.PowerTimer, SecondaryId.Words=>ModuleIds.Words, SecondaryId.Memo=>ModuleIds.Memo, SecondaryId.Ocr=>ModuleIds.Screenshot, SecondaryId.Translate=>ModuleIds.Translation, _=>ModuleIds.Ai };
+        var owner=id switch { SecondaryId.Files=>ModuleIds.Launcher, SecondaryId.Rename=>ModuleIds.Rename, SecondaryId.Timer=>ModuleIds.PowerTimer, SecondaryId.Words=>ModuleIds.Words, SecondaryId.Json=>ModuleIds.Json, SecondaryId.Memo=>ModuleIds.Memo, SecondaryId.Ocr=>ModuleIds.Screenshot, SecondaryId.Translate=>ModuleIds.Translation, _=>ModuleIds.Ai };
         if(!AllowModule(owner))return;
         if(!secondaries.TryGetValue(id,out var panel)){
             var view=make();var sv=(ISecondaryView)view;
@@ -170,6 +172,7 @@ public sealed partial class App
                 Words??=new Pane.DesignData.TextSegmenterSample();
                 ShowWords(q??"收货地址：上海市浦东新区张江路 123 号 4 栋 501 室，电话 138 0013 8000，邮编 201203。\n收件人：王小明（工作日 9:00-18:00 在）","微信",Environment.GetEnvironmentVariable("PANE_DESIGN_WORDS")=="clipboard"); // 不翻译：演示数据
                 break;
+            case "json":DesignJson(q);break;   /* issue 135：PANE_DESIGN_JSON 选样本（log、bad、esc、uni、empty），QUERY 给内容 */
             case "rename":
                 ShowRename(q=="empty"?[]:Pane.DesignData.RenameSample.Photos,0);
                 if(q!="empty"&&secondaries.TryGetValue(SecondaryId.Rename,out var rw))((RenameView)rw.View).UseRules(Pane.DesignData.RenameSample.SampleRules);

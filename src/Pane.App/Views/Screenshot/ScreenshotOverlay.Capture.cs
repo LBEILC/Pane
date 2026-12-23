@@ -151,7 +151,7 @@ public sealed partial class ScreenshotOverlay
 
     // ---------------- 底部提示、尺寸标牌 ----------------
 
-    /// <summary>截图模式、录屏模式、延时模式的底部提示不同：模式变了就重建。</summary>
+    /// <summary>截图模式、录屏模式、延时模式、取字模式的底部提示不同：模式变了就重建。</summary>
     void SyncHintMode()
     {
         if (hintMode == HintMode) return;
@@ -160,7 +160,7 @@ public sealed partial class ScreenshotOverlay
         BuildHint();
     }
 
-    int HintMode => Session.RecordMode ? 1 : Session.DelayMode ? 2 : 0;
+    int HintMode => Session.RecordMode ? 1 : Session.DelayMode ? 2 : Session.TextMode ? 3 : 0;
 
     /// <summary>录屏模式的底部提示：拖动 框选录制区域 · 单击 选中窗口或整个屏幕 · 双击 直接开始录制 · Esc 退出（延时模式见 BuildDelayHint）。返回 true 表示已经建好。</summary>
     bool BuildRecordHint(Action<string, string> mouse, Action<string, string> key)
@@ -169,6 +169,7 @@ public sealed partial class ScreenshotOverlay
         if (hintMode == 0) return false;
         lastHint = null;
         if (Session.DelayMode) { BuildDelayHint(mouse, key); return true; }
+        if (Session.TextMode) { BuildTextHint(mouse, key); return true; }
         mouse(Strings.Screenshot_Drag, Strings.Screenshot_HintRecordSelect);
         mouse(Strings.Screenshot_Click, Strings.Screenshot_HintRecordWindow);
         mouse(Strings.Screenshot_DoubleClick, Strings.Screenshot_HintRecordStart);

@@ -2,6 +2,7 @@
 // - 截图工具条、图片贴图菜单「提取文字」→ ExtractScreenshotText：只要截图能力在就能用，不看 AI 开关、不联网、不发图片；
 // - 「翻译」（App.ScreenshotPins.cs）和「提取文字」共用 RecognizeText：按设置优先离线增强模型，没就绪或失败时这一次用系统 OCR；
 // - 显式选择「AI 识图」才进图片对话；若 AI 已停用，宿主改开提取文字窗口。
+// - 提取文字热键（PANE-119，issue 133）→ RequestExtract：以取字模式打开截图层，框好松开就提取（Views/Screenshot/ScreenshotSession.Text.cs）。
 // 设计预览（只在演示模式）：PANE_DESIGN_OCR 设了就用假的模型服务和识别结果（DesignData/OcrSample.cs）；
 // PANE_DESIGN_OPEN=ocr 直接打开提取文字窗口（用一张画出来的假图，不截屏）。
 using Pane.Contracts;
@@ -26,6 +27,32 @@ public sealed partial class App
         return service.RecognizeAsync(new OcrRequest(image, engine), cancellationToken);
     }
 
+    DateTime extractIntent;
+
+    /// <summary>
+    /// 提取文字热键：延时截图倒计时中先取消倒计时；长截图、录制中不做事；截图层开着 = 提取选区的文字（没有选区时切到取字模式）；
+    /// 否则以取字模式打开截图层（3 秒内冻结完成的那一次）。
+    /// </summary>
+    internal void RequestExtract(ScreenshotSource source)
+    {
+        if (closing || Screenshot is not { } service || longShot != null || recording != null) return;
+        if (screenshotUi is { } ui) { ui.EnterTextMode(); return; }
+        if (delayArea != null) service.CancelDelayed();
+        extractIntent = DateTime.UtcNow;
+        service.Request(source);
+    }
+
+    /// <summary>服务的 <see cref="IScreenshotService.ExtractRequested"/>（ScreenshotModule 启停时订阅、退订）。</summary>
+    internal void OnExtractRequested(object? sender, EventArgs args) => RequestExtract(ScreenshotSource.Hotkey);
+
+    /// <summary>截图层刚建好时问一次：是不是提取文字热键打开的。</summary>
+    internal bool TakeExtractIntent()
+    {
+        bool on = DateTime.UtcNow - extractIntent < TimeSpan.FromSeconds(3);
+        extractIntent = default;
+        return on;
+    }
+
     /// <summary>提取文字：打开（或复用）提取文字窗口，先显示「正在识别文字…」再填结果。</summary>
     internal void ExtractScreenshotText(ScreenshotImage image)
     {
@@ -39,7 +66,14 @@ public sealed partial class App
     {
         try
         {
-            var result = await RecognizeText(image, CancellationToken.None);
+            var recognizing = RecognizeText(image, CancellationToken.None);
+            // 离线模型识别整屏要一两秒，提示框一条只显示 1.2 秒：等得久时每秒续一次，识别得快就不出
+            for (int wait = 300; await Task.WhenAny(recognizing, Task.Delay(wait)) != recognizing; wait = 1000)
+            {
+                if (closing) return;
+                ScreenshotNotice(Strings.Ocr_Recognizing);
+            }
+            var result = await recognizing;
             if (closing) return;
             if (result.Outcome == OcrOutcome.NoText) ScreenshotNotice(Strings.Screenshot_NoText);
             else if (result.Outcome != OcrOutcome.Text) ExtractScreenshotText(image);

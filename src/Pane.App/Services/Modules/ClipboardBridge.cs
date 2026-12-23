@@ -19,6 +19,9 @@ internal sealed class ClipboardBridge : IClipboardHistory
     public IReadOnlyList<ClipEntry> Snapshot() => target?.Snapshot() ?? [];
     public Task CopyAsync(string id, CancellationToken token) =>
         target?.CopyAsync(id, token) ?? throw new InvalidOperationException(string.Format(Strings.Module_NotEnabled, Strings.Common_Clipboard));
+    public Task<ClipDragContent> DragContentAsync(string id, CancellationToken token) =>
+        target?.DragContentAsync(id, token) ?? throw new InvalidOperationException(string.Format(Strings.Module_NotEnabled, Strings.Common_Clipboard));
+    public void MarkDropped(string id) => target?.MarkDropped(id);
     public Task PasteAsync(string id, bool plainText, nint window, CancellationToken token) =>
         target?.PasteAsync(id, plainText, window, token) ?? Task.CompletedTask;
     public void SetPinned(string id, bool pinned) => target?.SetPinned(id, pinned);

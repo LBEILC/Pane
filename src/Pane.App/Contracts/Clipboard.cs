@@ -176,6 +176,12 @@ public enum ClipPasteAs
     Rgb,
 }
 
+/// <summary>
+/// 拖出一条时交给目标的内容（PANE-115，issue 143）。文字类给 Text，带格式的再给保存下来的 CF_HTML / RTF 原始字节；
+/// 图片、文件给 Paths（本机完整路径），按文件交出去（网页上传区域、聊天窗口、资源管理器都收文件）。
+/// </summary>
+public sealed record ClipDragContent(string? Text, byte[]? Html, byte[]? Rtf, IReadOnlyList<string> Paths);
+
 public interface IClipboardHistory
 {
     /// <summary>当前全部条目。排序：已固定在前，其余按复制时间从新到旧。</summary>
@@ -216,6 +222,18 @@ public interface IClipboardHistory
     /// - 界面先收起面板再调用（钉住时不收起）。失败抛带类型的异常（剪贴板被别的程序占用时 TimeoutException 等）；服务还没实现时抛 NotSupportedException，界面提示「当前版本暂不支持该动作」。
     /// </summary>
     Task CopyAsync(string id, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    // ---------------- 2026-12-23（PANE-115，issue 143）：拖出。规则见 docs/design.md「从剪贴板拖出」 ----------------
+
+    /// <summary>
+    /// 取出拖给别的程序的内容，不碰系统剪贴板、不改顺序。口径同 <see cref="CopyAsync"/>，两处不同：
+    /// 图片复制成临时目录里的图片文件（名字同「粘贴为 PNG 文件」）；复制的文件有一部分已不存在时只给还在的，一个都不在时抛 FileNotFoundException。
+    /// 别的设备来的图片原图不在本机时先下载，下不了时抛带原因的异常。可以在界面线程调用，读盘在后台。
+    /// </summary>
+    Task<ClipDragContent> DragContentAsync(string id, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    /// <summary>拖出后已被目标接收：按「粘贴后移到最前」处理顺序，同粘贴。</summary>
+    void MarkDropped(string id) { }
 
     /// <summary>
     /// 编辑文字类条目（Text / Code / Link / Color）：换成新文字，按内容重新判断类型，去掉保存的格式（Rich 变 false）；
