@@ -316,7 +316,12 @@ sealed partial class ScreenshotSession
                 if (Selection == null && !from.SelectSnap()) return true;
                 Copy();
                 return true;
+            // 还没点选、只是吸附高亮时：Ctrl+C / Shift+C 直接按高亮的窗口复制图片 / 文字
+            case VirtualKey.C when (ctrl || shift) && Selection == null:
+                if (from.SelectSnap()) { if (ctrl) Copy(); else CopyText(); }
+                return true;
             case VirtualKey.C when ctrl && Selection != null: Copy(); return true;
+            case VirtualKey.C when shift && !ctrl && Selection != null: CopyText(); return true;
             case VirtualKey.S when ctrl && Selection != null: Save(); return true;
             case VirtualKey.F3 when Selection != null: Pin(); return true;
             case VirtualKey.Z when ctrl && Selection == null: RestoreLast(); return true;
@@ -390,6 +395,9 @@ sealed partial class ScreenshotSession
 
     /// <summary>提取文字（PANE-46，issue 117）：本机识别选区里的文字，打开提取文字窗口；不看 AI 开关，不发图片。</summary>
     public void ExtractText() => Finish((image, _) => { App.ExtractScreenshotText(image); return Task.CompletedTask; });
+
+    /// <summary>Shift+C：本机识别选区里的文字并直接复制，不开提取文字窗口。</summary>
+    public void CopyText() => Finish((image, _) => App.CopyScreenshotText(image));
 
     /// <summary>
     /// 翻译（issue 104）：本机识别文字后打开翻译窗口，不发图片。PANE-47 起原位译文可用时，选区原位贴出来、直接在贴图上显示译文（同「贴图」的位置）。
