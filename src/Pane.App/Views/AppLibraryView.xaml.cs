@@ -25,7 +25,7 @@ namespace Pane.Views;
 /// <summary>应用库要宿主做的事：打开一项（同启动器 Enter，宿主收起面板）、附加操作（启动器同一个服务）、设置快捷键（同启动器 Ctrl+K）、执行底栏的快捷入口（<see cref="AppLibraryQuick"/>，电源的二次确认已在界面上做完）。</summary>
 internal sealed record AppLibraryHost(Func<LauncherItem, Task> Open, ILauncherItemActions? Actions, Action<LauncherItem>? SetHotkey, Func<AppLibraryQuick, Task> Quick);
 
-public sealed partial class AppLibraryView : UserControl, IPanelView
+public sealed partial class AppLibraryView : UserControl, IPanelView, IPanelFirstContent
 {
     const double CellMin = 96, CellHeight = 108, CardCell = 96;
     /// <summary>悬停时图标放大（克制：只比原来大 5%，弹簧过渡 --dur-normal）。</summary>
@@ -170,12 +170,16 @@ public sealed partial class AppLibraryView : UserControl, IPanelView
         MakeQuick();
         library?.Refresh();
         selected = 0;
-        Update(flip: false);
+        holdIcons = true;
+        try { Update(flip: false); }
+        finally { holdIcons = false; }
+        LoadFirstIcons();
         Scroller.ChangeView(null, 0, null, true);
     }
 
     public void OnShown()
     {
+        LoadRestIcons();
         Input.Focus(FocusState.Programmatic);
         WatchForeground(true);
         Foot();   // 第一次显示时底栏刚量出真实宽度，按键提示重排一次
@@ -216,6 +220,8 @@ public sealed partial class AppLibraryView : UserControl, IPanelView
         tiles = [];
         cardTiles = [];
         pictures.Clear();
+        heldIcons.Clear();
+        restIcons.Clear();
         pinyin = null;
         folderKeys.Clear();
         highlight.Hide();
@@ -655,14 +661,52 @@ public sealed partial class AppLibraryView : UserControl, IPanelView
 
     // 同一个图标只解码一次，按 2 倍显示尺寸（52 DIP）解码；收起面板就清掉
     static readonly Dictionary<string, BitmapImage> pictures = new(StringComparer.OrdinalIgnoreCase);
-    static ImageSource? Picture(string? path)
+    ImageSource? Picture(string? path)
     {
         if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
         if (pictures.TryGetValue(path, out var cached)) return cached;
         var image = new BitmapImage { DecodePixelWidth = 104, DecodePixelType = DecodePixelType.Logical };
         image.ImageOpened += (_, _) => imageRevision++;
-        image.UriSource = new Uri(path);
+        if (holdIcons) heldIcons.Add((image, path));
+        else image.UriSource = new Uri(path);
         return pictures[path] = image;
+    }
+
+    // 打开时先只解码首屏的图标，宿主等它们到齐再现身（IPanelFirstContent）；其余的等淡入播完再加载，不和动画抢界面线程（issue 152：几百个应用一起解码，图标比文字晚出来）。
+    // 格子照常全部建好，不影响滚动和字母跳转（PANE-74 否决过只建视口内的格子）
+    bool holdIcons;
+    readonly List<(BitmapImage Image, string Path)> heldIcons = [];
+    readonly List<(BitmapImage Image, string Path)> restIcons = [];
+    public Task FirstContent { get; private set; } = Task.CompletedTask;
+
+    void LoadFirstIcons()
+    {
+        var first = tiles.Where(t => t.Placed && t.At.Y < PreferredSize.Height)
+            .SelectMany(t => t.Folder is { } f ? FolderVisibleItems(f).Take(4).Select(id => apps[id].Item.Icon.ImagePath) : [t.App?.Item.Icon.ImagePath])
+            .OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var now = heldIcons.Where(i => first.Contains(i.Path)).ToList();
+        restIcons.AddRange(heldIcons.Where(i => !first.Contains(i.Path)));
+        heldIcons.Clear();
+        var ready = new TaskCompletionSource();
+        FirstContent = ready.Task;
+        int left = now.Count + 1;
+        void Done()
+        {
+            if (--left == 0) ready.TrySetResult();
+        }
+        foreach (var (image, path) in now)
+        {
+            image.ImageOpened += (_, _) => Done();
+            image.ImageFailed += (_, _) => Done();
+            image.UriSource = new Uri(path);
+        }
+        Done();
+    }
+
+    void LoadRestIcons()
+    {
+        foreach (var (image, path) in restIcons) image.UriSource = new Uri(path);
+        restIcons.Clear();
     }
 
     // ---------------- 选中、键盘 ----------------

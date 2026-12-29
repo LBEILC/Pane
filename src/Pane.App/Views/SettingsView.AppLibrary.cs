@@ -16,11 +16,13 @@ public sealed partial class SettingsView
     void RenderAppLibrary()
     {
         var a = app.Store.Current.AppLibrary;
-        Group(Strings.Settings_Launcher_Activation,
+        // 「用 Pane 替换开始菜单」同启动器分区、快捷键页那一组（issue 152：只在启动器分区里，用应用库的人找不到）
+        Group(Strings.Settings_Launcher_Activation, [
             AppLibraryHotkeyRow(Strings.Settings_Hotkey),
+            .. ModuleGate.On(ModuleIds.Launcher) ? StartKeyRows() : [],
             Row(Strings.Settings_AppLibrary_Arrange, Strings.Settings_AppLibrary_ArrangeDescription,
                 Seg([("alpha", Strings.AppLibrary_ByLetter), ("custom", Strings.AppLibrary_Custom)], a.Arrange == AppLibraryArrange.Custom ? "custom" : "alpha",
-                    v => SaveAppLibrary(x => x with { Arrange = v == "custom" ? AppLibraryArrange.Custom : AppLibraryArrange.Alphabet }))));
+                    v => SaveAppLibrary(x => x with { Arrange = v == "custom" ? AppLibraryArrange.Custom : AppLibraryArrange.Alphabet })))]);
 
         // 重置布局：点两次确认（同数据分区的「清理」），3 秒不点第二次就复原
         var reset = Button(libraryResetArmed ? Strings.Settings_AppLibrary_ResetConfirm : Strings.Settings_AppLibrary_ResetLayout, libraryResetArmed ? null : "refresh", () =>

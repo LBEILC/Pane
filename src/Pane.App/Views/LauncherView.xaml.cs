@@ -242,7 +242,12 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         else _ = Refresh(text);
         if (query is not null) Input.SelectionStart = text.Length;   // 交过来的搜索词光标放末尾，接着打
         else if (text.Length > 0) Input.SelectAll();
+        autoSelected = query is null && text.Length > 0;
     }
+
+    // 输入框里的全选是重开时自动加的，不是用户选的（issue 145）：卡片里 Ctrl+C 照样复制结果。用户改了选区或按 Ctrl+A 就算自己选的
+    bool autoSelected;
+    void OnInputSelectionChanged(object sender, RoutedEventArgs e) { if (Input.SelectionLength != Input.Text.Length) autoSelected = false; }
 
     public void OnShown()
     {
@@ -1229,6 +1234,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     void OnInputKeyDown(object sender, KeyRoutedEventArgs e)
     {
         var ctrl = Down(VirtualKey.Control);
+        if (ctrl && e.Key == VirtualKey.A) autoSelected = false;
 
         if (aliasItem is not null)
         {
@@ -1248,7 +1254,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
             switch (e.Key)
             {
                 case VirtualKey.Enter: _ = PasteResult(); break;
-                case VirtualKey.C when ctrl && Card.Result.Length > 0 && Input.SelectionLength == 0:
+                case VirtualKey.C when ctrl && Card.Result.Length > 0 && (Input.SelectionLength == 0 || autoSelected):
                     _ = output.CopyAsync(Card.Result, CancellationToken.None); break;
                 case VirtualKey.R when ctrl: Card.Retry(); break;
                 case VirtualKey.Tab: ContinueCard(); break;
@@ -1309,8 +1315,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         switch (e.Key)
         {
             case VirtualKey.K when ctrl: _ = OpenMenu(selected); break;
-            // 复制文件（PANE-31）：输入框里选中了文字时照常复制文字
-            case VirtualKey.C when ctrl && !Down(VirtualKey.Shift) && Input.SelectionLength == 0 && selected >= 0 && selected < rows.Count && IsFileRow(rows[selected]):
+            // 复制文件（PANE-31）：输入框里选中了文字时照常复制文字；重新呼出时自动全选的不算（同卡片，issue 145）
+            case VirtualKey.C when ctrl && !Down(VirtualKey.Shift) && (Input.SelectionLength == 0 || autoSelected) && selected >= 0 && selected < rows.Count && IsFileRow(rows[selected]):
                 _ = CopyFile(rows[selected]); break;
             case VirtualKey.Down: navigating = true; MoveLine(1); break;
             case VirtualKey.Up: navigating = true; MoveLine(-1); break;

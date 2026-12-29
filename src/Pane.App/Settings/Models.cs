@@ -376,6 +376,13 @@ public sealed record LauncherSettings(Hotkey Hotkey, LauncherPosition? Position=
         new("哔哩哔哩", "b", "https://search.bilibili.com/all?keyword={query}")]; // 不翻译：用户数据
     string defaultEngine="bing";
     public string DefaultEngine { get=>defaultEngine; init=>defaultEngine=value??"bing"; }
+    // 编辑搜索站点（issue 147）：换掉这一个、位置不动；关键字改了时，默认站点和动作行里引用它的地方跟着改
+    internal LauncherSettings ReplaceEngine(string keyword, SearchEngine next) => this with
+    {
+        SearchEngines = [.. SearchEngines.Select(e => e.Keyword == keyword ? next : e)],
+        DefaultEngine = string.Equals(DefaultEngine, keyword, StringComparison.OrdinalIgnoreCase) ? next.Keyword : DefaultEngine,
+        ActionRow = [.. ActionRow.Select(id => string.Equals(id, "web:" + keyword, StringComparison.OrdinalIgnoreCase) ? "web:" + next.Keyword : id)],
+    };
     string[] pinnedApps=[];
     public string[] PinnedApps { get=>pinnedApps; init=>pinnedApps=value??[]; }
     // 设计加（2026-11-13，issue 50）：打字时左右键移动输入框里的光标，按 ↑ ↓ 进入结果后才切换格子；默认关（左右键直接切换格子，原来的习惯）

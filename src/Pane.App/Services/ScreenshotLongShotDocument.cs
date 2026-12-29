@@ -11,6 +11,8 @@ internal sealed record LongShotStep(ScreenshotImage Frame, bool Settled, bool Sa
 
 internal sealed class ScreenshotLongShotDocument : IDisposable
 {
+    // 慢滚途中每次至少写入这么多像素，不必每帧都写。停稳后的末帧不受此限。
+    const int MinimumStrip = 16;
     readonly record struct Strip(int Address, int Offset, int Size, int Width);
     readonly record struct Region(int X, int Y, int W, int H);
     readonly ScreenshotLongShotStore store = new();
@@ -20,6 +22,8 @@ internal sealed class ScreenshotLongShotDocument : IDisposable
     LongShotMatch? locked;
     // 还没写入的候选帧，由远到近。留两帧，画到一半的一帧不会顶掉前面完好的那帧。
     readonly List<LongShotCandidate> ahead = [];
+    // 上次写入后已暂存过几帧。
+    int waited;
     int extension, seedAddress;
     uint[]? leftSidebar, rightSidebar;
 
@@ -60,13 +64,16 @@ internal sealed class ScreenshotLongShotDocument : IDisposable
         if (Progress.Status == LongShotStatus.Limit || frame.Pixels.AsSpan().SequenceEqual(last.Pixels))
             return new(frame, settled, true, false, null);
         // 候选已离开锚点三分之一屏时先接候选，重叠更多，也省去和锚点的一次比对。
-        int far = settled ? 0 : ahead.FindIndex(c => Math.Abs(c.Match.Shift) < Length(c.Match) / 3) is >= 0 and var n ? n : ahead.Count;
+        // 慢滚时等够几帧且离开一小段也先接，边滚边长。快滚在这之前就到三分之一屏，写入次数不变。
+        int far = settled ? 0 : ahead.FindIndex(c => Math.Abs(c.Match.Shift) < Enough(c.Match)) is >= 0 and var n ? n : ahead.Count;
         if (Follow(frame, settled, 0, far) is { } near) return near;
         var direct = ScreenshotLongShotMatch.Find(last, frame, locked, out bool quiet);
         if (direct is not { } d || !Fits(d, locked))
             if (Follow(frame, settled, far, ahead.Count) is { } next) return next;
         return new(frame, settled, false, quiet, direct);
     }
+
+    int Enough(LongShotMatch m) => waited < 3 ? Length(m) / 3 : Math.Min(MinimumStrip, Length(m) / 3);
 
     LongShotStep? Follow(ScreenshotImage frame, bool settled, int from, int to)
     {
@@ -79,12 +86,15 @@ internal sealed class ScreenshotLongShotDocument : IDisposable
     // 同一位置只留最新的一帧，超出两帧时丢掉离锚点最近的。
     void Hold(LongShotCandidate candidate)
     {
+        waited++;
         int distance = Math.Abs(candidate.Match.Shift);
         ahead.RemoveAll(c => c.Match.Shift == candidate.Match.Shift && c.Match.Horizontal == candidate.Match.Horizontal);
         int at = ahead.FindIndex(c => Math.Abs(c.Match.Shift) < distance);
         ahead.Insert(at < 0 ? ahead.Count : at, candidate);
         if (ahead.Count > 2) ahead.RemoveAt(2);
     }
+
+    void Release() { ahead.Clear(); waited = 0; }
 
     int Length(LongShotMatch m) => m.Horizontal ? last.Width : last.Height;
 
@@ -103,7 +113,7 @@ internal sealed class ScreenshotLongShotDocument : IDisposable
         if (step.Via is { } via)
         {
             added = Append(via.Frame, via.Match);
-            ahead.Clear();
+            Release();
             if (step.Settled) added += Append(step.Frame, step.Next);
             else Hold(new(step.Frame, step.Next));
         }
@@ -126,7 +136,7 @@ internal sealed class ScreenshotLongShotDocument : IDisposable
         else if (locked is { } prior && Math.Sign(match.Shift) != Math.Sign(prior.Shift)) { Status(normal); return 0; }
         else if (Math.Abs(match.Shift) < 2) return NoChange();
         else if (!Fits(match, locked)) { Status(LongShotStatus.TooFast); return 0; }
-        else { added = Append(step.Frame, match); ahead.Clear(); }
+        else { added = Append(step.Frame, match); Release(); }
         if (added == 0) { Status(LongShotStatus.Limit); return 0; }
         Refresh(added, Axis + extension == Maximum(Breadth) ? LongShotStatus.Limit : normal);
         if (Progress.Status == LongShotStatus.Limit) ahead.Clear();

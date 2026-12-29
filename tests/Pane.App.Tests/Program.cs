@@ -45,11 +45,13 @@ static class Program
   checks+=DoubleTapBindingsTests.Run();
   checks+=BuiltInNamesTests.Run();
   checks+=Screenshot111Tests.Run();
+  checks+=LongShot153Tests.Run();
   checks+=Launcher115Tests.Run();
   checks+=await Crash077Tests.Run();
   var settings=new PaneSettings(1,new(false,true,ThemeMode.Dark,"#FF5874C9",20,1,new(.2,.2,1,1,1,0),new(.2,.2,1,1,1,0)),new(hotkey),new(new(KeyModifiers.Ctrl,86)));
   checks+=RestrictedHotkeyTests.Run(settings, !args.Contains("--no-global-hotkeys"));
   checks+=ClipboardWidth124Tests.Run(settings);
+  checks+=SearchEngine147Tests.Run(settings);
   {
    var oldScreenshot=JsonSerializer.Deserialize("{}",SettingsJson.Default.ScreenshotSettings)!;
    Check(!settings.Screenshot.LongShotTrim&&!oldScreenshot.LongShotTrim,"长截图新设置与旧文件缺少裁剪字段时默认保留完整选区");

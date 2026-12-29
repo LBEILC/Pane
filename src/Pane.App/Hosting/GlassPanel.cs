@@ -164,12 +164,14 @@ public sealed partial class GlassPanel : IDisposable
         // 托盘菜单要按最终尺寸算位置，弹出前直接定尺寸，不走改尺寸的弹簧
         if(Placement is PanelPlacement.Tray or PanelPlacement.Exact&&!Shown){var s=view.PreferredSize;Width=targetWidth=Math.Max(minWidth,s.Width);Height=targetHeight=Math.Max(minHeight,s.Height);resizing=false;}
         var point=PlaceForShow(px,py,near);int x=point.X,y=point.Y;
+        // 首屏图标还没解码好（应用库，issue 152）：同样先隐身等一小会儿
+        var content=!Shown&&!animating&&view is IPanelFirstContent{FirstContent:{IsCompleted:false} loading}?loading:null;
         if(!Shown&&!animating){scale=(float)GlassParameters.Token("PaneEnterScale");opacity=0;}
         // 设计改（2026-10-31，issue 3）：设置窗口和二级窗口每次打开都是新建的，页面重，从打开到第一次画上屏幕要一两百毫秒（慢机器更久）；
         // 原来淡入从打开那一刻就开始计时，窗口露面时已经淡完，看着就是「从全透明直接跳到半透明」。
         // 新建的窗口第一次显示时先隐身，等内容和玻璃都画好一帧再现身、开始淡入；常驻面板（启动器等）不多等
         Layout(x-(int)(48*dpi),y-(int)(48*dpi));Shown=true;
-        if(!shownOnce&&!revealing){shownOnce=true;windows.Cloak(true);revealing=true;Reveal(++revealVersion);}else if(!revealing)Animate();
+        if((!shownOnce||content!=null)&&!revealing){bool first=!shownOnce;shownOnce=true;windows.Cloak(true);revealing=true;Reveal(++revealVersion,first,content);}else if(!revealing)Animate();
         windows.Show(!settingsWindow||demo);
         retryShowActivation=false;
         if(!demo&&activate&&interactive)
@@ -304,15 +306,21 @@ public sealed partial class GlassPanel : IDisposable
     }
     // 隐身显示（DWMWA_CLOAK）：窗口照常显示、照常合成，只是不画到屏幕上
     bool revealing,shownOnce;int revealVersion;
-    async void Reveal(int version)
+    internal const int FirstContentWaitMs=200;
+    async void Reveal(int version,bool first,System.Threading.Tasks.Task? content)
     {
         try
         {
+            var limit=System.Threading.Tasks.Task.Delay(FirstContentWaitMs);
             // 内容（XAML）画出一帧、玻璃（系统合成器）提交一帧；最多等 400 毫秒，超时照常出现
             var xaml=new System.Threading.Tasks.TaskCompletionSource();
             void Rendered(object? sender,object e){if(!Closing&&root.IsLoaded)xaml.TrySetResult();}
             CompositionTarget.Rendering+=Rendered;
-            try{await System.Threading.Tasks.Task.WhenAny(System.Threading.Tasks.Task.WhenAll(compositor.RequestCommitAsync().AsTask(),xaml.Task),System.Threading.Tasks.Task.Delay(400));}
+            try
+            {
+                if(first)await System.Threading.Tasks.Task.WhenAny(System.Threading.Tasks.Task.WhenAll(compositor.RequestCommitAsync().AsTask(),xaml.Task),System.Threading.Tasks.Task.Delay(400));
+                if(content!=null)await System.Threading.Tasks.Task.WhenAny(content,limit);
+            }
             finally{CompositionTarget.Rendering-=Rendered;}
             if(Closing||version!=revealVersion||!revealing)return;
             await compositor.RequestCommitAsync();

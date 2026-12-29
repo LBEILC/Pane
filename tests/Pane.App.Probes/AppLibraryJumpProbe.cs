@@ -111,7 +111,7 @@ public sealed partial class AppLibraryView
         try
         {
             await Task.Delay(500);
-            if (tiles.Count != 224 || letterAt.Count != 26 || Scroller.VerticalOffset > 1 || Scroller.ViewportHeight != 586)
+            if (tiles.Count != 224 || letterAt.Count != 26 || Scroller.VerticalOffset > 1 || Scroller.ViewportHeight != 576)
                 throw new InvalidOperationException("合成布局或视口不符");
             top = Board.TransformToVisual(Contents).TransformPoint(default).Y;
             var samples = sequence.Select(i => new JumpSample(i, Math.Clamp(top + letterAt[i].At.Y - 4, 0, Scroller.ScrollableHeight))).ToArray();

@@ -10,3 +10,7 @@ New-Item -ItemType Directory -Force $out | Out-Null
 if($LASTEXITCODE -ne 0){throw 'StartKey tests build failed'}
 & (Join-Path $out 'StartKeyTests.exe')
 if($LASTEXITCODE -ne 0){throw "StartKey tests failed: $LASTEXITCODE"}
+& cl.exe @('/nologo','/utf-8','/std:c++17','/EHsc','/MT','/W4','/WX',"$PSScriptRoot/RecordKeysTests.cpp","/Fo$out/","/Fe$out/RecordKeysTests.exe",'/link','user32.lib')
+if($LASTEXITCODE -ne 0){throw 'RecordKeys tests build failed'}
+& (Join-Path $out 'RecordKeysTests.exe')
+if($LASTEXITCODE -ne 0){throw "RecordKeys tests failed: $LASTEXITCODE"}

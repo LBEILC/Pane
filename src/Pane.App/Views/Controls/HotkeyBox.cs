@@ -2,7 +2,10 @@ using Pane.Localization;
 // 热键录入（原型 .hotkey）：显示成一串键帽；点一下进入录入（焦点光环），按下组合键即保存，Esc 取消；
 // 全局功能键在松开后提交。面板键和发送按键按各自用途校验。
 // 悬停时底色加深一层（issue 102：框看不出能点，用户以为自动配的键改不了），同原型 pane-hotkey:hover。
+// Win 组合键（issue 148）：Win+D 这类系统已占用的到不了窗口，录入期间由原生层临时截下（Pane.Native/RecordKeys.h）。
 // AllowDoubleTap（054）：干净地连按两下同一个修饰键就录成双击（左右区分），显示成「左 Ctrl」键帽后跟「×2」。
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -104,11 +107,48 @@ public sealed partial class HotkeyBox : UserControl
             try { await WaitForSuspension(); if (session == token) armed = true; }
             catch (IOException) { if (session == token) Stop(); }
         }
+        if (session == token && recording) TakeWinKeys();
     }
+
+    // 正在录入、接着 Win 组合键的那一个（同一时刻只有一个框在录）
+    static HotkeyBox? winKeys;
+
+    unsafe void TakeWinKeys()
+    {
+        winKeys = this;
+        if (PaneRecordKeysBegin(&OnWinChord) != 0) winKeys = null;   // 挂不上时照旧录系统没占用的
+    }
+
+    void ReleaseWinKeys()
+    {
+        if (winKeys != this) return;
+        winKeys = null;
+        PaneRecordKeysEnd();
+    }
+
+    // 钩子回调里不做事，排到界面线程的下一轮，免得超过系统的钩子时限
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    static void OnWinChord(uint modifiers, uint key)
+    {
+        if (winKeys is not { } box) return;
+        int token = box.session;
+        box.DispatcherQueue.TryEnqueue(() => {
+            if (box.session != token || !box.recording || !box.armed) return;
+            if (box.captured != null) { box.pending = null; box.Message(Strings.Settings_Hotkey_Invalid); return; }
+            box.ClearCandidate();
+            box.tapStage = 0;
+            box.Accept(new Hotkey((KeyModifiers)modifiers, (ushort)key));
+        });
+    }
+
+    [DllImport("Pane.Native.dll", CallingConvention = CallingConvention.Cdecl)]
+    static extern unsafe int PaneRecordKeysBegin(delegate* unmanaged[Stdcall]<uint, uint, void> chord);
+    [DllImport("Pane.Native.dll", CallingConvention = CallingConvention.Cdecl)] static extern void PaneRecordKeysEnd();
 
     void Stop()
     {
         ++session;
+        ReleaseWinKeys();
         ClearCandidate();
         recording = false;
         box.BorderBrush = stroke; box.BorderThickness = new Thickness(1);
@@ -133,10 +173,14 @@ public sealed partial class HotkeyBox : UserControl
         if (Down(VirtualKey.Menu)) mods |= KeyModifiers.Alt;
         if (Down(VirtualKey.Shift)) mods |= KeyModifiers.Shift;
         if (Down(VirtualKey.LeftWindows) || Down(VirtualKey.RightWindows)) mods |= KeyModifiers.Win;
-        var candidate = new Hotkey(mods, (ushort)e.Key);
+        Accept(new Hotkey(mods, (ushort)e.Key));
+    }
+
+    void Accept(Hotkey candidate)
+    {
         if (HotkeyPolicy.IsMouse(candidate) || !HotkeyPolicy.Allows(candidate, Use)) {
             Message(Use == HotkeyUse.GlobalRestricted
-                ? candidate.VirtualKey == 0x7B && mods == 0 ? Strings.Settings_Hotkey_ReservedF12 : Strings.Settings_Hotkey_Invalid
+                ? candidate.VirtualKey == 0x7B && candidate.Modifiers == KeyModifiers.None ? Strings.Settings_Hotkey_ReservedF12 : Strings.Settings_Hotkey_Invalid
                 : Strings.Common_ModifierRequired);
             return;
         }

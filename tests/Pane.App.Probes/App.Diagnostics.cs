@@ -149,6 +149,9 @@ public sealed partial class App
         if(Take("peek-probe",out _)){_ = TaskbarPeekProbe();return true;}
         if(Take("app-library-blur-probe",out var receiver)){_ = AppLibraryBlurProbe(receiver);return true;}
         if(Take("recent-drag-probe",out _)){_ = RecentDragProbe();return true;}
+        if(Take("launcher-copy-probe",out _)){_ = LauncherCopyProbe();return true;}
+        if(Take("app-library-icons-probe",out var iconFolder)){_ = AppLibraryIconsProbe(iconFolder);return true;}
+        if(Take("hotkey-record-probe",out var recordFolder)){_ = HotkeyRecordProbe(recordFolder);return true;}
         if(Take("panelkeys-probe",out _)){_ = PanelKeysProbe();return true;}
         if(Take("panelkeys-end",out _)){PanelKeys?.End();File.WriteAllText(output+".panelkeys-end-result",$"panelkeys={(Pane.Services.PanelKeyRouter.HookInstalled?1:0)}");return true;}
         if(Take("panelkeys-begin",out _)){bool ok=PanelKeys?.Begin(panels["clipboard"].Input,true)==true;File.WriteAllText(output+".panelkeys-begin-result",$"begin={ok};panelkeys={(Pane.Services.PanelKeyRouter.HookInstalled?1:0)}");return true;}

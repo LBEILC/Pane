@@ -8,6 +8,30 @@ internal readonly record struct LongShotMatch(bool Horizontal, int Shift, int St
 
 internal static class ScreenshotLongShotMatch
 {
+    // 最好的解至少领先次好的解这么多才采用。
+    const double Lead = 0.025;
+
+    struct Ranking
+    {
+        internal LongShotMatch? Match;
+        internal double Best, RunnerUp;
+
+        internal void Add(LongShotMatch match, double score)
+        {
+            if (score <= Best) { RunnerUp = Math.Max(RunnerUp, score); return; }
+            RunnerUp = Best;
+            Best = score;
+            Match = match;
+        }
+
+        internal readonly Ranking Merge(Ranking other)
+        {
+            var (first, second) = Best >= other.Best ? (this, other) : (other, this);
+            first.RunnerUp = Math.Max(first.RunnerUp, second.Best);
+            return first;
+        }
+    }
+
     internal static LongShotMatch? Find(ScreenshotImage previous, ScreenshotImage current,
         LongShotMatch? locked, out bool quiet)
     {
@@ -29,8 +53,8 @@ internal static class ScreenshotLongShotMatch
         }
         quiet = rows.Sum() * (long)sx <= (long)w * h / 50 && cols.Sum() * (long)sy <= (long)w * h / 50;
         if (rows.Max() == 0 || cols.Max() == 0) return null;
-        LongShotMatch? result = null;
-        double best = 0, runnerUp = 0;
+        // 重叠不到活动区三分之一的解单独计分，窄条里碰巧重复的标题不与大面积重叠的解直接比高低。
+        Ranking wide = default, narrow = default;
         for (int axis = 0; axis < 2; axis++)
         {
             bool horizontal = axis == 1;
@@ -55,14 +79,17 @@ internal static class ScreenshotLongShotMatch
                 double score = Agreement(a, b, low, high, d, mainStride, crossStride, verification, 64);
                 // 极短的重叠只用于提示过快，优先级始终低于可拼接的证据。
                 if (shortOverlap) score *= 0.7;
-                if (score <= best) { runnerUp = Math.Max(runnerUp, score); continue; }
-                runnerUp = best;
-                best = score;
-                result = new(horizontal, d, start, end, left, right);
+                var found = new LongShotMatch(horizontal, d, start, end, left, right);
+                if ((high - low) * 3 < end - start) narrow.Add(found, score);
+                else wide.Add(found, score);
             }
         }
+        // 两类得分接近时，大面积重叠的解逐像素都吻合才采用。模板相同的卡片只差几个字，真正的大跳仍会在这里被认出来。
+        var ranking = wide.Merge(narrow);
+        if (ranking.Best - ranking.RunnerUp < Lead && wide.Best >= narrow.Best && wide.Best - wide.RunnerUp >= Lead &&
+            Exact(a, b, w, wide.Match!.Value)) ranking = wide;
         // 正文可能有相似的重复图标。保留票数比例明显领先的位移，周期纹理的并列解不写入。
-        if (result is not { } match || best - runnerUp < 0.025) return null;
+        if (ranking.Match is not { } match || ranking.Best - ranking.RunnerUp < Lead) return null;
         int along = match.Horizontal ? 1 : w, across = match.Horizontal ? w : 1;
         int length = match.Horizontal ? w : h, breadth = match.Horizontal ? h : w;
         int lo = Math.Max(match.Start, match.Start - match.Shift);
@@ -121,6 +148,29 @@ internal static class ScreenshotLongShotMatch
                 bottom = FooterSeam(a, b, w, h, first, last + 1, top, bottom, match.Shift);
         }
         return match with { Start = top, End = bottom, AcrossStart = first, AcrossEnd = last + 1 };
+    }
+
+    // 重叠区内每个活动过的像素都随位移平移。选区最外侧的滚动条按自己的比例移动，不计入。
+    static bool Exact(ReadOnlySpan<uint> a, ReadOnlySpan<uint> b, int width, LongShotMatch match)
+    {
+        int along = match.Horizontal ? 1 : width, across = match.Horizontal ? width : 1;
+        int size = match.AcrossEnd - match.AcrossStart, inset = Math.Min(32, size / 12);
+        int lo = Math.Max(match.Start, match.Start - match.Shift), hi = Math.Min(match.End, match.End - match.Shift);
+        for (int c = 0; c < size; c++)
+        {
+            bool edge = c < inset || c >= size - inset;
+            int votes = 0, errors = 0;
+            for (int m = lo; m < hi; m++)
+            {
+                int i = m * along + (c + match.AcrossStart) * across, j = i + match.Shift * along;
+                if (a[i] == b[i] && a[j] == b[j]) continue;
+                if (b[i] == a[j]) votes++;
+                else if (!edge) return false;
+                else errors++;
+            }
+            if (errors > 0 && votes >= errors * 3) return false;
+        }
+        return true;
     }
 
     // 整行多数像素随正文平移，并不能证明该行可以写入：胶囊两侧乃至控件间隙也会露出正文。

@@ -235,13 +235,19 @@ public sealed partial class SettingsView
 
         var engines = l.SearchEngines.Select(e =>
         {
-            bool def = e.Keyword == l.DefaultEngine;
+            if (editingEngine == e.Keyword) return Reveal("engine", [EngineForm(e)], () => EngineRow(app.Store.Current.Launcher.SearchEngines.FirstOrDefault(x => x.Keyword == editingEngine) ?? e));   // 就地编辑（issue 147）
+            return EngineRow(e);
+        }).ToList();
+        FrameworkElement EngineRow(SearchEngine e)
+        {
+            bool def = e.Keyword == app.Store.Current.Launcher.DefaultEngine;
             var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
             label.Children.Add(Text(e.Label, LabelProto));
             label.Children.Add(Chip(e.Keyword));
             if (def) label.Children.Add(Chip(Strings.Common_Default));
             var tail = new List<FrameworkElement>();
             if (!def) tail.Add(Button(Strings.Settings_Launcher_SetDefault, null, () => { SaveLauncher(x => x with { DefaultEngine = e.Keyword }); Render(); }));
+            tail.Add(IconButton("pencil", Strings.Common_Edit, () => { addingEngine = false; editingEngine = e.Keyword; revealKey = "engine"; Render(); }));
             var del = IconButton("close", def ? Strings.Settings_Launcher_DefaultEngineCannotDelete : Strings.Common_Delete, () =>
             {
                 if (e.Keyword == app.Store.Current.Launcher.DefaultEngine) return;
@@ -251,9 +257,9 @@ public sealed partial class SettingsView
             Enable(del, !def);
             tail.Add(del);
             return Appear("engine:" + e.Keyword, ListRow("globe", label, e.UrlTemplate, true, tail.ToArray()));
-        }).ToList();
-        FrameworkElement AddEngine() => AddRow(Button(Strings.Settings_Launcher_AddEngine, "plus", () => { addingEngine = true; revealKey = "engine"; Render(); }));
-        engines.Add(addingEngine ? Reveal("engine", [EngineForm()], AddEngine) : AddEngine());
+        }
+        FrameworkElement AddEngine() => AddRow(Button(Strings.Settings_Launcher_AddEngine, "plus", () => { editingEngine = null; addingEngine = true; revealKey = "engine"; Render(); }));
+        engines.Add(addingEngine ? Reveal("engine", [EngineForm(null)], AddEngine) : AddEngine());
         engines.Insert(0, Row(Strings.Settings_Launcher_WebSuggestions, Strings.Settings_Launcher_WebSuggestionsDescription,
             Switch(l.WebSuggestions, v => SaveLauncher(x => x with { WebSuggestions = v }))));
         // 记住网页搜索（issue 39）：关键字搜网页时记下搜过的词；「清空」删掉全部站点的记录，没有记录时变灰
@@ -393,8 +399,9 @@ public sealed partial class SettingsView
         catch (Exception e) { app.ReportFailure(folder ? Strings.Common_ChooseFolder : Strings.Common_ChooseFile, e); return null; }
     }
 
-    // 「添加搜索站点」：就地展开一行表单（名称、关键字、地址），保存前校验
+    // 「添加搜索站点」：就地展开一行表单（名称、关键字、地址），保存前校验；编辑已有站点用同一个表单，展开在那一行的位置
     bool addingEngine;
+    string? editingEngine;   // 正在编辑的站点的关键字
     bool everythingChecked;
 
     // 设置页里的输入框：控件底色 + 细描边的圆角框（网页搜索表单、添加应用搜索共用）
@@ -410,11 +417,13 @@ public sealed partial class SettingsView
         Background = FillProto.Background, BorderBrush = FillProto.BorderBrush, BorderThickness = new Thickness(1),
     };
 
-    FrameworkElement EngineForm()
+    FrameworkElement EngineForm(SearchEngine? editing)
     {
         var name = Field(Strings.Common_Name, 96);
         var key = Field(Strings.Settings_Launcher_EngineKeyword, 72);
         var url = Field(Strings.Settings_Launcher_EngineAddress, 260);
+        if (editing is not null) { name.Text = editing.Label; key.Text = editing.Keyword; url.Text = editing.UrlTemplate; }
+        void Close() { addingEngine = false; editingEngine = null; }
         var error = Text("", DescProto);
         var save = Button(Strings.Common_Save, "check", () =>
         {
@@ -422,16 +431,25 @@ public sealed partial class SettingsView
             string n = name.Text.Trim(), k = key.Text.Trim(), u = url.Text.Trim();
             string? problem = n.Length == 0 || k.Length == 0 || u.Length == 0 ? Strings.Settings_Launcher_EngineRequired
                 : k.Contains(' ') ? Strings.Settings_Launcher_EngineKeywordSpace
-                : current.SearchEngines.Any(e => string.Equals(e.Keyword, k, StringComparison.OrdinalIgnoreCase)) ? string.Format(Strings.Settings_Launcher_EngineKeywordDuplicate, (object?)(k))
+                : current.SearchEngines.Any(e => e.Keyword != editing?.Keyword && string.Equals(e.Keyword, k, StringComparison.OrdinalIgnoreCase)) ? string.Format(Strings.Settings_Launcher_EngineKeywordDuplicate, (object?)(k))
                 : !u.Contains("{query}") ? Strings.Settings_Launcher_EngineQueryRequired
                 : !(u.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || u.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) ? Strings.Settings_Launcher_EngineSchemeRequired
                 : null;
             if (problem != null) { error.Text = problem; return; }
-            SaveLauncher(x => x with { SearchEngines = [.. x.SearchEngines, new SearchEngine(n, k, u)] });
+            if (editing is not null)
+            {
+                // 名称没改就保留存着的那个：内置站点的名称随界面语言显示，存的是原文
+                var next = new SearchEngine(n == editing.Label && k == editing.Keyword ? editing.Name : n, k, u);
+                if (Try(() => SaveLauncher(x => x.ReplaceEngine(editing.Keyword, next))) is { } failed) { error.Text = failed; return; }
+                editingEngine = k;   // 收回成的那一行按改好的内容画
+                Collapse("engine", () => { Close(); Render(); });
+                return;
+            }
+            if (Try(() => SaveLauncher(x => x with { SearchEngines = [.. x.SearchEngines, new SearchEngine(n, k, u)] })) is { } rejected) { error.Text = rejected; return; }
             // 表单收回成「添加搜索引擎」那一行，新加的引擎接着在它上面长出来
-            Collapse("engine", () => { addingEngine = false; appearing.Add("engine:" + k); Render(); });
+            Collapse("engine", () => { Close(); appearing.Add("engine:" + k); Render(); });
         });
-        var cancel = Button(Strings.Common_Cancel, null, () => Collapse("engine", () => { addingEngine = false; Render(); }));
+        var cancel = Button(Strings.Common_Cancel, null, () => Collapse("engine", () => { Close(); Render(); }));
         var fields = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         fields.Children.Add(Wrap(name)); fields.Children.Add(Wrap(key)); fields.Children.Add(Wrap(url)); fields.Children.Add(save); fields.Children.Add(cancel);
         var form = new StackPanel { Spacing = 6, Padding = new Thickness(14, 10, 14, 10) };

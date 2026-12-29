@@ -127,7 +127,7 @@ flowchart TB
 
   | DLL | 源文件 |
   |---|---|
-  | `Pane.Native.dll` | `src/Pane.Native/` 下的 `Hook.cpp`（鼠标钩子）、`KeyboardHook.cpp`、`Selection.cpp`、`Clipboard.cpp`、`Launcher.cpp`、`FolderJump.cpp`、`PanelKeys.cpp`、`StartButton.cpp`、`System.cpp`、`Setup.cpp`、`Fonts.cpp`、`IconCodec.cpp`、`FileSelection.cpp`、`FolderPicker.cpp`、`ScreenshotQr.cpp`，以及静态链接的二维码解码库 `quirc/` |
+  | `Pane.Native.dll` | `src/Pane.Native/` 下的 `Hook.cpp`（鼠标钩子）、`KeyboardHook.cpp`、`RecordKeys.cpp`（录入快捷键时临时截下 Win 组合键）、`Selection.cpp`、`Clipboard.cpp`、`Launcher.cpp`、`FolderJump.cpp`、`PanelKeys.cpp`、`StartButton.cpp`、`System.cpp`、`Setup.cpp`、`Fonts.cpp`、`IconCodec.cpp`、`FileSelection.cpp`、`FolderPicker.cpp`、`ScreenshotQr.cpp`，以及静态链接的二维码解码库 `quirc/` |
   | `Pane.Screenshot.dll` | `src/Pane.Native/Screenshot.cpp` |
   | `Pane.Effect.dll`、`Pane.Capture.dll` | `src/Pane.App/Native/Effect.cpp`（玻璃材质效果）、`DesktopCapture.cpp`（DXGI 截屏） |
 

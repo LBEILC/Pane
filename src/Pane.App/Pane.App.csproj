@@ -48,6 +48,9 @@
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/AppLibraryDropProbe.cs" Link="Diagnostics/AppLibraryDropProbe.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/TaskbarPeekProbe.cs" Link="Diagnostics/TaskbarPeekProbe.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/WordsHotkeyProbe.cs" Link="Diagnostics/WordsHotkeyProbe.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../tests/Pane.App.Probes/LauncherCopyProbe.cs" Link="Diagnostics/LauncherCopyProbe.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../tests/Pane.App.Probes/AppLibraryIconsProbe.cs" Link="Diagnostics/AppLibraryIconsProbe.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../tests/Pane.App.Probes/HotkeyRecordProbe.cs" Link="Diagnostics/HotkeyRecordProbe.cs" /></ItemGroup>
   <Target Name="GenerateReleaseNotes" BeforeTargets="PrepareForBuild">
     <Exec Command="powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File &quot;$(MSBuildProjectDirectory)/../../scripts/release-notes.ps1&quot; -Source &quot;$(MSBuildProjectDirectory)/ReleaseNotes&quot; -Output &quot;$(MSBuildProjectDirectory)/$(IntermediateOutputPath)release-notes&quot; -Version &quot;$(Version)&quot;" />
     <ItemGroup>

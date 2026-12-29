@@ -17,6 +17,11 @@ public sealed record PanelShowContext(nint PreviousForegroundWindow, Point? Anch
 /// null = 直接用视图最后要的尺寸；给出较小的尺寸（启动器「从搜索栏展开」给搜索栏）= 从它开始，用改尺寸的弹簧长到视图要的尺寸。
 /// </summary>
 public interface IPanelOpeningSize { Size? OpeningSize { get; } }
+/// <summary>
+/// 从收起状态打开时，首屏内容（图标）要异步加载的视图（issue 152）：宿主在 OnShowing 之后读，先隐身等它完成再现身、开始淡入，
+/// 免得面板和文字先出来、图标过一会儿才补上。最多等 <see cref="GlassPanel.FirstContentWaitMs"/>，超时照常出现。
+/// </summary>
+public interface IPanelFirstContent { Task FirstContent { get; } }
 // Center：工作区正中，改尺寸时保持居中（手势提示框，设计加）
 // Tray：托盘菜单，贴着右键那一刻的鼠标点、往任务栏的反方向展开（设计加，2026-10-30，做法照 NovelAIPromptStudio）
 public enum PanelPlacement { UpperCenter, Pointer, BottomCenter, Center, Tray, Exact }

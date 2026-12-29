@@ -239,7 +239,7 @@
                      FontFamily="{StaticResource PaneFontDisplay}" FontSize="{StaticResource PaneTextSearch}"
                      SelectionHighlightColor="{StaticResource PaneAccentBrush}"
                      IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"
-                     TextChanged="OnTextChanged" PreviewKeyDown="OnInputKeyDown" PreviewKeyUp="OnInputKeyUp" LostFocus="OnInputLostFocus"/>
+                     TextChanged="OnTextChanged" SelectionChanged="OnInputSelectionChanged" PreviewKeyDown="OnInputKeyDown" PreviewKeyUp="OnInputKeyUp" LostFocus="OnInputLostFocus"/>
             <!-- 「Pane」胶囊：打开设置（原型 .lx-badge，胶囊按钮的小号：22 高、xs 字、text-2） -->
             <Button x:Name="SettingsBadge" Grid.Column="3" VerticalAlignment="Center" Style="{StaticResource PaneTextButton}"
                     MinHeight="0" Height="22" Padding="9,0,9,0" CornerRadius="11" Foreground="{ThemeResource PaneText2Brush}"
