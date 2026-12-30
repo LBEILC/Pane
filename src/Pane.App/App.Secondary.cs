@@ -31,7 +31,8 @@ public sealed partial class App
         if(demo)Files??=new Pane.DesignData.FileSearchSample();
         if(demo){var rename=new Pane.DesignData.RenameSample();FileSelection??=rename;Renamer??=rename;WebSuggestions??=new Pane.DesignData.WebSuggestionsSample();}
         launcher.Files=Files;
-        launcher.OpenFiles+=(q,focus)=>ShowFiles(q,focus);
+        launcher.Opening+=window=>launcherFolder=ExplorerFolder(window);   /* issue 126：呼出前的资源管理器文件夹 */
+        launcher.OpenFiles+=(q,focus)=>ShowFiles(q,focus,null,launcherFolder);
         launcher.OpenTranslate+=text=>ShowTranslate(text);
         launcher.OpenChat+=(q,history)=>ShowChat(q,history);
         launcher.OpenImage+=(entry,q)=>ShowImage(entry,q,fromLauncher:true);   /* 162：带图片附件「识别图片」 */
@@ -55,15 +56,15 @@ public sealed partial class App
         OpenSettings("hotkeys");
     }
 
-    public void ShowFiles(string query,string? focus)=>ShowFiles(query,focus,null);
-    /// <summary>dialog 不为 null：文件窗口为这个对话框选（对话框搜索的「查看全部」，任务 125）。</summary>
-    void ShowFiles(string query,string? focus,FileDialogInfo? dialog)=>Present(SecondaryId.Files, Strings.Common_Files,()=>{
+    public void ShowFiles(string query,string? focus)=>ShowFiles(query,focus,null,ExplorerFolder(Native.GetForegroundWindow()));
+    /// <summary>dialog 不为 null：文件窗口为这个对话框选（对话框搜索的「查看全部」，任务 125）。near：当前目录，里面的结果靠前（issue 126）。</summary>
+    void ShowFiles(string query,string? focus,FileDialogInfo? dialog,Task<string?> near)=>Present(SecondaryId.Files, Strings.Common_Files,()=>{
         var v=new FilesView(Files,secondaryActions!);
         // 打开 / 为对话框选了一项：记进搜索记忆；为对话框选完让对话框跳过去、关窗口（宿主在 App.DialogBar）
         v.Chosen+=(_,x)=>SearchMemory?.RecordFile(x.Query,x.Path);
         v.DialogPick+=(_,x)=>PickForDialog(v,x.Dialog,x.Folder,x.FileName,x.Confirm,x.Query,x.Path);
         return v;
-    },v=>((FilesView)v).Open(query,focus,dialog,Store.Current.FolderJump.OpenOnEnter));
+    },v=>((FilesView)v).Open(query,focus,dialog,Store.Current.FolderJump.OpenOnEnter,near));
     /// <summary>打开设置并跳到某个分区（各处「去设置」，issue 11）。</summary>
     public void OpenSettings(string? section){Command("show-settings");if(section!=null&&settings?.View is SettingsView v)v.ShowSection(section);}
     public void ShowTranslate(string? text)=>Present(SecondaryId.Translate, Strings.Common_Translate,NewTranslateView,v=>((TranslateView)v).Open(text));

@@ -89,9 +89,13 @@ internal sealed class ScreenshotLongShot : ILongShot
     readonly List<byte[]> buffers = [];
     TimeSpan readCost;
     ScreenshotImage observed;
-    bool inRead, stopped, disposed, automatic, dirty, advanced, awaitingWheel, fallback;
+    // 滚动输入停了这么久画面还在大片变化（视频之类），按停住处理一次，不无限等下去。
+    const int Restless = 1500;
+    // 页面有循环动画时一次对不上，先再看这么久的动画，仍对不上才提示。
+    const int Patience = 1000;
+    bool inRead, stopped, disposed, automatic, dirty, advanced, awaitingWheel, fallback, scrolled;
     int emptySteps, manualAttempts, nextInterval = 160;
-    long lastRead, changedAt, sentAt, nextWheel, lastNotified, lastManual;
+    long lastRead, changedAt, sentAt, nextWheel, lastNotified, lastManual, lastActive;
     LongShotProgress notified;
 
     internal ScreenshotLongShot(ScreenRect area, nint hwnd, int pw, int ph, int sw, int sh, uint accent, uint warning,
@@ -218,6 +222,7 @@ internal sealed class ScreenshotLongShot : ILongShot
             if (automatic && !TargetUnchanged()) EndAuto(LongShotStatus.AutoPaused);
             if (stopped) return;
             long now = Environment.TickCount64;
+            if (activity>0) { lastActive=now; scrolled=true; }
             if (!automatic && down>0) { manualAttempts += (int)Math.Min(down,3u); lastManual=now; }
             if (hwnd!=0 && activity==0 && !dirty && !automatic && manualAttempts==0 && now-lastRead<2000) { Notify(); return; }
             if (now-lastRead<(dense ? 30 : 67)) return;
@@ -250,26 +255,32 @@ internal sealed class ScreenshotLongShot : ILongShot
             bool moving=false;
             if (changed)
             {
-                moving=!MinorChange(observed.Pixels,scratch);
-                if (!dirty || moving) changedAt=now;
+                var previous=observed;
                 observed=new(area.Width,area.Height,scratch);
+                bool scrolling=automatic ? awaitingWheel && now-sentAt<650 : activity>0;
+                inRead=true;
+                try { moving=await Task.Run(()=>document.Watch(previous,observed,scrolling,MinorChange(previous.Pixels,observed.Pixels))); }
+                finally { Returned(); }
+                if (stopped) return;
+                if (!dirty || moving) changedAt=now;
                 scratch=FreeBuffer();
                 dirty=true;
             }
             // 自动滚动一步一停，两次读到同一画面即算停稳。手动滚动按时间判断，快滚途中的短暂停顿不当成停稳。
             bool settled=dirty && (now-changedAt>=120 || automatic && !changed && result==0);
-            if (settled || moving && !automatic)
+            // 自动滚动发出一格、或手动滚过之后，画面一直停不下来：到点也判断一次。
+            bool forced=!settled && dirty && (automatic ? awaitingWheel && now-sentAt>=Restless : scrolled && now-lastActive>=Restless);
+            if (settled || forced || moving && !automatic)
             {
                 LongShotStep step;
+                bool final=settled || forced;
                 inRead=true;
-                try { step=await Task.Run(()=>document.Plan(observed,settled)); }
-                finally
-                {
-                    inRead=false;
-                    if (stopped && source!=0) { Close(source); source=0; }
-                }
+                try { step=await Task.Run(()=>document.Plan(observed,final)); }
+                finally { Returned(); }
                 if (stopped) return;
-                if (settled) dirty=false;
+                // 动画还没看全时先不下结论，接着看几帧。
+                if (settled && step.Unmatched && document.Lively && now-changedAt<Patience) { Notify(); return; }
+                if (final) { dirty=false; if (activity==0) scrolled=false; }
                 int added=document.Apply(step,automatic);
                 if (added>0)
                 {
@@ -309,6 +320,13 @@ internal sealed class ScreenshotLongShot : ILongShot
         }
         catch (Exception) when (!disposed) { Lost(); }
         catch (Exception) when (disposed) { }
+    }
+
+    // 后台比对结束。期间已经停止的，这时才关闭采集。
+    void Returned()
+    {
+        inRead=false;
+        if (stopped && source!=0) { Close(source); source=0; }
     }
 
     // 末帧、候选帧和刚读到的帧各占一块，其余循环使用。

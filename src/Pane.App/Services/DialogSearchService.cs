@@ -9,12 +9,17 @@ internal sealed class DialogSearchService : IDialogSearch
     readonly FolderJumpService? folders;
     readonly IEverythingIpc ipc;
     readonly Func<SearchMemory?>? memory;
+    readonly Func<FileHabits?>? habits;
+    readonly Func<nint, string?>? readFolder;
     FileDialogInfo? current;
     Task delivery = Task.CompletedTask;
     long generation;
 
-    internal DialogSearchService(IEverythingIpc ipc, FolderJumpService? folders = null, Func<SearchMemory?>? memory = null)
+    internal DialogSearchService(IEverythingIpc ipc, FolderJumpService? folders = null, Func<SearchMemory?>? memory = null,
+        Func<FileHabits?>? habits = null, Func<nint, string?>? readFolder = null)
     {
+        this.habits = habits;
+        this.readFolder = readFolder;
         this.ipc = ipc;
         this.memory = memory;
         this.folders = folders;
@@ -52,6 +57,16 @@ internal sealed class DialogSearchService : IDialogSearch
         return result;
     }
 
+    [DllImport("Pane.Native.dll", CharSet = CharSet.Unicode, CallingConvention = CallingConvention.Cdecl)]
+    static extern int PaneDialogFolder(nint dialog, [Out] char[] output, int capacity);
+
+    /// <summary>对话框正停在哪个文件夹（issue 126）；读不到为 null。</summary>
+    internal static string? ReadFolder(nint dialog)
+    {
+        var buffer = new char[32768];
+        return PaneDialogFolder(dialog, buffer, buffer.Length) == 0 ? null : new string(buffer, 0, Array.IndexOf(buffer, '\0'));
+    }
+
     static FileDialogInfo? Describe(nint dialog, FolderJumpService.Bounds bounds, int flags, string type, string appName)
     {
         var (name, extensions) = ParseType(type);
@@ -83,6 +98,9 @@ internal sealed class DialogSearchService : IDialogSearch
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(1000);
         var ids = memory?.Invoke()?.FileIds(text) ?? [];
+        var opened = habits?.Invoke()?.Current;
+        string? near = dialog == null || readFolder == null ? null
+            : await CurrentFolder.Within(Task.Run(() => readFolder(dialog.Dialog)),100,cancellationToken).ConfigureAwait(false);
         var extensions = dialog?.Extensions?.Where(FileSearch.ValidExtension).ToArray();
         bool includeFiles = dialog?.FoldersOnly != true && extensions is not { Length: 0 };
         var bothPrefixes = new Lazy<Task<EverythingPage>>(() => ipc.QueryAsync(
@@ -102,7 +120,10 @@ internal sealed class DialogSearchService : IDialogSearch
                 if (limit > 0 && FileRanking.Plain(text))
                 {
                     var head = await FileRanking.HeadAsync(ipc,text,filter,ids,budget.Token,1000,true,
-                        sharedPrefix: includeFiles && maxFiles > 0 ? () => Prefix(filter,foldersOnly) : null).ConfigureAwait(false);
+                        sharedPrefix: includeFiles && maxFiles > 0 ? () => Prefix(filter,foldersOnly) : null,
+                        near: near, opened: opened, acceptOpened: hit => foldersOnly ? hit.Category == FileCategory.Folder
+                            : hit.Category != FileCategory.Folder && (extensions == null ||
+                                extensions.Contains(Path.GetExtension(hit.Name).TrimStart('.'),StringComparer.OrdinalIgnoreCase))).ConfigureAwait(false);
                     return new(head.Items.Take(limit).ToArray(),head.Total);
                 }
                 var page = await ipc.QueryAsync(filter(text),0,limit,1,budget.Token,1000).WaitAsync(budget.Token).ConfigureAwait(false);

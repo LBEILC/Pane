@@ -58,6 +58,16 @@ namespace Pane
             public Task OpenCustomAsync(SuperCustomAction action, SuperActionContext context, CancellationToken token) => Task.CompletedTask;
         }
 
+        // 只记下查询条件；分类数量一直说没算好，让文件窗口反复来要
+        sealed class FolderRecorder : IFileSearch
+        {
+            public readonly List<FileQuery> Asked = [];
+            public Task<FilePage> SearchAsync(FileQuery query, int offset, int count, CancellationToken token) { Asked.Add(query); return Task.FromResult(new FilePage([], 0, null)); }
+            public Task<FilePreview> PreviewAsync(FileHit hit, CancellationToken token) => Task.FromResult(new FilePreview());
+            public Task OpenAsync(string path, CancellationToken token) => Task.CompletedTask;
+            public Task RevealAsync(string path, CancellationToken token) => Task.CompletedTask;
+        }
+
         [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] state);
         [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] state);
 
@@ -224,7 +234,31 @@ namespace Pane
                 Check(plain == (null, "Export"), "Clear：选中一段后复制这一段");
                 await Key('R', 0x11);
                 Check(!view.ProbeCard.IsDone, "Clear：Ctrl+R 重新生成");
+
+                // 当前目录（issue 126）：每次呼出都让宿主重读；文件窗口一次搜索的各次查询带同一个目录
+                int opened = 0;
+                view.Opening += _ => opened++;
+                await Reopen();
+                await Reopen();
+                Check(opened == 2, "每次呼出启动器都通知宿主读当前目录");
                 panel.Hide();
+                var files = new FolderRecorder();
+                using (var window = new FilesView(files, output))
+                {
+                    async Task Asked(int count) { long end = Environment.TickCount64 + 6000; while (files.Asked.Count < count) { if (Environment.TickCount64 > end) throw new TimeoutException("文件窗口没有查询"); await Task.Delay(20); } }
+                    async Task<string?> Slow() { await Task.Delay(30); return @"D:\图片"; }
+                    window.Open("报价", null, near: Slow());
+                    await Asked(3);
+                    Check(files.Asked.All(q => q.Near == @"D:\图片"), "文件窗口等到当前目录，各次查询带同一个");
+                    files.Asked.Clear();
+                    window.Open("报价", null, near: new TaskCompletionSource<string?>().Task);
+                    await Asked(1);
+                    Check(files.Asked[0].Near is null, "当前目录读不出来时照常搜索");
+                    files.Asked.Clear();
+                    window.Open("报价", null);
+                    await Asked(1);
+                    Check(files.Asked[0].Near is null, "再打开时不沿用上次的目录");
+                }
                 lines.Add($"checks={lines.Count} failed={failed} systemClipboard=0 network=0");
             }
             catch (Exception e) { failed++; lines.Add("FAIL " + e); }

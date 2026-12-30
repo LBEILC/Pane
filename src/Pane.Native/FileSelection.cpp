@@ -11,6 +11,12 @@ namespace {
 std::wstring WindowClass(HWND window){wchar_t text[128]{};GetClassNameW(window,text,128);return text;}
 bool DesktopClass(const std::wstring& name){return name==L"Progman"||name==L"WorkerW";}
 bool ExplorerClass(const std::wstring& name){return name==L"CabinetWClass"||name==L"ExploreWClass";}
+HWND TabWindow(IDispatch* item){
+    ComPtr<IServiceProvider> provider;ComPtr<IShellBrowser> browser;HWND tab=nullptr;
+    if(FAILED(item->QueryInterface(IID_PPV_ARGS(&provider)))||FAILED(provider->QueryService(SID_STopLevelBrowser,IID_PPV_ARGS(&browser)))
+        ||FAILED(browser->GetWindow(&tab)))return nullptr;
+    return tab;
+}
 ComPtr<IFolderView> FolderView(HWND window){
     auto cls=WindowClass(window);
     if(!DesktopClass(cls)&&!ExplorerClass(cls))return {};
@@ -20,12 +26,17 @@ ComPtr<IFolderView> FolderView(HWND window){
         VARIANT location{},root{};location.vt=VT_I4;location.lVal=CSIDL_DESKTOP;long handle=0;
         if(FAILED(windows->FindWindowSW(&location,&root,SWC_DESKTOP,&handle,SWFO_NEEDDISPATCH,&dispatch)))return {};
     }else{
+        // Windows 11 的每个标签页各有一项，窗口句柄相同；当前标签页的窗口排在同类子窗口最前。
+        HWND activeTab=FindWindowExW(window,nullptr,L"ShellTabWindowClass",nullptr);
         long count=0;windows->get_Count(&count);
         for(long i=0;i<count;i++){
             VARIANT index{};index.vt=VT_I4;index.lVal=i;ComPtr<IDispatch> candidate;ComPtr<IWebBrowser2> browser;
             if(FAILED(windows->Item(index,&candidate))||!candidate||FAILED(candidate.As(&browser)))continue;
             SHANDLE_PTR handle=0;
-            if(SUCCEEDED(browser->get_HWND(&handle))&&reinterpret_cast<HWND>(handle)==window){dispatch=candidate;break;}
+            if(FAILED(browser->get_HWND(&handle))||reinterpret_cast<HWND>(handle)!=window)continue;
+            if(!dispatch)dispatch=candidate;
+            if(!activeTab)break;
+            if(TabWindow(candidate.Get())==activeTab){dispatch=candidate;break;}
         }
     }
     if(!dispatch)return {};
@@ -65,6 +76,17 @@ extern "C" __declspec(dllexport) int PaneFileSelectionEditing(HWND window){
     // 文件列表的焦点是 DirectUIHWND；原生编辑框、现代地址栏的 XAML 输入宿主
     // 和持有插入符的窗口优先走既有文字读取，不为文件选区启动 UIA。
     return EditingClass(WindowClass(info.hwndFocus))||(info.hwndCaret&&GetAncestor(info.hwndCaret,GA_ROOT)==window);
+}
+// 资源管理器窗口当前标签页的文件夹；不是资源管理器，或停在「此电脑」这类没有路径的位置时返回 0。
+extern "C" __declspec(dllexport) int PaneExplorerFolder(HWND window,wchar_t* output,int capacity){
+    try{
+        if(!output||capacity<=0||!ExplorerClass(WindowClass(window)))return 0;
+        auto view=FolderView(window);if(!view)return 0;
+        ComPtr<IPersistFolder2> folder;PIDLIST_ABSOLUTE current=nullptr;
+        if(FAILED(view->GetFolder(IID_PPV_ARGS(&folder)))||FAILED(folder->GetCurFolder(&current)))return 0;
+        bool found=SHGetPathFromIDListEx(current,output,static_cast<DWORD>(capacity),GPFIDL_DEFAULT)!=FALSE;
+        CoTaskMemFree(current);return found&&*output?1:0;
+    }catch(...){return 0;}
 }
 extern "C" __declspec(dllexport) wchar_t* PaneFileSelectionRead(HWND window){
     try{

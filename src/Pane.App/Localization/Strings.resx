@@ -1491,7 +1491,7 @@
   <data name="Settings_Launcher_ExpandOnOpen" xml:space="preserve"><value>从搜索栏展开</value></data>
   <data name="Settings_Launcher_ExpandOnOpenDescription" xml:space="preserve"><value>呼出时先显示搜索栏，再向下展开</value></data>
   <data name="Settings_Launcher_LearnSelections" xml:space="preserve"><value>记住搜索时的选择</value></data>
-  <data name="Settings_Launcher_LearnSelectionsDescription" xml:space="preserve"><value>同样的输入下次把选过的放在最前，只存本机</value></data>
+  <data name="Settings_Launcher_LearnSelectionsDescription" xml:space="preserve"><value>同样的输入下次把选过的放在最前，常打开的文件也会靠前。只存本机</value></data>
   <data name="Launcher_WebHint" xml:space="preserve"><value>输入要用 {0} 搜索的内容</value></data>
   <data name="Launcher_SearchUsing" xml:space="preserve"><value>使用 {0} 搜索</value></data>
   <data name="Launcher_RemoveHistory" xml:space="preserve"><value>删除此记录（Shift+Delete）</value></data>

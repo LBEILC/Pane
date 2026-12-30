@@ -30,6 +30,7 @@ static partial class Program
         if(args.FirstOrDefault()=="--180-hidden"){await HiddenSwitchWindow180(args[1]);return;}
         if(args.FirstOrDefault()=="--122-hidden"){await HiddenAppHotkeyTest(args[1]);return;}
 #endif
+        if(args.Contains("--126")){await FileHabits126Tests();return;}
         if(args.Contains("--125")){await RankingTests125();return;}
         if(args.Contains("--125-perf")){await RankingPerf125();return;}
         if(args.Contains("--173")){await Launcher173Tests();return;}
@@ -87,7 +88,8 @@ static partial class Program
         await OriginalWebTests(service);
         await FileWindowTests();
         await FolderListing120Tests();
-        await DialogSearchTests();
+        await RankingTests125();
+        await FileHabits126Tests();
         await OriginalCalculationTests(service,fake);
         await OriginalAiTests(service);
         await OriginalCommandTests(service,fake);

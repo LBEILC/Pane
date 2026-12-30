@@ -38,6 +38,18 @@ struct Hotkeys {
         if(next){direct=reg(1);menu=reg(2);}
     }
 };
+// 对话框地址栏的文字是「地址: D:\\图片」；系统文件夹只写名字（「地址: 下载」），name 给出那个名字。
+struct Address { std::wstring path,name; };
+inline Address ParseAddress(const std::wstring& text){
+    for(size_t i=0;i+2<text.size();++i){
+        bool drive=iswalpha(text[i])&&text[i+1]==L':'&&text[i+2]==L'\\'&&(i==0||iswspace(text[i-1]));
+        if(drive||(text[i]==L'\\'&&text[i+1]==L'\\'))return {text.substr(i),L""};
+    }
+    auto colon=text.find_first_of(L":：");
+    if(colon==std::wstring::npos)return {};
+    auto start=text.find_first_not_of(L" \u00a0",colon+1);
+    return {L"",start==std::wstring::npos?L"":text.substr(start)};
+}
 struct Entry { HWND window=nullptr; std::wstring path,name; bool recent=false; unsigned long long order=0; };
 inline std::wstring Key(std::wstring path){
     std::replace(path.begin(),path.end(),L'/',L'\\');

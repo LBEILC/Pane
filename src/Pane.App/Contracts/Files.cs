@@ -9,6 +9,7 @@ public enum FileCategory { All, Folder, Document, Spreadsheet, Presentation, Pdf
 /// 排序：相关度或修改时间（新的在前）。
 /// 相关度（2026-11-25 起由 Pane 自己排，任务 125，docs/design.md「文件搜索的相关度」）：名字完全相同 > 名字开头命中 > 词首命中 > 名字中间命中；
 /// 同一档里路径浅的、名字短的、最近改过的靠前；AppData、Temp、点开头的目录、node_modules 这类杂项路径降权（不排除）；搜索记忆里这个输入选过的排最前。
+/// 当前目录及子目录里的、常打开和最近打开过的靠前（issue 126）。
 /// 列文件夹（Folder 不为 null）时「相关度」照旧按名字排。
 /// </summary>
 public enum FileSort { Relevance, Modified }
@@ -16,8 +17,9 @@ public enum FileSort { Relevance, Modified }
 /// <summary>
 /// Extensions（任务 125）：不为 null 时文件只给这些扩展名（小写、不带点），文件夹照常；从对话框搜索「查看全部」进来、为对话框选时用对话框的文件类型。
 /// FoldersOnly（任务 125）：只给文件夹（「选择文件夹」对话框）。两项都影响 Total 和 Counts。
+/// Near（issue 126）：当前目录的完整路径，按相关度排时它和子目录里的靠前；只影响顺序，不影响 Total 和 Counts。同一次搜索的各批要传同一个值。
 /// </summary>
-public sealed record FileQuery(string Text, FileCategory Category, FileSort Sort, IReadOnlyList<string>? Extensions = null, bool FoldersOnly = false);
+public sealed record FileQuery(string Text, FileCategory Category, FileSort Sort, IReadOnlyList<string>? Extensions = null, bool FoldersOnly = false, string? Near = null);
 
 /// <summary>
 /// 一条结果。Name 是文件名（含扩展名），Path 是完整路径。

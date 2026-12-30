@@ -24,7 +24,7 @@
   </ItemGroup>
   <!-- issue 153：长截图的匹配和拼接（纯逻辑，原生 PNG 编码在测试里用桩） -->
   <ItemGroup>
-    <Compile Include="../../src/Pane.App/Services/ScreenshotLongShotDocument.cs;../../src/Pane.App/Services/ScreenshotLongShotMatch.cs;../../src/Pane.App/Services/ScreenshotLongShotStore.cs" Link="Screenshot/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Pane.App/Services/ScreenshotLongShotDocument.cs;../../src/Pane.App/Services/ScreenshotLongShotMatch.cs;../../src/Pane.App/Services/ScreenshotLongShotMotion.cs;../../src/Pane.App/Services/ScreenshotLongShotStore.cs" Link="Screenshot/%(Filename)%(Extension)" />
   </ItemGroup>
   <!-- issue 124：剪贴板拖动左右边缘调宽的几何（纯逻辑） -->
   <ItemGroup>

@@ -32,8 +32,19 @@ internal static class ScreenshotLongShotMatch
         }
     }
 
-    internal static LongShotMatch? Find(ScreenshotImage previous, ScreenshotImage current,
-        LongShotMatch? locked, out bool quiet)
+    /// <summary>
+    /// 先逐像素比对，认不出再容许小色差（见 <see cref="ScreenshotLongShotMotion"/>）。maskA、maskB 是两帧里已知的动画区域。
+    /// </summary>
+    internal static LongShotMatch? Find(ScreenshotImage previous, ScreenshotImage current, LongShotMatch? locked, out bool quiet,
+        byte[]? maskA = null, byte[]? maskB = null)
+    {
+        var exact = Exact(previous, current, locked, out quiet);
+        if (exact is { } match && !ScreenshotLongShotMotion.Doubtful(previous, current, match, maskA, maskB)) return exact;
+        if (exact == null && quiet) return null;
+        return ScreenshotLongShotMotion.Find(previous, current, locked, maskA, maskB) ?? exact;
+    }
+
+    internal static LongShotMatch? Exact(ScreenshotImage previous, ScreenshotImage current, LongShotMatch? locked, out bool quiet)
     {
         var a = MemoryMarshal.Cast<byte, uint>(previous.Pixels);
         var b = MemoryMarshal.Cast<byte, uint>(current.Pixels);
@@ -87,7 +98,7 @@ internal static class ScreenshotLongShotMatch
         // 两类得分接近时，大面积重叠的解逐像素都吻合才采用。模板相同的卡片只差几个字，真正的大跳仍会在这里被认出来。
         var ranking = wide.Merge(narrow);
         if (ranking.Best - ranking.RunnerUp < Lead && wide.Best >= narrow.Best && wide.Best - wide.RunnerUp >= Lead &&
-            Exact(a, b, w, wide.Match!.Value)) ranking = wide;
+            Flawless(a, b, w, wide.Match!.Value)) ranking = wide;
         // 正文可能有相似的重复图标。保留票数比例明显领先的位移，周期纹理的并列解不写入。
         if (ranking.Match is not { } match || ranking.Best - ranking.RunnerUp < Lead) return null;
         int along = match.Horizontal ? 1 : w, across = match.Horizontal ? w : 1;
@@ -146,12 +157,15 @@ internal static class ScreenshotLongShotMatch
             while (bottom < length && EdgeAgrees(a, b, bottom, -Math.Abs(match.Shift), along, across, lanes, match.Shift < 0)) bottom++;
             if (!match.Horizontal && match.Shift > 0)
                 bottom = FooterSeam(a, b, w, h, first, last + 1, top, bottom, match.Shift);
+            // 接缝上方只剩两三行重叠，多半是错开一排的相似卡片。超过三分之二屏的只用来提示过快，照旧返回。
+            int moved = Math.Abs(match.Shift);
+            if (moved <= length * 2 / 3 && bottom - top - moved < 4) return null;
         }
         return match with { Start = top, End = bottom, AcrossStart = first, AcrossEnd = last + 1 };
     }
 
     // 重叠区内每个活动过的像素都随位移平移。选区最外侧的滚动条按自己的比例移动，不计入。
-    static bool Exact(ReadOnlySpan<uint> a, ReadOnlySpan<uint> b, int width, LongShotMatch match)
+    static bool Flawless(ReadOnlySpan<uint> a, ReadOnlySpan<uint> b, int width, LongShotMatch match)
     {
         int along = match.Horizontal ? 1 : width, across = match.Horizontal ? width : 1;
         int size = match.AcrossEnd - match.AcrossStart, inset = Math.Min(32, size / 12);

@@ -146,12 +146,20 @@
     const parts = dir.split("\\").filter(Boolean);
     return { tier, at, junk: parts.some((p) => JUNK.test(p)), depth: parts.length };
   };
-  Pane.rankFiles = (items, q, remembered = () => false) => {
+  // near：当前目录的完整路径（资源管理器或对话框正停在的文件夹），里面的靠前；opened(item) 给 { count, days }：在 Pane 里选过几次、最近一次打开是几天前（issue 126）。
+  Pane.rankFiles = (items, q, remembered = () => false, { near = null, opened = () => null } = {}) => {
+    const root = near && near.replace(/\\+$/, "").toLowerCase();
+    const inside = root && !/^[a-z]:$/.test(root) ? root + "\\" : null;   // 整个磁盘不算当前目录
     const scored = items.map((it, i) => {
       const r = Pane.fileRank(it.name, it.dir ?? it.path, q);
       const extra = Math.max(0, [...it.name].length - [...q.trim()].length);
+      const dir = (it.dir ?? it.path).replace(/\\+$/, "").toLowerCase() + "\\";
+      const nearby = !inside || !dir.startsWith(inside) ? 0 : dir === inside ? 120 : 80;
+      const junk = nearby ? dir.slice(inside.length).split("\\").some((p) => p && JUNK.test(p)) : r.junk;   // 人在杂项目录里时，这个目录本身不算杂项
+      const use = opened(it);
+      const often = !use ? 0 : (use.days <= 1 ? 40 : use.days <= 7 ? 30 : use.days <= 30 ? 20 : use.days <= 90 ? 10 : 0) + (use.count >= 8 ? 60 : use.count >= 4 ? 40 : use.count >= 2 ? 20 : 0);
       const fresh = it.days == null ? 0 : it.days <= 1 ? 10 : it.days <= 7 ? 6 : it.days <= 30 ? 3 : 0;
-      const score = (remembered(it) ? 1000 : 0) + r.tier * 100 - (r.junk ? 150 : 0)
+      const score = (remembered(it) ? 1000 : 0) + r.tier * 100 - (junk ? 150 : 0) + nearby + often
         - Math.min(r.depth, 10) * 2 - Math.min(extra, 30) * 0.5 + fresh;
       return { it, i, score, rank: r };
     });

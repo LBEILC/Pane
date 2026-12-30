@@ -178,3 +178,124 @@ public sealed partial class LauncherRowSelector : DataTemplateSelector
     protected override DataTemplate? SelectTemplateCore(object item) => item is LauncherRow { Cell: LauncherCell.More or LauncherCell.Expand } ? More : Row;
     protected override DataTemplate? SelectTemplateCore(object item, DependencyObject container) => SelectTemplateCore(item);
 }
+
+// 每个面板独享一份。按模板和本次出现次序复用控件，不缓存查询、行模型或搜索结果。
+// 行和组每次仍是新对象，x:Bind 在 DataContext 更换时拆旧监听，重读包括 OneTime 在内的绑定。
+internal sealed class LauncherElements(ResourceDictionary resources)
+{
+    readonly LauncherSectionSelector groups = (LauncherSectionSelector)resources["SectionSelector"];
+    readonly LauncherRowSelector lists = (LauncherRowSelector)resources["RowSelector"];
+    readonly DataTemplate tile = (DataTemplate)resources["TileTemplate"];
+    readonly DataTemplate calc = (DataTemplate)resources["CalcTemplate"];
+    readonly Dictionary<DataTemplate, Slots> slots = [];
+    readonly Dictionary<LauncherRow, FrameworkElement> current = [];
+
+    internal FrameworkElement? ContainerOf(LauncherRow row) => current.GetValueOrDefault(row);
+
+    internal void Bind(Panel host, List<LauncherSection> sections, object? pressed)
+    {
+        if (pressed != null) foreach (var pool in slots.Values) pool.ReleasePressed(pressed);
+        current.Clear();
+        for (int i = 0; i < sections.Count; i++)
+        {
+            var group = sections[i];
+            var root = Place(groups.SelectTemplate(group), host, i, group);
+            var entries = group.Kind == LauncherSectionKind.Calc ? (Panel)root : (Panel)root.FindName("Entries");
+            for (int j = 0; j < group.Rows.Count; j++)
+            {
+                var row = group.Rows[j];
+                var template = group.Kind switch
+                {
+                    LauncherSectionKind.Tiles => tile,
+                    LauncherSectionKind.Calc => calc,
+                    _ => lists.SelectTemplate(row),
+                };
+                current.Add(row, Place(template, entries, j, row));
+            }
+        }
+        foreach (var pool in slots.Values) pool.Finish();
+    }
+
+    FrameworkElement Place(DataTemplate template, Panel parent, int index, object model)
+    {
+        // 上限只约束备用控件，不影响当前结果数。最多留四行宽版应用和一行动作、十条文件和四条设置。
+        if (!slots.TryGetValue(template, out var pool))
+            slots.Add(template, pool = new(template, template == tile ? 45 : template == lists.Row ? 14 : 4));
+        return pool.Place(parent, index, model);
+    }
+
+    internal void DropSpare()
+    {
+        foreach (var pool in slots.Values) pool.DropSpare();
+    }
+
+    internal void Clear(Panel host)
+    {
+        host.Children.Clear();
+        current.Clear();
+        slots.Clear();
+    }
+
+    sealed class Slots(DataTemplate template, int capacity)
+    {
+        // 跟随实际插入的 Children 集合。整组刚卸下时，不能靠子控件的 Parent 推断它是否仍在集合里。
+        readonly List<(FrameworkElement Element, Panel? Owner)> elements = [];
+        int used, active;
+
+        internal FrameworkElement Place(Panel parent, int index, object model)
+        {
+            if (used == elements.Count) elements.Add(((FrameworkElement)template.LoadContent(), null));
+            var (element, owner) = elements[used];
+            element.DataContext = model;
+            // 首批与完整结果中位置没变的控件保持挂载。换组或插入时才挪动。
+            if (owner != parent || index >= parent.Children.Count || parent.Children[index] != element)
+            {
+                if (owner != null) Detach(used);
+                parent.Children.Insert(index, element);
+                elements[used] = (element, parent);
+            }
+            used++;
+            return element;
+        }
+
+        FrameworkElement Detach(int index)
+        {
+            var (element, owner) = elements[index];
+            var children = owner!.Children;
+            children.RemoveAt(children.IndexOf(element));
+            elements[index] = (element, null);
+            return element;
+        }
+
+        internal void ReleasePressed(object model)
+        {
+            for (int i = 0; i < active; i++)
+            {
+                if (!ReferenceEquals(elements[i].Element.DataContext, model)) continue;
+                Detach(i);
+                elements.RemoveAt(i);
+                active--;
+                return;
+            }
+        }
+
+        internal void Finish()
+        {
+            for (int i = used; i < active; i++)
+            {
+                var element = Detach(i);
+                // 生成的绑定收到 null 只会退订，仍保留上个 dataRoot。备用控件先用空模型清掉内容和回调。
+                if (i < capacity) element.DataContext = element.DataContext is LauncherSection
+                    ? new LauncherSection("", LauncherSectionKind.List, [])
+                    : new LauncherRow(new("", LauncherItemKind.Action, "", "", null, new("")), -1, LauncherCell.Action);
+                element.DataContext = null;
+            }
+            active = used;
+            used = 0;
+            int keep = Math.Max(active, capacity);
+            if (elements.Count > keep) elements.RemoveRange(keep, elements.Count - keep);
+        }
+
+        internal void DropSpare() => elements.RemoveRange(active, elements.Count - active);
+    }
+}

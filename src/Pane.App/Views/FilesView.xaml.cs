@@ -50,6 +50,9 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
     // 为对话框选：目标对话框、「打开」里 Enter 是不是直接打开（设置 FolderJumpSettings.OpenOnEnter）
     FileDialogInfo? dialog;
     bool openOnEnter = true;
+    // 当前目录（issue 126）：打开窗口时宿主读；一次搜索的各批用同一个值，免得翻页时顺序变
+    Task<string?>? folder;
+    string? near;
 
     public FilesView(IFileSearch? search, ISelectionActions output)
     {
@@ -87,8 +90,9 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
     /// 打开（或复用）窗口时宿主调用：带上查询文字，focus 是要选中的文件（启动器里文件格按 Tab）。
     /// dialog 不为 null：为这个对话框选（对话框搜索的「查看全部」，任务 125）；为 null 是普通文件窗口。
     /// </summary>
-    public void Open(string query, string? focus, FileDialogInfo? dialog = null, bool openOnEnter = true)
+    public void Open(string query, string? focus, FileDialogInfo? dialog = null, bool openOnEnter = true, Task<string?>? near = null)
     {
+        folder = near;
         focusPath = focus;
         this.openOnEnter = openOnEnter;
         SetDialog(dialog);
@@ -139,6 +143,7 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
     {
         if (dialog is null) return;
         SetDialog(null);
+        folder = null;
         _ = Search();
     }
 
@@ -163,7 +168,7 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
         UpdateActions();
     }
 
-    FileQuery Query(string q) => new(q, category, sort, dialog?.FoldersOnly == true ? null : dialog?.Extensions, dialog?.FoldersOnly == true);
+    FileQuery Query(string q) => new(q, category, sort, dialog?.FoldersOnly == true ? null : dialog?.Extensions, dialog?.FoldersOnly == true, near);
 
     enum How { Enter, Shift, Ctrl }
 
@@ -262,7 +267,11 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
             return;
         }
         FilePage page;
-        try { page = await search.SearchAsync(Query(q), 0, Batch, cts.Token); }
+        try
+        {
+            near = folder is null ? null : await Services.Launcher.CurrentFolder.Within(folder, 100, cts.Token);
+            page = await search.SearchAsync(Query(q), 0, Batch, cts.Token);
+        }
         catch (OperationCanceledException) { return; }
         catch (FileSearchUnavailableException ex) { if (cts == pending) { Bind(); ShowEmpty(ex.Message); } return; }
         catch (Exception ex) { if (cts == pending) { Bind(); ShowEmpty(string.Format(Strings.Files_SearchError, App.FailureReason(ex) ?? Strings.Common_UnexpectedProblem)); } return; }

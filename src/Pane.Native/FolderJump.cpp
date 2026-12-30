@@ -320,6 +320,29 @@ API void PaneReadDialog(HWND window,int filter,DialogCallback callback){
         snapshot.Flush(window);
     }catch(...){ /* 外部窗口消失或无法读取时沿用原选区流程。 */ }
 }
+// 对话框正停在哪个文件夹：只读地址栏的文字，每条消息最多等 50 ms，不监听、不改对话框。
+API int PaneDialogFolder(HWND dialog,wchar_t* output,int capacity){
+    try{
+        if(!output||capacity<=0||!Filename(dialog))return 0;
+        HWND bar=nullptr;
+        EnumChildWindows(dialog,[](HWND child,LPARAM data)->BOOL{
+            if(Class(child)!=L"ToolbarWindow32"||Class(GetParent(child))!=L"Breadcrumb Parent")return TRUE;
+            *reinterpret_cast<HWND*>(data)=child;return FALSE;
+        },reinterpret_cast<LPARAM>(&bar));
+        std::wstring text;if(!bar||!ReadFilename(bar,text))return 0;
+        auto address=ParseAddress(text);
+        if(address.path.empty()&&!address.name.empty()){
+            Apartment apartment;
+            for(auto id:{FOLDERID_Downloads,FOLDERID_Desktop,FOLDERID_Documents,FOLDERID_Pictures,FOLDERID_Videos,FOLDERID_Music}){
+                PWSTR known=nullptr;if(FAILED(SHGetKnownFolderPath(id,KF_FLAG_DONT_VERIFY,nullptr,&known)))continue;
+                std::wstring path(known);CoTaskMemFree(known);
+                if(Display(path)==address.name){address.path=path;break;}
+            }
+        }
+        if(address.path.empty()||address.path.size()>=static_cast<size_t>(capacity))return 0;
+        wcscpy_s(output,capacity,address.path.c_str());return 1;
+    }catch(...){return 0;}
+}
 API int PaneFolderJumpTo(HWND dialog,const wchar_t* path){try{return Jump(dialog,path)?1:0;}catch(...){return 0;}}
 API int PaneDialogNavigate(HWND dialog,const wchar_t* path,const wchar_t* name,int confirm,HANDLE cancel){
     Navigation navigation{name,confirm!=0,cancel};

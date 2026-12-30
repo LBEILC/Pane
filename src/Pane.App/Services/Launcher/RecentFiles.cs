@@ -78,7 +78,7 @@ internal sealed class RecentFiles(Func<string>? directory = null, Func<string, R
         }
     }
 
-    static FileHit? Hit(Target target, DateTime opened, Dictionary<string, bool> fixedRoots)
+    internal static FileHit? Hit(Target target, DateTime opened, Dictionary<string, bool> fixedRoots)
     {
         string path = target.Path;
         bool folder = target.Folder;

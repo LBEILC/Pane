@@ -15,6 +15,9 @@ internal sealed class SearchMemory : ISearchMemory, IDisposable
     Dictionary<string, Selection[]> history = [];
     DateTimeOffset nextExpiry = DateTimeOffset.MaxValue;
     bool dirty, disposed;
+    int version;
+    /// <summary>记录每变一次加一，读快照的一方据此知道要不要重读。</summary>
+    internal int Version => Volatile.Read(ref version);
     Task writer = Task.CompletedTask;
     static readonly TimeSpan retention = TimeSpan.FromDays(90);
 
@@ -118,8 +121,21 @@ internal sealed class SearchMemory : ISearchMemory, IDisposable
 
     public void Clear() { lock (gate) { history.Clear(); Save(); } }
 
+    /// <summary>选过的文件和文件夹，不分关键词：路径 → 次数和最近一次。</summary>
+    internal Dictionary<string, (int Count, DateTimeOffset Last)> Opened()
+    {
+        lock (gate)
+        {
+            Expire();
+            return history.Values.SelectMany(s => s).Where(s => s.Id.StartsWith("file:", StringComparison.Ordinal))
+                .GroupBy(s => s.Id[5..], StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => (g.Count(), g.Max(s => s.Time)), StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
     void Save()
     {
+        Interlocked.Increment(ref version);
         if (disposed || dirty) return;
         dirty = true;
         writer = writer.ContinueWith(_ =>

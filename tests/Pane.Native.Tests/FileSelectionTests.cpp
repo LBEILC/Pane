@@ -37,6 +37,13 @@ void Boundary(const fs::path& root){
     files.Reset();files.fail=true;result=SelectedPaths(&desktop,&files);Check(result==nullptr,"shell failure returns empty");CoTaskMemFree(result);
 }
 void Pump(int ms){auto end=GetTickCount64()+ms;do{MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}Sleep(5);}while(GetTickCount64()<end);}
+// 只认标题带本次夹具目录名（含进程号）的资源管理器窗口，不碰其他窗口。
+std::vector<HWND> OwnExplorers(){
+    std::vector<HWND> found;
+    EnumWindows([](HWND w,LPARAM p)->BOOL{wchar_t title[512]{};
+        if(WindowClass(w)==L"CabinetWClass"&&GetWindowTextW(w,title,512)&&std::wstring(title).find(L"selection-fixture-"+std::to_wstring(GetCurrentProcessId()))!=std::wstring::npos)reinterpret_cast<std::vector<HWND>*>(p)->push_back(w);return TRUE;},reinterpret_cast<LPARAM>(&found));
+    return found;
+}
 std::vector<std::wstring> Read(HWND window){auto text=PaneFileSelectionRead(window);std::vector<std::wstring> rows;if(text){for(auto p=text;*p;p+=wcslen(p)+1)rows.emplace_back(p);CoTaskMemFree(text);}return rows;}
 }
 #include "../../src/Pane.Native/ProcessErrorMode.h"
@@ -65,6 +72,9 @@ int wmain(int argc,wchar_t** argv){
                 }
             }
         }
+        if(!browser){
+            long total=0;windows->get_Count(&total);logFile<<"registered="<<total<<" own="<<OwnExplorers().size()<<std::endl;
+        }
         Check(browser!=nullptr,"find only own folder browser");browser->put_Visible(VARIANT_FALSE);
         SHANDLE_PTR value=0;browser->get_HWND(&value);HWND window=reinterpret_cast<HWND>(value);ComPtr<IFolderView> view;int count=0;
         for(int i=0;i<200;i++){Pump(25);view=FolderView(window);if(view&&SUCCEEDED(view->ItemCount(SVGIO_ALLVIEW,&count))&&count==1000)break;}
@@ -78,9 +88,18 @@ int wmain(int argc,wchar_t** argv){
             std::vector<double> times;for(int i=0;i<10;i++){auto start=std::chrono::steady_clock::now();auto rows=Read(window);times.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());Check(rows==expected,"selection display order exact paths");}
             std::sort(times.begin(),times.end());logFile<<"selection count="<<size<<" samples=10 medianMs="<<times[5]<<" maxMs="<<times.back()<<std::endl;
         }
+        wchar_t current[32768]{};
+        Check(PaneExplorerFolder(window,current,32768)==1&&root.wstring()==current,"explorer current folder");
+        Check(PaneExplorerFolder(window,current,3)==0,"small buffer is refused");
+        HWND tab=FindWindowExW(window,nullptr,L"ShellTabWindowClass",nullptr);
+        ComPtr<IDispatch> item;browser.As(&item);
+        logFile<<"tab="<<(tab?1:0)<<" matches="<<(TabWindow(item.Get())==tab)<<std::endl;
+        Check(!tab||TabWindow(item.Get())==tab,"active tab window identifies its shell browser");
         HWND own=CreateWindowExW(0,L"STATIC",L"test",WS_OVERLAPPEDWINDOW,0,0,100,100,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
-        Check(Read(own).empty(),"non explorer empty");DestroyWindow(own);
+        Check(Read(own).empty()&&PaneExplorerFolder(own,current,32768)==0,"non explorer empty");DestroyWindow(own);
         logFile<<"PASS shell assertions="<<checks<<" userExplorerSelectionReads=0 clipboard=0"<<std::endl;
     }catch(const std::exception& e){logFile<<"ERROR "<<e.what()<<std::endl;code=1;}
-    if(browser){browser->Quit();browser.Reset();Pump(100);}std::error_code error;fs::remove_all(root,error);if(SUCCEEDED(apartment))OleUninitialize();return code;
+    if(browser){browser->Quit();browser.Reset();Pump(100);}
+    for(HWND w:OwnExplorers())PostMessageW(w,WM_CLOSE,0,0);
+    for(int i=0;i<40&&!OwnExplorers().empty();i++)Pump(50);std::error_code error;fs::remove_all(root,error);if(SUCCEEDED(apartment))OleUninitialize();return code;
 }

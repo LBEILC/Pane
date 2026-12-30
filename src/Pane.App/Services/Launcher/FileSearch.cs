@@ -54,7 +54,7 @@ internal sealed class EverythingIpc:IEverythingIpc
         return await work.WaitAsync(token).ConfigureAwait(false);
     }
 }
-internal sealed class FileSearch(IEverythingIpc ipc,ILauncherExecutor executor,Func<string,CancellationToken,Task>? openFile=null, Func<SearchMemory?>? memory=null, RecentFiles? recentFiles=null):IFileSearch
+internal sealed class FileSearch(IEverythingIpc ipc,ILauncherExecutor executor,Func<string,CancellationToken,Task>? openFile=null, Func<SearchMemory?>? memory=null, RecentFiles? recentFiles=null, Func<FileHabits?>? habits=null):IFileSearch
 {
     readonly RecentFiles recent = recentFiles ?? new();
     public Task<FilePage> RecentAsync(FileCategory category, int max, CancellationToken cancellationToken)
@@ -98,14 +98,15 @@ internal sealed class FileSearch(IEverythingIpc ipc,ILauncherExecutor executor,F
     }
     RankedPages? cached;
 
-    async Task<EverythingPage> RankedPage(string text, Func<string,string> filter, int offset, int count, CancellationToken token)
+    async Task<EverythingPage> RankedPage(string text, Func<string,string> filter, string? near, int offset, int count, CancellationToken token)
     {
-        string key = filter(text);
+        string query = filter(text), key = query + "\n" + near;
         var ids = memory?.Invoke()?.FileIds(text) ?? [];
         var pages = Volatile.Read(ref cached);
         if (pages == null || pages.Key != key || !pages.Ids.SequenceEqual(ids) || Environment.TickCount64 - pages.Created >= 30000)
         {
-            var head = await FileRanking.HeadAsync(ipc,text,filter,ids,token,3000,false).ConfigureAwait(false);
+            var head = await FileRanking.HeadAsync(ipc,text,filter,ids,token,3000,false,
+                near: near, opened: habits?.Invoke()?.Current).ConfigureAwait(false);
             pages = new(key,ids,head);
             Volatile.Write(ref cached,pages);
         }
@@ -120,7 +121,7 @@ internal sealed class FileSearch(IEverythingIpc ipc,ILauncherExecutor executor,F
         while (raw < h.Total && items.Count < count)
         {
             int take = (int)Math.Clamp((long)offset - logical + count - items.Count, 1, 300);
-            var batch = await ipc.QueryAsync(key,raw,take,14,token).ConfigureAwait(false);
+            var batch = await ipc.QueryAsync(query,raw,take,14,token).ConfigureAwait(false);
             if (batch.Items.Count == 0) break;
             foreach (var hit in batch.Items)
             {
@@ -173,7 +174,7 @@ internal sealed class FileSearch(IEverythingIpc ipc,ILauncherExecutor executor,F
         string Restricted(string q) => Restrict(q,query.Extensions,query.FoldersOnly);
         string Filtered(string q) => Filter(Restricted(q),query.Category);
         try{
-            page = rank ? await RankedPage(text,Filtered,offset,count,cancellationToken).ConfigureAwait(false)
+            page = rank ? await RankedPage(text,Filtered,query.Near,offset,count,cancellationToken).ConfigureAwait(false)
                 : await ipc.QueryAsync(Filtered(search),childOffset,childCount,query.Sort==FileSort.Modified?14:1,cancellationToken).ConfigureAwait(false);
         }
         catch(TimeoutException){throw new FileSearchUnavailableException(Strings.Launcher_EverythingTimeout);}

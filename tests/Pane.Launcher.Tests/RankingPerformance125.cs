@@ -20,6 +20,68 @@ static partial class Program
             Console.WriteLine($"{modifier} total={page.Total} checked={page.Items.Count}");
         }
         string[] queries = ["ai","AIPro","图片","qzxpv125nomatch"];
+        if (Environment.GetCommandLineArgs().Contains("--near"))
+        {
+            // 补查当前目录与打开过的文件各要多久；只查询，不改 Everything 的设置。
+            string near = Environment.GetCommandLineArgs().Last();
+            if (Environment.GetCommandLineArgs().Contains("--entries"))
+            {
+                // 三个入口原来的做法和带当前目录、打开记录的做法交替采样。打开记录是假的，不读真实的最近文件。
+                string directory = Directory.CreateDirectory(TestResults.NewDirectory("126-perf-")).FullName;
+                File.WriteAllText(Path.Combine(directory,"a.lnk"),"");
+                foreach (string entry in new[] { "Launcher", "Dialog", "Window" })
+                    foreach (string q in queries)
+                    {
+                        var habits = new FileHabits(() => null,new RecentFiles(() => directory,_ => new(@"\\pane-test\x\zz " + q + " 1.txt",false)),() => true);
+                        _ = habits.Current; await habits.Loading;
+                        var ms = new[] { new List<double>(), new List<double>() };
+                        for (int i=0; i<=40; i++)
+                        {
+                            bool added = i % 2 == 1;
+                            Func<FileHabits?>? opened = added ? () => habits : null;
+                            var launcher = new EverythingSearch(ipc,habits: opened,near: added ? () => Task.FromResult<string?>(near) : null);
+                            var dialog = new DialogSearchService(ipc,habits: opened,readFolder: added ? _ => near : null);
+                            var window = new FileSearch(ipc,new FakeExecutor(),habits: opened);
+                            var sw = Stopwatch.StartNew();
+                            int rows = entry == "Launcher" ? (await launcher.SearchAsync(q,8,default)).Count
+                                : entry == "Dialog" ? (await dialog.SearchAsync(q,new(1,0,0,0,0,true,false,false,null,null),8,default)).Items.Count
+                                : (await window.SearchAsync(new(q,FileCategory.All,FileSort.Relevance,Near: added ? near : null),0,50,default)).Items.Count;
+                            if (i>0) ms[added ? 1 : 0].Add(sw.Elapsed.TotalMilliseconds);
+                            if (entry == "Window") await window.CountsAsync(q,FileCategory.All,0);
+                            if (rows == 0 && q != queries[^1]) Console.WriteLine($"{entry} {q} added={added} 没有结果");
+                        }
+                        foreach (var m in ms) m.Sort();
+                        Console.WriteLine($"{entry} {q} before={(ms[0][9]+ms[0][10])/2:F1}/{ms[0][17]:F1} after={(ms[1][9]+ms[1][10])/2:F1}/{ms[1][17]:F1}");
+                    }
+                return;
+            }
+            foreach (var q in queries)
+            {
+                var some = (await ipc.QueryAsync(q,0,20,14,default)).Items.Select(h => h.Path).ToArray();
+                var cases = new List<(string Name, string Query, int Count)>
+                {
+                    ("contains", q, 512), ("prefix", $"startwith:\"{q}\"", 4096),
+                    ("parent", $"parent:\"{near}\" {q}", 200), ("subtree", $"path:\"{near}\\\" {q}", 300),
+                    ("subtree-after", $"{q} path:\"{near}\\\"", 300),
+                    ("opened-path", $"{q} <{string.Join('|',some.Select(p => $"path:\"{p}\""))}>", 100),
+                    ("opened-wfn", $"{q} <{string.Join('|',some.Select(p => $"wfn:\"{Path.GetFileName(p)}\""))}>", 100),
+                };
+                foreach (var (name,query,count) in cases)
+                {
+                    if (name.StartsWith("opened") && some.Length == 0) continue;
+                    var ms = new List<double>(); int total = 0;
+                    for (int i=0; i<=10; i++)
+                    {
+                        var sw = Stopwatch.StartNew();
+                        total = (await ipc.QueryAsync(query,0,count,1,default)).Total;
+                        if (i>0) ms.Add(sw.Elapsed.TotalMilliseconds);
+                    }
+                    ms.Sort();
+                    Console.WriteLine($"{q} {name} median={(ms[4]+ms[5])/2:F1} p90={ms[8]:F1} total={total}");
+                }
+            }
+            return;
+        }
         if (Environment.GetCommandLineArgs().Contains("--ipc"))
         {
             foreach (var q in queries)

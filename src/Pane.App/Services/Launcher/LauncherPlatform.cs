@@ -141,7 +141,7 @@ internal sealed class WindowsLauncherExecutor(Action<string> showPanel,Func<stri
 }
 internal sealed class LauncherFileRows(IReadOnlyList<LauncherItem> rows,int total):List<LauncherItem>(rows) { public int Total {get;}=total; }
 internal interface ILauncherFiles { Task<IReadOnlyList<LauncherItem>> SearchAsync(string query,int limit,CancellationToken token); }
-internal sealed class EverythingSearch(IEverythingIpc? ipc=null, Func<SearchMemory?>? memory=null):ILauncherFiles,IFileSearchStatus
+internal sealed class EverythingSearch(IEverythingIpc? ipc=null, Func<SearchMemory?>? memory=null, Func<FileHabits?>? habits=null, Func<Task<string?>>? near=null):ILauncherFiles,IFileSearchStatus
 {
     readonly SemaphoreSlim gate=new(1);readonly object sync=new();
     public FileSearchState State {get;private set;}=FileSearchState.NotRunning;
@@ -162,11 +162,13 @@ internal sealed class EverythingSearch(IEverythingIpc? ipc=null, Func<SearchMemo
             bool rank = FileRanking.Plain(query) && !string.IsNullOrWhiteSpace(query);
             if (rank)
             {
+                string? folder = near == null ? null : await CurrentFolder.Within(near(),30,token).ConfigureAwait(false);
                 using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
                 budget.CancelAfter(150);
                 try
                 {
-                    var head = await FileRanking.HeadAsync(endpoint,query.Trim(),q => q,memory?.Invoke()?.FileIds(query) ?? [],budget.Token,150,true,125).ConfigureAwait(false);
+                    var head = await FileRanking.HeadAsync(endpoint,query.Trim(),q => q,memory?.Invoke()?.FileIds(query) ?? [],budget.Token,150,true,125,
+                        near: folder, opened: habits?.Invoke()?.Current, acceptOpened: _ => true).ConfigureAwait(false);
                     token.ThrowIfCancellationRequested();
                     page = new(head.Items.Take(limit).ToArray(),head.Total);
                 }

@@ -54,6 +54,11 @@ void SearchDialog107(bool legacy,bool save,int mode,const std::wstring& start,co
             bool picker=mode==4;
             Check(Await107([&](auto& n){return n.window==window&&bool(n.flags&8)==picker&&
                 bool(n.flags&4)==save&&n.appName==L"FolderJumpTests";}),"125 folder picker, save flag and process name");
+            // issue 126：读对话框正停在的文件夹。
+            wchar_t folder[32768]{};int found=0;
+            for(int i=0;i<60&&!found;i++){found=PaneDialogFolder(window,folder,32768);if(!found)Sleep(20);}
+            Check(found&&Key(folder)==Key(start),"126 dialog current folder");
+            Check(!PaneDialogFolder(search,folder,32768)&&!PaneDialogFolder(window,folder,2),"126 other window and small buffer");
             PostMessageW(window,WM_CLOSE,0,0);return;
         }
         if(mode==0){
@@ -139,6 +144,13 @@ void SearchDialog107(bool legacy,bool save,int mode,const std::wstring& start,co
 int MetadataSuite(){
     auto root=std::filesystem::temp_directory_path();
     for(int kind=0;kind<3;++kind)SearchDialog107(false,kind==1,kind==2?4:3,root.wstring(),root.wstring());
+    // 系统文件夹的地址栏只写名字。
+    PWSTR known=nullptr;
+    if(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads,0,nullptr,&known))){std::wstring downloads(known);CoTaskMemFree(known);SearchDialog107(false,false,3,downloads,downloads);}
+    for(auto text:{L"地址: D:\\图片\\新",L"Address: D:\\图片\\新",L"D:\\图片\\新"})Check(ParseAddress(text).path==L"D:\\图片\\新","126 address path");
+    Check(ParseAddress(L"地址: \\\\server\\share").path==L"\\\\server\\share","126 network path");
+    Check(ParseAddress(L"地址: 下载").name==L"下载"&&ParseAddress(L"地址：下载").name==L"下载","126 known name");
+    Check(ParseAddress(L"").name.empty()&&ParseAddress(L"此电脑").name.empty(),"126 no address");
     logFile<<"assertions="<<assertions<<" failures="<<failures<<std::endl;return failures?1:0;
 }
 int SearchSuite(){

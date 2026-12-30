@@ -4,6 +4,7 @@
 //   <pane-files id="fw" hidden></pane-files>
 //   fw.files = [{ name, path（所在文件夹）, type: "folder" | "doc" | "sheet" | …, size, mod（显示用）, days（几天前改的）, thumb?, lines? }]
 //   fw.remembered = (q, f) => bool       这个输入以前选过 f（搜索记忆），按相关度时排最前
+//   fw.near = "D:\\图片"                  当前目录，里面的结果靠前（issue 126）
 //   fw.open(q, { focus, dialog })        focus：要选中的那一项；dialog：为对话框选（见下），不给就是普通模式
 //     dialog = { save: bool, app: "画图", filterName: "图像文件" | null, exts: ["png", …] | null, foldersOnly: bool, openOnEnter: bool }
 //   事件：pick（为对话框选时 Enter / 双击 / 预览里的按钮，detail: { file, how: "enter" | "shift" | "ctrl" }，页面让对话框跳过去、窗口随后关掉）、
@@ -47,6 +48,7 @@
   class PaneFiles extends HTMLElement {
     files = [];
     remembered = () => false;
+    near = null;
     cat = "all"; sel = 0; shown = []; byTime = false; dialog = null;
 
     connectedCallback() {
@@ -139,7 +141,7 @@
       }).join("");
       rail.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { this.cat = b.dataset.cat; this.sel = 0; this.render(); this.input.focus(); }));
       const inCat = all.filter((f) => this.cat === "all" || f.type === this.cat);
-      this.shown = this.recent ? inCat : this.byTime ? [...inCat].sort((a, b) => (a.days ?? 999) - (b.days ?? 999)) : Pane.rankFiles(inCat, q, (f) => this.remembered(q, f));
+      this.shown = this.recent ? inCat : this.byTime ? [...inCat].sort((a, b) => (a.days ?? 999) - (b.days ?? 999)) : Pane.rankFiles(inCat, q, (f) => this.remembered(q, f), { near: this.near });
       this.querySelector(".fw-sort span").textContent = Pane.t(this.recent ? "Files_SortOpened" : this.byTime ? "Files_SortModified" : "Files_SortRelevance");
       this.querySelector(".fw-sort").disabled = this.recent;
       this.sel = Math.min(this.sel, Math.max(0, this.shown.length - 1));

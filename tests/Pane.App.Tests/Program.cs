@@ -11,6 +11,7 @@ static class Program
   using var temporary = TestTemp.EnvironmentScope.Enter("Pane-App-");
   if(args is ["--arke"]){try{ArkeTests.Run(measureRecent:true);}catch(Exception e){Console.Error.WriteLine(e);Environment.ExitCode=1;}return;}
   if(args is ["--ai-cloud-live"]){try{await AiCloudLiveTests.Run();}catch(Exception e){Console.Error.WriteLine(e);Environment.ExitCode=1;}return;}
+  if(args is ["--longshot"]){try{var clock=System.Diagnostics.Stopwatch.StartNew();int n153=LongShot153Tests.Run();var first=clock.Elapsed;int n155=LongShot155Tests.Run();Console.WriteLine($"PASS longshot 153={n153} ({first.TotalSeconds:F1}s) 155={n155} ({(clock.Elapsed-first).TotalSeconds:F1}s)");}catch(Exception e){Console.Error.WriteLine(e);Environment.ExitCode=1;}return;}
   if(args is ["--148"]){await Selection148();return;}
   if(args is ["--desktop-shell-probe",var probe]){SetupLaunchTests.Probe(probe);return;}
   if(args.Length==4 && args[0]=="--uninstall-child-fixture"){File.WriteAllText(args[1],JsonSerializer.Serialize(args.Skip(2).ToArray()));Environment.ExitCode=7;return;}
@@ -46,6 +47,7 @@ static class Program
   checks+=BuiltInNamesTests.Run();
   checks+=Screenshot111Tests.Run();
   checks+=LongShot153Tests.Run();
+  checks+=LongShot155Tests.Run();
   checks+=Launcher115Tests.Run();
   checks+=await Crash077Tests.Run();
   var settings=new PaneSettings(1,new(false,true,ThemeMode.Dark,"#FF5874C9",20,1,new(.2,.2,1,1,1,0),new(.2,.2,1,1,1,0)),new(hotkey),new(new(KeyModifiers.Ctrl,86)));
